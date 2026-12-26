@@ -1,0 +1,1005 @@
+// Draws the pages of the S61's two screens. See screens.h.
+//
+// The look follows the MPC's own screens at three quarters of their size. Text is placed by its
+// baseline. Each change marks a rectangle, and a page is drawn again only inside it.
+
+#include "screens.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint16_t character; uint32_t mask; uint8_t w, h; int8_t left, top; uint8_t advance; } Glyph;
+typedef struct { uint16_t first, count; } Font;
+typedef struct { uint32_t mask; uint8_t w, h; } Icon;
+#include "font_data.h"
+
+// ---------------------------------------------------------------- colors
+#define BLACK 0x000000
+#define WHITE 0xFFFFFF
+#define NONE (-1)
+enum {
+    HEADER = 0x101010,       /* header band, title bar, list and graph background */
+    KEY = 0x101010,          /* button caption face */
+    KEY_EDGE = 0x212021,
+    PAGE = 0x181818,         /* page and mixer strip background */
+    PANEL = 0x242428,        /* panel, popup body, track tile */
+    FIELD = 0x292829,        /* track field in the header */
+    FOCUS = 0x38383C,        /* the control being moved, thin lines */
+    CELL_OFF = 0x2F2F34,     /* step off, bar track */
+    OUTLINE = 0x68686C,
+    DISABLED = 0x6A6A6C,
+    LABEL = 0x909094,
+    MID = 0xC8C8C9,
+    SELECT = 0xC4CCE0,       /* pale blue-gray: selected */
+    ON_SELECT = 0x141414,
+    ACCENT = 0xD31145,       /* crimson: value bars, focus outline */
+    STEP_ON = 0x36B2FF,
+    PLAYHEAD = 0x2DD06C,
+    PLAY = 0x00FF00,
+    MUTE = 0xFF7F00,
+    SOLO = 0x00D9FF,
+    QUEUE = 0xFFD836,
+    VELOCITY_MID = 0xE2573F,
+    VELOCITY_LOW = 0xE76F3D,
+};
+
+// ---------------------------------------------------------------- metrics
+#define COLUMNS 8
+#define COLUMN 120           /* one button or knob */
+#define KEY_H 34             /* button captions: y 0-33 */
+#define BODY_Y 36
+#define KNOB_Y 206           /* knob zone: y 206-271 */
+#define BAR_W 92
+#define BAR_Y 228
+#define BAR_H 11
+#define MONITOR_Y 219        /* the Monitor state under a fader */
+#define MONITOR_H 17
+#define FADER_BOTTOM 206
+#define OUT_X 951            /* the main output's meter, at the right edge */
+#define CLIP_ROWS 6
+#define CLIP_H 24
+#define BAND_H 16            /* the status line above the mixer strips */
+#define STRIP_Y (BODY_Y + BAND_H)
+#define LEGEND_ROWS 9
+#define LEGEND_COLUMNS 4
+#define LEGEND_Y 42
+#define LEGEND_H 25
+
+// ---------------------------------------------------------------- state
+typedef struct { int x0, y0, x1, y1; } Rect;
+
+static char slots[SLOT_COUNT][SLOT_SIZE];
+static uint32_t canvas[SCREEN_H][CANVAS_W];
+#define DIRTY_MAX 32
+static Rect dirty[DIRTY_MAX];
+static int dirty_count;
+static Rect clip;            /* drawing outside it does nothing */
+
+static const char *text_of(int slot) { return slots[slot]; }
+static int number_of(int slot) { return atoi(slots[slot]); }
+static int is_set(int slot) { return slots[slot][0] != 0; }
+static int flag(int track, char letter) { return strchr(slots[S_TRACK_FLAGS + track], letter) != NULL; }
+static int page_is(const char *name) { return strcmp(slots[S_PAGE], name) == 0; }
+
+static int within(int slot, int first, int count) { return slot >= first && slot < first + count; }
+static int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
+
+static int color_from(const char *hex, int otherwise) {
+    int color = 0;
+    for (int i = 0; i < 6; i++) {
+        char c = hex[i];
+        int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (digit < 0) return otherwise;
+        color = color << 4 | digit;
+    }
+    return color;
+}
+static int track_color(int track) { return color_from(text_of(S_TRACK_COLOR + track), DISABLED); }
+
+// ---------------------------------------------------------------- color arithmetic
+// k is 0-1000 of the way from a to b.
+static int mix(int a, int b, int k) {
+    int out = 0;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        int p = a >> shift & 255, q = b >> shift & 255;
+        out = out << 8 | ((p * (1000 - k) + q * k + 500) / 1000);
+    }
+    return out;
+}
+static int brightness(int c) { return (299 * (c >> 16) + 587 * (c >> 8 & 255) + 114 * (c & 255)) / 1000; }
+// A track color as text on a dark tile: dark colors are lifted so they can be read.
+static int ink(int c) { return brightness(c) < 70 ? mix(c, WHITE, 380) : c; }
+// Text on a tile filled with a color.
+static int on(int c) { return brightness(c) > 60 ? BLACK : WHITE; }
+static int velocity_color(int v) {
+    if (v >= 84) return mix(VELOCITY_MID, ACCENT, (v - 84) * 1000 / 43);
+    return mix(VELOCITY_LOW, VELOCITY_MID, clamp(v - 64, 0, 20) * 50);
+}
+
+// ---------------------------------------------------------------- drawing
+static void fill(int x, int y, int w, int h, int color) {
+    int x1 = x + w < clip.x1 ? x + w : clip.x1, y1 = y + h < clip.y1 ? y + h : clip.y1;
+    if (x < clip.x0) x = clip.x0;
+    if (y < clip.y0) y = clip.y0;
+    for (; y < y1; y++)
+        for (int i = x; i < x1; i++) canvas[y][i] = (uint32_t)color;
+}
+static void hline(int x, int y, int w, int color) { fill(x, y, w, 1, color); }
+static void vline(int x, int y, int h, int color) { fill(x, y, 1, h, color); }
+
+// How far a rounded corner of radius r pulls in row `row` of a box.
+static int corner_inset(int r, int row) {
+    int inset = 0;
+    while (inset < r) {
+        int dx = 2 * (r - inset) - 1, dy = 2 * (r - row) - 1;
+        if (dx * dx + dy * dy <= 4 * r * r) break;
+        inset++;
+    }
+    return inset;
+}
+static int box_inset(int r, int h, int row) {
+    if (row >= h - r) row = h - 1 - row;
+    return row < r ? corner_inset(r, row) : 0;
+}
+
+// A rounded box with a face, an edge of ew pixels, or both.
+static void box(int x, int y, int w, int h, int face, int edge, int r, int ew) {
+    for (int row = 0; row < h; row++) {
+        int out = box_inset(r, h, row);
+        if (edge == NONE) {
+            fill(x + out, y + row, w - 2 * out, 1, face);
+            continue;
+        }
+        int inner = row - ew;
+        if (inner < 0 || inner >= h - 2 * ew) {
+            fill(x + out, y + row, w - 2 * out, 1, edge);
+            continue;
+        }
+        int in = ew + box_inset(r > ew ? r - ew : 0, h - 2 * ew, inner);
+        fill(x + out, y + row, in - out, 1, edge);
+        if (face != NONE) fill(x + in, y + row, w - 2 * in, 1, face);
+        fill(x + w - in, y + row, in - out, 1, edge);
+    }
+}
+static void tile(int x, int y, int w, int h, int face) { box(x, y, w, h, face, NONE, 3, 0); }
+static void frame(int x, int y, int w, int h, int edge) { box(x, y, w, h, NONE, edge, 3, 1); }
+
+static void blend(int x, int y, int color, int level) {
+    if (level == 0 || x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1) return;
+    uint32_t was = canvas[y][x], now = 0;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        int p = (int)(was >> shift & 255), q = color >> shift & 255;
+        now = now << 8 | (uint32_t)((p * (15 - level) + q * level + 7) / 15);
+    }
+    canvas[y][x] = now;
+}
+static void stamp(uint32_t mask, int w, int h, int x, int y, int color) {
+    if (x >= clip.x1 || x + w <= clip.x0 || y >= clip.y1 || y + h <= clip.y0) return;
+    for (int i = 0; i < w * h; i++) {
+        int pair = pixels[mask + (uint32_t)i / 2];
+        blend(x + i % w, y + i / w, color, i % 2 ? pair & 15 : pair >> 4);
+    }
+}
+static void icon(int which, int x, int y, int color) { stamp(icons[which].mask, icons[which].w, icons[which].h, x, y, color); }
+
+// Characters are Latin-1: one byte each. A font without the character shows nothing.
+static const Glyph *glyph_of(int font, unsigned char c) {
+    const Glyph *g = glyphs + fonts[font].first;
+    int low = 0, high = fonts[font].count - 1;
+    while (low <= high) {
+        int middle = (low + high) / 2;
+        if (g[middle].character == c) return g + middle;
+        if (g[middle].character < c) low = middle + 1;
+        else high = middle - 1;
+    }
+    return NULL;
+}
+static int width_n(int font, const char *t, int n) {
+    int w = 0;
+    for (int i = 0; i < n; i++) {
+        const Glyph *g = glyph_of(font, (unsigned char)t[i]);
+        if (g) w += g->advance;
+    }
+    return w;
+}
+static int width(int font, const char *t) { return width_n(font, t, (int)strlen(t)); }
+
+// Text with its baseline at y, starting, centered or ending at x. If it is wider than max (0 = any
+// width), it is cut and ends in three dots. Returns the width drawn.
+enum { LEFT, CENTER, RIGHT };
+static int text(int x, int y, const char *t, int font, int color, int align, int max) {
+    int n = (int)strlen(t), dots = 0, w = width_n(font, t, n);
+    if (max > 0 && w > max) {
+        int dots_w = width(font, "...");
+        while (n > 0 && width_n(font, t, n) + dots_w > max) n--;
+        while (n > 0 && t[n - 1] == ' ') n--;
+        dots = 3;
+        w = width_n(font, t, n) + dots_w;
+    }
+    x -= align == CENTER ? w / 2 : align == RIGHT ? w : 0;
+    for (int i = 0; i < n + dots; i++) {
+        const Glyph *g = glyph_of(font, i < n ? (unsigned char)t[i] : '.');
+        if (!g) continue;
+        stamp(g->mask, g->w, g->h, x + g->left, y + g->top, color);
+        x += g->advance;
+    }
+    return w;
+}
+
+// ---------------------------------------------------------------- components
+static void badge(int right, const char *letter, int color) {
+    tile(right - 16, 11, 16, 16, color);
+    text(right - 8, 24, letter, F_BADGE, BLACK, CENTER, 0);
+}
+
+// A button that stands for a track.
+static void track_tile(int i, int badges) {
+    int x = i * COLUMN + 1;
+    if (x >= clip.x1 || x + 118 <= clip.x0) return;
+    if (!is_set(S_TRACK_NAME + i)) {
+        fill(x, 0, 118, KEY_H, HEADER);
+        if (i > 0 && is_set(S_TRACK_NAME + i - 1) && !page_is("clips")) text(x + 59, 22, "+ TRACK", F_KEY, DISABLED, CENTER, 0);
+        return;
+    }
+    int color = track_color(i), current = flag(i, 'c'), right = x + 112;
+    fill(x, 0, 118, KEY_H, current ? color : PANEL);
+    fill(x, 0, 118, 3, color);
+    int letters = current ? on(color) : ink(color);
+    if (badges && flag(i, 'a')) {
+        tile(right - 16, 11, 16, 16, current ? BLACK : HEADER);
+        icon(I_DOT, right - 13, 14, current ? color : ACCENT);
+        right -= 19;
+    }
+    if (badges && flag(i, 'm')) { badge(right, "M", MUTE); right -= 19; }
+    if (badges && flag(i, 's')) { badge(right, "S", SOLO); right -= 19; }
+    char number[12];
+    snprintf(number, sizeof number, "%d", number_of(S_FIRST_TRACK) + i);
+    int n = text(x + 7, 24, number, F_NAME, letters, LEFT, 0);
+    text(x + 13 + n, 24, text_of(S_TRACK_NAME + i), F_NAME, letters, LEFT, right - (x + 13 + n) - 2);
+}
+static void track_tiles(int badges) {
+    for (int i = 0; i < COLUMNS; i++) track_tile(i, badges);
+}
+
+// A button that stands for a function, like the MPC's own keys under its screen.
+static void key(int i, const char *caption) {
+    if (!caption[0]) return;
+    int x = i * COLUMN + 2;
+    box(x, 2, 116, 30, KEY, KEY_EDGE, 3, 1);
+    text(x + 58, 22, caption, F_KEY, WHITE, CENTER, 108);
+}
+
+static int focused(int i) { return is_set(S_FOCUS) && number_of(S_FOCUS) == i; }
+
+static void knobs(void) {
+    int first_step = number_of(S_STEP_PAGE) == 2 ? 8 : 0;
+    fill(0, KNOB_Y, CANVAS_W, SCREEN_H - KNOB_Y, PAGE);
+    for (int i = 1; i < COLUMNS; i++) vline(i * COLUMN, KNOB_Y, SCREEN_H - KNOB_Y, BLACK);
+    for (int i = 0; i < COLUMNS; i++) {
+        int x = i * COLUMN, focus = focused(i);
+        if (!is_set(S_KNOB_NAME + i)) continue;
+        if (focus) box(x + 2, KNOB_Y + 2, 116, 63, FOCUS, ACCENT, 3, 1);
+        text(x + 60, 221, text_of(S_KNOB_NAME + i), F_LABEL, focus ? WHITE : LABEL, CENTER, 110);
+        const char *bar = text_of(S_KNOB_BAR + i);
+        if (bar[0]) {
+            int left = x + (COLUMN - BAR_W) / 2, inside = BAR_W - 2;
+            fill(left, BAR_Y, BAR_W, BAR_H, DISABLED);
+            fill(left + 1, BAR_Y + 1, inside, BAR_H - 2, CELL_OFF);
+            int reach = (inside * clamp(atoi(bar + (bar[0] == 'b')), 0, 1000) + 500) / 1000;
+            if (bar[0] == 'b') {
+                int middle = inside / 2, from = reach < middle ? reach : middle;
+                int length = abs(reach - middle) + 2;
+                if (from + length > inside) from = inside - length;
+                fill(left + 1 + from, BAR_Y + 1, length, BAR_H - 2, ACCENT);
+            } else {
+                fill(left + 1, BAR_Y + 1, reach < 2 ? 2 : reach, BAR_H - 2, ACCENT);
+            }
+        }
+        int empty_step = page_is("steps") && !is_set(S_STEP + first_step + i);
+        text(x + 60, 260, text_of(S_KNOB_VALUE + i), F_VALUE, empty_step ? DISABLED : WHITE, CENTER, 112);
+    }
+}
+
+// A caption over a value, with a thin line under it.
+static void field(int x, int y, const char *caption, const char *value, int w) {
+    text(x, y + 11, caption, F_LABEL, LABEL, LEFT, 0);
+    text(x, y + 35, value, F_VALUE, WHITE, LEFT, w);
+    hline(x, y + 43, w, FOCUS);
+}
+
+// The status line: what the last button did on the left, what the MPC is doing on the right. Each page
+// has its own place for it.
+typedef struct { const char *page; int x0, x1, y; } Status;      /* y = the baseline */
+#define STATUS_UP 17                                             /* an accented capital */
+#define STATUS_H 23
+static const Status status_places[] = {
+    {"qlinks", 490, 840, 126}, {"mixer", 8, 952, 48}, {"perform", 498, 944, 131}, {"clips", 490, 772, 197},
+    {"steps", 10, 472, 57}, {"popup", 490, 940, 59}, {"idle", 490, 950, 22}, {"setup", 640, 946, 57},
+};
+static const Status *status_place(void) {
+    for (size_t i = 0; i < sizeof status_places / sizeof status_places[0]; i++)
+        if (page_is(status_places[i].page)) return status_places + i;
+    return NULL;
+}
+static int status_tag(const Status *at, int right, const char *name, int face, int edge, int letters) {
+    int w = width(F_LABEL, name) + 10, y = at->y;
+    if (right - w < at->x0) return right;                    // no room
+    if (face != NONE || edge != NONE) box(right - w, y - 13, w, 17, face, edge, 3, 1);
+    text(right - w + 5, y, name, F_LABEL, letters, LEFT, 0);
+    return right - w - 6;
+}
+// brief: only what must not be missed. Returns where the free space ends.
+static int status_tags(const Status *at, int brief) {
+    const char *state = text_of(S_STATUS);
+    int right = at->x1;
+    if (strlen(state) < 3) return right;
+    if (state[2] == 't' && !brief) right = status_tag(at, right, "TC OFF", NONE, OUTLINE, MID);
+    if (state[1] == 'w') right = status_tag(at, right, "WRITE", ACCENT, NONE, WHITE);
+    const char *take = state[0] == 'r' || state[0] == 'R' ? "REC" : state[0] == 'o' || state[0] == 'O' ? "OVERDUB" : NULL;
+    if (take) right = state[0] == 'R' || state[0] == 'O' ? status_tag(at, right, take, ACCENT, NONE, WHITE)
+                                                        : status_tag(at, right, take, NONE, ACCENT, WHITE);
+    if (state[3] && !brief) right = status_tag(at, right, state + 3, NONE, NONE, MID);
+    return right;
+}
+static void status(void) {
+    const Status *at = status_place();
+    int brief = is_set(S_MESSAGE) && at->x1 - at->x0 < 360, right = status_tags(at, brief);
+    if (right - at->x0 > 40) text(at->x0, at->y, text_of(S_MESSAGE), F_VALUE_S, WHITE, LEFT, clamp(right - at->x0 - 6, 1, 460));
+}
+
+static void split_position(char part[3][12]) {
+    memset(part, 0, 3 * 12);
+    sscanf(text_of(S_POSITION), "%11s %11s %11s", part[0], part[1], part[2]);
+}
+
+// Bar, beat and tick, with captions on baseline y and numbers on baseline base.
+static void position(int x, int y, int base, int font, int gap) {
+    static const char *const captions[] = {"BAR", "BEAT", "TICK"};
+    char part[3][12], value[14];
+    split_position(part);
+    for (int k = 0; k < 3; k++) {
+        snprintf(value, sizeof value, k < 2 && part[k][0] ? "%.11s:" : "%.11s", part[k]);
+        text(x + k * gap, y, captions[k], F_LABEL, LABEL, CENTER, 0);
+        text(x + k * gap, base, value, font, WHITE, CENTER, 0);
+    }
+}
+
+static void progress(int y) {
+    fill(0, y, CANVAS_W, 2, HEADER);
+    fill(0, y, CANVAS_W * clamp(number_of(S_PROGRESS), 0, 1000) / 1000, 2, ACCENT);
+}
+
+static void split_tempo(char whole[12], char fraction[12]) {
+    snprintf(whole, 12, "%.11s", text_of(S_TEMPO));
+    fraction[0] = 0;
+    char *dot = strchr(whole, '.');
+    if (dot) {
+        *dot = 0;
+        snprintf(fraction, 12, "%s", dot + 1);
+    }
+}
+
+// ---------------------------------------------------------------- pages
+static void page_qlinks(void) {
+    track_tiles(1);
+    fill(0, BODY_Y, CANVAS_W, 68, HEADER);
+    box(6, 40, 192, 58, FIELD, ACCENT, 3, 1);
+    text(13, 54, "TRACK", F_LABEL, LABEL, LEFT, 0);
+    int n = text(13, 86, text_of(S_NUMBER), F_TRACK, DISABLED, LEFT, 0);
+    text(21 + n, 86, text_of(S_NAME), F_TRACK, WHITE, LEFT, 192 - 21 - n);
+    vline(206, 46, 46, FOCUS);
+    field(216, 43, "TYPE", text_of(S_TYPE), 80);
+    if (is_set(S_PRESET)) field(308, 43, "PRESET", text_of(S_PRESET), 164);
+
+    if (number_of(S_PLAYING)) icon(I_PLAY, 492, 62, PLAY);
+    position(540, 54, 90, F_BIG, 64);
+    vline(706, 46, 46, FOCUS);
+    text(720, 54, "BPM", F_LABEL, LABEL, LEFT, 0);
+    text(720, 90, text_of(S_TEMPO), F_NUMBER, WHITE, LEFT, 112);
+    vline(838, 46, 46, FOCUS);
+    text(872, 54, "TC", F_LABEL, LABEL, CENTER, 0);
+    text(872, 90, text_of(S_DIVISION), F_NUMBER, WHITE, CENTER, 66);
+    text(930, 54, "SWING", F_LABEL, LABEL, CENTER, 0);
+    text(930, 90, text_of(S_SWING), F_NUMBER, WHITE, CENTER, 0);
+    progress(104);
+
+    // The other eight Q-Links, for reading only.
+    int second = number_of(S_KNOB_PAGE) == 2;
+    fill(0, 108, CANVAS_W, 96, PAGE);
+    n = text(10, 126, second ? "Q-LINKS 1-8" : "Q-LINKS 9-16", F_LABEL, DISABLED, LEFT, 0);
+    icon(I_ARROW, 10 + n + 8, 117, DISABLED);
+    for (int k = 0; k < 2; k++) {
+        int x = 852 + k * 52;
+        fill(x, 113, 46, 3, k == second ? ACCENT : FOCUS);
+        text(x + 23, 131, k ? "9-16" : "1-8", F_SMALL, k == second ? WHITE : DISABLED, CENTER, 0);
+    }
+    status();
+    for (int i = 0; i < COLUMNS; i++) {
+        text(i * COLUMN + 60, 158, text_of(S_OTHER_NAME + i), F_LABEL, DISABLED, CENTER, 110);
+        text(i * COLUMN + 60, 182, text_of(S_OTHER_VALUE + i), F_VALUE_S, LABEL, CENTER, 110);
+    }
+    knobs();
+}
+
+// Two bars, left and right. Slot: their heights as text.
+static void meter(int slot, int x, int w, int gap, int color) {
+    int height[2];
+    if (sscanf(text_of(slot), "%d %d", &height[0], &height[1]) != 2) return;
+    for (int side = 0; side < 2; side++) {
+        int h = clamp(height[side], 1, METER_H);
+        fill(x + side * (w + gap), FADER_BOTTOM - h, w, h, color);
+    }
+}
+static void mixer_strip(int i) {
+    int x = i * COLUMN, focus = focused(i);
+    if (x >= clip.x1 || x + COLUMN <= clip.x0) return;
+    fill(x + 1, STRIP_Y, 118, SCREEN_H - STRIP_Y, PAGE);
+    if (!is_set(S_TRACK_NAME + i)) return;
+    if (focus) box(x + 2, STRIP_Y + 1, 116, SCREEN_H - STRIP_Y - 2, FOCUS, ACCENT, 3, 1);
+    int face = focus ? PANEL : HEADER, middle = x + 60;
+
+    int muted = flag(i, 'm'), silenced = flag(i, 'q'), soloed = flag(i, 's'), armed = flag(i, 'a');
+    box(x + 8, 55, 32, 20, muted ? MUTE : face, !muted && silenced ? MUTE : NONE, 3, 1);
+    text(x + 24, 70, "M", F_BADGE, muted ? BLACK : silenced ? MUTE : WHITE, CENTER, 0);
+    tile(x + 44, 55, 32, 20, soloed ? SOLO : face);
+    text(x + 60, 70, "S", F_BADGE, soloed ? BLACK : WHITE, CENTER, 0);
+    tile(x + 80, 55, 32, 20, armed ? ACCENT : face);
+    icon(I_DOT, x + 91, 60, armed ? BLACK : MID);
+
+    int pan = clamp(number_of(S_TRACK_PAN + i), -50, 50);
+    fill(x + 8, 79, 104, 9, CELL_OFF);
+    fill(x + 9, 80, 102, 7, HEADER);
+    fill(middle + (pan < 0 ? pan : 0) - 1, 80, abs(pan) + 2, 7, ACCENT);
+    char value[12];
+    snprintf(value, sizeof value, pan ? "%+d" : "C", pan);
+    text(middle, 102, value, F_VALUE_S, WHITE, CENTER, 0);
+
+    // Fader: the MPC's law, +6 dB at the top. Marks at the fader's place for that level.
+    static const struct { const char *name; int level; } marks[] = {{"6", 1000}, {"0", 708}, {"9", 422}, {"30", 126}};
+    // The level meters lie behind them, on the same scale.
+    const int bottom = FADER_BOTTOM, height = METER_H;
+    meter(S_LEVEL + i, x + 38, 18, 2, ink(track_color(i)));
+    for (int k = 0; k < 4; k++) {
+        int y = bottom - marks[k].level * height / 1000;
+        text(x + 22, y + 5, marks[k].name, F_SMALL, DISABLED, RIGHT, 0);
+        hline(x + 30, y, 54, k == 1 ? WHITE : CELL_OFF);
+    }
+    int y = bottom - clamp(number_of(S_TRACK_LEVEL + i), 0, 1000) * height / 1000;
+    fill(x + 26, y - 1, 74, 2, WHITE);
+    icon(I_CAP, x + 98, y - 5, WHITE);
+    const char *monitor = text_of(S_MONITOR + i);
+    if (monitor[0]) {
+        int in = strcmp(monitor, "IN") == 0;
+        fill(x + 24, MONITOR_Y, 72, MONITOR_H, in ? SELECT : face);
+        text(middle, 232, monitor, F_LABEL, in ? ON_SELECT : LABEL, CENTER, 68);
+    } else {
+        text(middle, 232, "VOLUME", F_LABEL, focus ? WHITE : LABEL, CENTER, 0);
+    }
+    text(middle, 260, text_of(S_TRACK_VOLUME + i), F_VALUE, WHITE, CENTER, 112);
+}
+
+static void page_mixer(void) {
+    track_tiles(0);
+    fill(0, BODY_Y, CANVAS_W, BAND_H - 1, HEADER);
+    status();
+    for (int i = 0; i < COLUMNS; i++) mixer_strip(i);
+    if (is_set(S_OUT_LEVEL)) {
+        meter(S_OUT_LEVEL, OUT_X, 3, 1, MID);
+        text(OUT_X + 7, 232, "OUT", F_SMALL, LABEL, RIGHT, 0);
+    }
+}
+
+static void page_perform(void) {
+    track_tiles(1);
+    for (int r = 0; r < 5; r++) {
+        const char *entry = text_of(S_TRACK_LIST + r);
+        int y = BODY_Y + r * 34;
+        if (strlen(entry) < 8) {
+            fill(1, y, 118, 32, HEADER);
+            continue;
+        }
+        int color = color_from(entry, DISABLED), current = number_of(S_TRACK_LIST_ROW) == r;
+        fill(1, y, 118, 32, current ? color : PANEL);
+        fill(1, y, 4, 32, color);
+        text(12, y + 22, entry + 7, F_NAME, current ? on(color) : ink(color), LEFT, 104);
+    }
+
+    fill(121, BODY_Y, 358, 168, HEADER);
+    int number = number_of(S_PRESET_NUMBER);
+    for (int r = 0; r < 5 && is_set(S_PRESET_NUMBER); r++) {
+        const char *name = text_of(S_PRESET_LIST + r);
+        int y = BODY_Y + r * 34;
+        if (r == 2) fill(121, y, 358, 32, SELECT);
+        else if (r < 4) hline(133, y + 33, 334, CELL_OFF);
+        if (!name[0]) continue;
+        char count[12];
+        snprintf(count, sizeof count, "%03d", number + r - 2);
+        text(133, y + 22, count, F_SMALL, r == 2 ? ON_SELECT : DISABLED, LEFT, 0);
+        text(166, y + 22, name, F_VALUE_S, r == 2 ? ON_SELECT : WHITE, LEFT, 270);
+        if (r == 2) icon(I_CHECK, 454, y + 10, ON_SELECT);
+    }
+    if (!is_set(S_PRESET_NUMBER)) text(300, 124, "No presets on this track", F_VALUE_S, DISABLED, CENTER, 0);
+
+    int color = ink(color_from(text_of(S_COLOR), WHITE));
+    tile(484, BODY_Y + 2, 472, 164, PANEL);
+    int n = text(498, 68, text_of(S_NUMBER), F_TRACK, WHITE, LEFT, 0);
+    vline(498 + n + 9, 46, 30, FOCUS);
+    text(498 + n + 21, 68, text_of(S_NAME), F_TRACK, color, LEFT, 340 - n);
+    char whole[12], fraction[12];
+    split_tempo(whole, fraction);
+    n = text(944, 68, fraction, F_VALUE, DISABLED, RIGHT, 0);
+    text(944 - n - 8, 68, whole, F_TRACK, WHITE, RIGHT, 0);
+    static const struct { const char *caption; int slot; } facts[] = {{"BARS", S_BARS}, {"TC", S_DIVISION}, {"SWING", S_SWING}};
+    for (int k = 0; k < 3; k++) {
+        int x = 492 + k * 116;
+        tile(x, 86, 110, 30, HEADER);
+        text(x + 12, 106, facts[k].caption, F_KEY, MID, LEFT, 0);
+        text(x + 98, 106, text_of(facts[k].slot), F_KEY, MID, RIGHT, 0);
+    }
+    int looping = number_of(S_LOOP);
+    tile(840, 86, 110, 30, looping ? STEP_ON : HEADER);
+    icon(I_LOOP, 852, 93, looping ? WHITE : DISABLED);
+    text(938, 106, "LOOP", F_KEY, looping ? BLACK : DISABLED, RIGHT, 0);
+    text(498, 150, "TYPE", F_LABEL, LABEL, LEFT, 0);
+    text(498, 174, text_of(S_TYPE), F_VALUE, WHITE, LEFT, 100);
+    text(498, 194, text_of(S_PRESET), F_SMALL, LABEL, LEFT, 220);
+    if (number_of(S_PLAYING)) icon(I_PLAY, 640, 160, PLAY);
+    position(772, 150, 193, F_HUGE, 76);
+    status();
+    knobs();
+}
+
+static void page_clips(void) {
+    track_tiles(1);
+    for (int r = 0; r < CLIP_ROWS; r++)
+        for (int i = 0; i < COLUMNS; i++) {
+            const char *entry = text_of(S_CLIP + r * COLUMNS + i);
+            int x = i * COLUMN + 1, y = BODY_Y + r * CLIP_H;
+            if (strlen(entry) < 7) {
+                fill(x, y, 118, 22, PAGE);
+                continue;
+            }
+            char state = entry[0];
+            int color = color_from(entry + 1, DISABLED), bright = state == 'p' || state == 'o';
+            int letters = bright ? on(color) : WHITE;
+            fill(x, y, 118, 22, bright ? color : mix(BLACK, color, 340));
+            if (state == 'q') box(x, y, 118, 22, NONE, QUEUE, 0, 2);
+            icon(I_CORNER, x + 111, y, BLACK);
+            if (state == 'p' || state == 'q') icon(I_PLAY, x + 6, y + 5, state == 'q' ? QUEUE : letters);
+            if (state == 'o') icon(I_DOT, x + 6, y + 6, letters);
+            text(x + 22, y + 16, entry + 7, F_NAME, letters, LEFT, 86);
+        }
+    int row = number_of(S_ROW), y = BODY_Y + row * CLIP_H;
+    if (is_set(S_ROW))
+        for (int x = 0; x < CANVAS_W; x += SCREEN_W) box(x, y - 2, SCREEN_W, 26, NONE, SELECT, 4, 2);
+
+    fill(0, 181, CANVAS_W, 23, HEADER);
+    char value[40], part[3][12];
+    text(10, 197, "ROW", F_LABEL, LABEL, LEFT, 0);
+    if (number_of(S_FIRST_ROW) + row) snprintf(value, sizeof value, "%d", number_of(S_FIRST_ROW) + row);
+    else snprintf(value, sizeof value, "ARR");
+    text(44, 198, value, F_VALUE_S, WHITE, LEFT, 0);
+    text(88, 197, "BUTTONS: LAUNCH CLIP", F_LABEL, DISABLED, LEFT, 0);
+    text(470, 197, "PUSH: LAUNCH ROW", F_LABEL, DISABLED, RIGHT, 0);
+    status();
+    split_position(part);
+    snprintf(value, sizeof value, "%.11s:  %.11s:  %.11s", part[0], part[1], part[2]);
+    if (number_of(S_PLAYING)) icon(I_PLAY, 780, 185, PLAY);
+    text(798, 198, value, F_VALUE_S, WHITE, LEFT, 0);
+    text(950, 198, text_of(S_TEMPO), F_VALUE_S, MID, RIGHT, 0);
+    knobs();
+}
+
+static void page_steps(void) {
+    int first = number_of(S_STEP_PAGE) == 2 ? 8 : 0, now = is_set(S_STEP_NOW) ? number_of(S_STEP_NOW) : -1;
+    const int top = BODY_Y + 30, bottom = 200;
+    fill(0, BODY_Y, CANVAS_W, 30, PANEL);
+    fill(0, top, CANVAS_W, KNOB_Y - top, HEADER);
+    for (int v = 32; v <= 96; v += 32) {
+        char mark[12];
+        snprintf(mark, sizeof mark, "%d", v);
+        hline(0, bottom - v, CANVAS_W, PANEL);
+        for (int x = 0; x < CANVAS_W; x += SCREEN_W) text(x + 22, bottom - v + 5, mark, F_SMALL, DISABLED, RIGHT, 0);
+    }
+    for (int i = 0; i < COLUMNS; i++) {
+        int step = first + i, x = i * COLUMN, set = is_set(S_STEP + step);
+        int velocity = clamp(number_of(S_STEP + step), 0, 100) * 127 / 100, playing = step == now;
+        char number[12];
+        snprintf(number, sizeof number, "%d", step + 1);
+        tile(x + 2, 2, 116, 30, playing ? PLAYHEAD : set ? STEP_ON : CELL_OFF);
+        text(x + 60, 23, number, F_NAME, playing || set ? BLACK : step % 4 == 0 ? WHITE : LABEL, CENTER, 0);
+        if (set) {
+            fill(x + 30, bottom - velocity, 64, velocity + 3, playing ? PLAYHEAD : velocity_color(velocity));
+            hline(x + 30, bottom - velocity + 3, 64, HEADER);
+        } else {
+            fill(x + 30, bottom, 64, 3, WHITE);
+        }
+    }
+
+    const struct { const char *caption; int slot, color, font; } facts[] = {
+        {"TRACK", S_NAME, ink(color_from(text_of(S_COLOR), WHITE)), F_VALUE_S},
+        {"PAD", S_PAD, WHITE, F_VALUE_S}, {"PARAMETER", S_PARAMETER, WHITE, F_VALUE_S}};
+    int x = 10, right = is_set(S_MESSAGE) ? 0 : status_tags(status_place(), 0) - 12;
+    if (is_set(S_MESSAGE)) status();
+    for (int k = 0; k < 3; k++) {
+        if (!is_set(facts[k].slot) || x + 90 > right) continue;
+        x += text(x, 56, facts[k].caption, F_LABEL, LABEL, LEFT, 0) + 7;
+        x += text(x, 57, text_of(facts[k].slot), facts[k].font, facts[k].color, LEFT, clamp(right - x, 1, 150)) + 20;
+    }
+    char value[40], part[3][12];
+    split_position(part);
+    snprintf(value, sizeof value, "%.11s:  %.11s:  %.11s", part[0], part[1], part[2]);
+    if (number_of(S_PLAYING)) icon(I_PLAY, 490, 45, PLAY);
+    text(508, 57, value, F_VALUE_S, WHITE, LEFT, 0);
+    // All 16 steps. The frame marks the eight on the knobs.
+    text(718, 56, first ? "9-16" : "1-8", F_LABEL, WHITE, RIGHT, 0);
+    for (int k = 0; k < 16; k++)
+        fill(730 + k * 13 + (k > 7 ? 4 : 0), 45, 10, 12, k == now ? PLAYHEAD : is_set(S_STEP + k) ? STEP_ON : FOCUS);
+    frame(first ? 834 : 726, 41, 109, 20, SELECT);
+    knobs();
+}
+
+static void popup_correct(void) {
+    static const char *const divisions[] = {"4/4", "1/4", "1/8", "1/16", "1/32", "1/64"};
+    char division[SLOT_SIZE];
+    snprintf(division, sizeof division, "%s", text_of(S_DIVISION));
+    char *triplet = strchr(division, 'T');
+    if (triplet) *triplet = 0;
+    for (int n = (int)strlen(division); n > 0 && division[n - 1] == ' '; ) division[--n] = 0;
+
+    text(22, 96, "TIME DIVISION", F_KEY, SELECT, LEFT, 0);
+    frame(20, 108, 364, 46, OUTLINE);
+    for (int k = 0; k < 6; k++) {
+        int x = 22 + k * 60, selected = strcmp(division, divisions[k]) == 0;
+        if (selected) tile(x, 110, 60, 42, SELECT);
+        text(x + 30, 137, divisions[k], selected ? F_BADGE : F_KEY, selected ? ON_SELECT : OUTLINE, CENTER, 0);
+    }
+    if (triplet) tile(392, 108, 78, 46, SELECT);
+    else frame(392, 108, 78, 46, MID);
+    text(431, 137, "TRIPLET", F_KEY, triplet ? ON_SELECT : OUTLINE, CENTER, 0);
+
+    int enabled = number_of(S_CORRECT);
+    text(500, 108, "GLOBAL TIMING CORRECT", F_KEY, SELECT, LEFT, 0);
+    if (enabled) tile(726, 84, 214, 38, SELECT);
+    else frame(726, 84, 214, 38, OUTLINE);
+    text(833, 109, enabled ? "ON" : "OFF", F_KEY, enabled ? ON_SELECT : OUTLINE, CENTER, 0);
+    text(500, 150, "SWING", F_LABEL, DISABLED, LEFT, 0);
+    text(500, 186, text_of(S_SWING), F_NUMBER, WHITE, LEFT, 0);
+    text(726, 150, "STRENGTH", F_LABEL, DISABLED, LEFT, 0);
+    text(726, 186, text_of(S_STRENGTH), F_NUMBER, WHITE, LEFT, 0);
+}
+
+static void page_popup(void) {
+    for (int i = 0; i < COLUMNS; i++) key(i, text_of(S_BUTTON + i));
+    fill(8, 38, 944, 166, PANEL);
+    fill(8, 38, 944, 28, HEADER);
+    box(8, 38, 944, 166, NONE, OUTLINE, 0, 1);
+    if (is_set(S_CORRECT)) {
+        icon(I_CLOCK, 20, 43, WHITE);
+        text(48, 59, text_of(S_POPUP), F_VALUE_S, WHITE, LEFT, 420);
+        popup_correct();
+    } else {
+        text(20, 59, text_of(S_POPUP), F_VALUE_S, WHITE, LEFT, 450);
+        int color = ink(color_from(text_of(S_COLOR), WHITE));
+        fill(22, 98, 4, 62, color);
+        text(38, 114, "TRACK", F_LABEL, LABEL, LEFT, 0);
+        text(38, 150, text_of(S_NAME), F_IDLE_T, color, LEFT, 420);
+        if (number_of(S_PLAYING)) icon(I_PLAY, 540, 140, PLAY);
+        position(640, 104, 160, F_HUGE, 110);
+    }
+    status();
+    knobs();
+}
+
+static void page_idle(void) {
+    progress(0);
+    status();
+    text(240, 62, "BPM", F_NAME, LABEL, CENTER, 0);
+    char whole[12], fraction[12];
+    split_tempo(whole, fraction);
+    int w = width(F_IDLE, whole), gap = 12, x = 240 - (w + gap + width(F_IDLE_M, fraction)) / 2;
+    text(x, 170, whole, F_IDLE, WHITE, LEFT, 0);
+    text(x + w + gap, 170, fraction, F_IDLE_M, DISABLED, LEFT, 0);
+
+    int color = color_from(text_of(S_COLOR), WHITE);
+    char caption[24];
+    snprintf(caption, sizeof caption, "TRACK %.12s", text_of(S_NUMBER));
+    fill(520, 40, 4, 62, color);
+    text(536, 56, caption, F_LABEL, LABEL, LEFT, 0);
+    text(536, 92, text_of(S_NAME), F_IDLE_T, ink(color), LEFT, 214);
+    text(760, 56, "TYPE", F_LABEL, LABEL, LEFT, 0);
+    text(760, 80, text_of(S_TYPE), F_VALUE, WHITE, LEFT, 190);
+    text(760, 100, text_of(S_PRESET), F_VALUE_S, LABEL, LEFT, 190);
+    if (number_of(S_PLAYING)) icon(I_PLAY, 520, 178, PLAY);
+    position(590, 140, 204, F_IDLE_M, 130);
+    for (int i = 0; i < COLUMNS; i++)
+        if (is_set(S_TRACK_NAME + i))
+            fill(i * COLUMN + 1, 264, 118, 8, flag(i, 'c') ? track_color(i) : mix(BLACK, track_color(i), 400));
+}
+
+// One option's choices: side by side when there are up to four, in rows of three when there are more.
+#define TABS 7
+#define OPTIONS 5
+#define CHOICES 12
+static void choices(void) {
+    int count = 0, now = is_set(S_CHOICE_NOW) ? number_of(S_CHOICE_NOW) : -1;
+    int pick = is_set(S_CHOICE_PICK) ? number_of(S_CHOICE_PICK) : -1;
+    while (count < CHOICES && is_set(S_CHOICE + count)) count++;
+    if (count == 0) return;
+    int many = count > 4, per_row = many ? 3 : count, h = many ? 30 : 46;
+    int w = (448 - (per_row - 1) * 8) / per_row;
+    for (int i = 0; i < count; i++) {
+        int x = 496 + i % per_row * (w + 8), y = many ? 76 + i / per_row * 38 : 84;
+        if (i == now) tile(x, y, w, h, SELECT);
+        else frame(x, y, w, h, OUTLINE);
+        if (i == pick) box(x - 3, y - 3, w + 6, h + 6, NONE, ACCENT, 4, 2);
+        text(x + w / 2, y + h / 2 + 6, text_of(S_CHOICE + i), F_KEY, i == now ? ON_SELECT : i == pick ? WHITE : MID, CENTER, w - 8);
+    }
+    if (many) return;                        // no room left for the explanation
+    for (int k = 0; k < 2; k++) text(496, 162 + k * 22, text_of(S_HINT + k), F_VALUE_S, MID, LEFT, 448);
+}
+
+static void page_setup(void) {
+    static const char *const tabs[TABS] = {"TRACK", "BUTTONS", "SHIFT", "KNOBS", "STRIP", "LIGHTS", "SCREENS"};
+    int tab = number_of(S_TAB), row = number_of(S_OPTION_ROW), picking = is_set(S_CHOICE_PICK);
+    for (int i = 0; i < TABS; i++) {
+        if (i == tab) {
+            tile(i * COLUMN + 2, 2, 116, 30, SELECT);
+            text(i * COLUMN + 60, 22, tabs[i], F_KEY, ON_SELECT, CENTER, 108);
+        } else {
+            key(i, tabs[i]);
+        }
+    }
+    text(950, 22, "SETUP", F_KEY, DISABLED, RIGHT, 0);
+    for (int x = 0; x < CANVAS_W; x += 482) {
+        fill(x, BODY_Y, 478, SCREEN_H - BODY_Y, PAGE);
+        fill(x, BODY_Y, 478, 30, HEADER);
+    }
+    int color = color_from(text_of(S_TITLE_COLOR), NONE);
+    if (color != NONE) fill(0, BODY_Y, 4, 30, color);
+    text(14, 57, text_of(S_TITLE), F_VALUE_S, color != NONE ? ink(color) : WHITE, LEFT, 450);
+    for (int i = 0; i < OPTIONS && is_set(S_OPTION + i); i++) {
+        int y = 74 + i * 38, marked = i == row;
+        if (marked) box(6, y, 466, 34, FOCUS, picking ? OUTLINE : ACCENT, 3, 1);
+        text(20, y + 23, text_of(S_OPTION + i), F_VALUE_S, marked ? WHITE : MID, LEFT, 250);
+        text(458, y + 23, text_of(S_OPTION_VALUE + i), F_VALUE_S, marked ? WHITE : LABEL, RIGHT, 180);
+    }
+    if (within(row, 0, OPTIONS)) text(496, 57, text_of(S_OPTION + row), F_VALUE_S, WHITE, LEFT, 140);
+    status();
+    choices();
+    hline(496, 236, 448, FOCUS);
+    static const char *const keys[2][3][2] = {{{"TURN", "MOVE"}, {"PUSH", "CHANGE"}, {"SETUP", "CLOSE"}},
+                                              {{"TURN", "CHOOSE"}, {"PUSH", "KEEP"}, {"LEFT", "CANCEL"}}};
+    for (int k = 0; k < 3; k++) {
+        int x = 496 + k * 150, n = text(x, 258, keys[picking][k][0], F_LABEL, MID, LEFT, 0);
+        text(x + n + 8, 258, keys[picking][k][1], F_LABEL, DISABLED, LEFT, 0);
+    }
+}
+
+// While Shift is held: what the buttons do then.
+static void page_legend(void) {
+    for (int i = 0; i < COLUMNS; i++) key(i, text_of(S_BUTTON + i));
+    for (int x = 0; x < CANVAS_W; x += 482) fill(x, BODY_Y, 478, SCREEN_H - BODY_Y, PAGE);
+    for (int i = 0; i < LEGEND_ROWS * LEGEND_COLUMNS; i++) {
+        const char *entry = text_of(S_LEGEND + i), *job = strchr(entry, '|');
+        if (!job) continue;
+        char button[SLOT_SIZE];
+        snprintf(button, sizeof button, "%.*s", (int)(job - entry), entry);
+        int x = i / LEGEND_ROWS * 240 + 8, y = LEGEND_Y + i % LEGEND_ROWS * LEGEND_H;
+        tile(x, y, 80, 21, FOCUS);
+        text(x + 40, y + 15, button, F_LABEL, WHITE, CENTER, 74);
+        text(x + 90, y + 16, job + 1, F_VALUE_S, MID, LEFT, 136);
+    }
+}
+
+static const struct { const char *name; void (*draw)(void); } pages[] = {
+    {"qlinks", page_qlinks}, {"mixer", page_mixer}, {"perform", page_perform}, {"clips", page_clips},
+    {"steps", page_steps}, {"popup", page_popup}, {"idle", page_idle}, {"setup", page_setup},
+    {"legend", page_legend},
+};
+
+// ---------------------------------------------------------------- what to draw again
+static void mark(int x, int y, int w, int h) {
+    for (int i = 0; i < dirty_count; i++)
+        if (dirty[i].x0 <= x && dirty[i].y0 <= y && dirty[i].x1 >= x + w && dirty[i].y1 >= y + h) return;
+    if (dirty_count == DIRTY_MAX) {
+        screens_redraw_all();
+        return;
+    }
+    dirty[dirty_count++] = (Rect){x, y, x + w, y + h};
+}
+
+void screens_redraw_all(void) {
+    dirty[0] = (Rect){0, 0, CANVAS_W, SCREEN_H};
+    dirty_count = 1;
+}
+
+// The part of the current page that shows a slot. Everything, where a smaller part is not worth
+// working out: only what changes while playing or turning a knob matters.
+static void mark_slot(int slot) {
+    int column = -1;
+    if (within(slot, S_TRACK_NAME, COLUMNS - 1) && !page_is("idle"))
+        mark((slot - S_TRACK_NAME + 1) * COLUMN, 0, COLUMN, KEY_H);        // the next one may offer to add a track
+    if (within(slot, S_TRACK_NAME, 6 * COLUMNS)) column = (slot - S_TRACK_NAME) % COLUMNS;
+    if (within(slot, S_KNOB_NAME, 3 * COLUMNS)) column = (slot - S_KNOB_NAME) % COLUMNS;
+    if (column >= 0) {
+        int x = column * COLUMN;
+        if (page_is("mixer")) mark(x, 0, COLUMN, SCREEN_H);
+        else if (slot >= S_KNOB_NAME) mark(x, KNOB_Y, COLUMN, SCREEN_H - KNOB_Y);
+        else if (page_is("idle")) mark(x, 264, COLUMN, 8);
+        else if (slot < S_TRACK_LEVEL) mark(x, 0, COLUMN, KEY_H);
+        return;
+    }
+    if (slot == S_POSITION || slot == S_PLAYING) {
+        if (page_is("qlinks")) mark(484, 60, 220, 36);
+        else if (page_is("perform")) mark(636, 140, 316, 60);
+        else if (page_is("clips")) mark(776, 181, 184, 23);
+        else if (page_is("steps")) mark(484, 40, 190, 22);
+        else if (page_is("popup")) mark(536, 110, 400, 60);
+        else if (page_is("idle")) mark(516, 150, 444, 64);
+        return;
+    }
+    if (slot == S_PROGRESS) {
+        if (page_is("qlinks")) mark(0, 104, CANVAS_W, 2);
+        else if (page_is("idle")) mark(0, 0, CANVAS_W, 2);
+        return;
+    }
+    if (slot == S_FOCUS) {
+        int y = page_is("mixer") ? BODY_Y : KNOB_Y;
+        mark(0, y, CANVAS_W, SCREEN_H - y);
+        return;
+    }
+    if (within(slot, S_OTHER_NAME, 2 * COLUMNS)) {
+        mark((slot - S_OTHER_NAME) % COLUMNS * COLUMN, 140, COLUMN, 60);
+        return;
+    }
+    if (within(slot, S_MONITOR, COLUMNS)) {
+        if (page_is("mixer")) mark((slot - S_MONITOR) * COLUMN, MONITOR_Y, COLUMN, MONITOR_H);
+        return;
+    }
+    if (slot == S_STATUS || slot == S_MESSAGE) {
+        const Status *at = status_place();
+        if (at) mark(at->x0 - 2, at->y - STATUS_UP, at->x1 - at->x0 + 4, STATUS_H);
+        return;
+    }
+    if (within(slot, S_LEGEND, LEGEND_ROWS * LEGEND_COLUMNS)) {
+        int i = slot - S_LEGEND;
+        if (page_is("legend")) mark(i / LEGEND_ROWS * 240, LEGEND_Y + i % LEGEND_ROWS * LEGEND_H, 240, LEGEND_H);
+        return;
+    }
+    if (slot == S_METERS) return;
+    if (within(slot, S_LEVEL, COLUMNS)) {
+        if (page_is("mixer")) mark((slot - S_LEVEL) * COLUMN + 38, FADER_BOTTOM - METER_H, 38, METER_H);
+        return;
+    }
+    if (slot == S_OUT_LEVEL) {
+        if (page_is("mixer")) mark(OUT_X - 20, FADER_BOTTOM - METER_H, 29, 130);
+        return;
+    }
+    if (slot >= S_TAB && !page_is("setup")) return;
+    if (within(slot, S_CLIP, CLIP_ROWS * COLUMNS) && page_is("clips")) {
+        int i = slot - S_CLIP;
+        mark(i % COLUMNS * COLUMN, BODY_Y + i / COLUMNS * CLIP_H - 2, COLUMN, CLIP_H + 4);
+        return;
+    }
+    if (within(slot, S_STEP, 17) && page_is("steps")) {
+        mark(0, 0, CANVAS_W, SCREEN_H);
+        return;
+    }
+    if (slot == S_PAGE || slot == S_FIRST_TRACK || !page_is("mixer")) screens_redraw_all();
+}
+
+int screens_set(unsigned slot, const char *t, unsigned length) {
+    if (slot >= SLOT_COUNT) return 0;
+    if (length >= SLOT_SIZE) length = SLOT_SIZE - 1;
+    if (strlen(slots[slot]) == length && memcmp(slots[slot], t, length) == 0) return 0;
+    if (slot == S_FOCUS && !page_is("mixer")) {
+        // Only the cells that gain or lose the focus.
+        int was = is_set(S_FOCUS) ? number_of(S_FOCUS) : -1;
+        memcpy(slots[slot], t, length);
+        slots[slot][length] = 0;
+        int now = is_set(S_FOCUS) ? number_of(S_FOCUS) : -1;
+        if (within(was, 0, COLUMNS)) mark(was * COLUMN, KNOB_Y, COLUMN, SCREEN_H - KNOB_Y);
+        if (within(now, 0, COLUMNS)) mark(now * COLUMN, KNOB_Y, COLUMN, SCREEN_H - KNOB_Y);
+        return 1;
+    }
+    memcpy(slots[slot], t, length);
+    slots[slot][length] = 0;
+    mark_slot((int)slot);
+    return 1;
+}
+
+// To 16 bits. Near-gray pixels get the same 5-bit level in all three colors, because green's extra
+// bit would tint dark grays.
+static uint16_t to_565(uint32_t c) {
+    int r = (int)(c >> 16), g = (int)(c >> 8 & 255), b = (int)(c & 255);
+    int high = r > g ? r : g, low = r < g ? r : g;
+    if (b > high) high = b;
+    if (b < low) low = b;
+    if (high - low <= 3) {
+        int k = g >> 3;
+        return (uint16_t)(k << 11 | (k << 1 | k >> 4) << 5 | k);
+    }
+    return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
+}
+
+int screens_draw(uint16_t picture[SCREEN_H][CANVAS_W]) {
+    if (dirty_count == 0) return 0;
+    for (int i = 0; i < dirty_count; i++) {
+        clip = dirty[i];
+        fill(0, 0, CANVAS_W, SCREEN_H, BLACK);
+        for (size_t k = 0; k < sizeof pages / sizeof pages[0]; k++)
+            if (page_is(pages[k].name)) pages[k].draw();
+        for (int y = clip.y0; y < clip.y1; y++)
+            for (int x = clip.x0; x < clip.x1; x++) picture[y][x] = to_565(canvas[y][x]);
+    }
+    dirty_count = 0;
+    return 1;
+}
+
+// ---------------------------------------------------------------- the keyboard's display message
+// Header, then commands that each cover a number of pixel pairs, left to right and top to bottom:
+// 0 = the pairs follow, 1 = one pair repeated, 2 = leave them as they are. 3 shows the result and
+// 0x40 ends the message. The rectangle is always the full width.
+static unsigned char *command(unsigned char *p, int code, int count) {
+    *p++ = (unsigned char)code;
+    *p++ = (unsigned char)(count >> 16);
+    *p++ = (unsigned char)(count >> 8);
+    *p++ = (unsigned char)count;
+    return p;
+}
+static unsigned char *put_pair(unsigned char *p, const uint16_t *pair) {
+    *p++ = (unsigned char)(pair[0] >> 8);
+    *p++ = (unsigned char)pair[0];
+    *p++ = (unsigned char)(pair[1] >> 8);
+    *p++ = (unsigned char)pair[1];
+    return p;
+}
+
+int screens_encode(unsigned char *out, int screen, uint16_t picture[SCREEN_H][CANVAS_W], uint16_t shown[SCREEN_H][CANVAS_W]) {
+    const int left = screen * SCREEN_W, pairs_per_row = SCREEN_W / 2;
+    const size_t row_bytes = SCREEN_W * sizeof(uint16_t);
+    int y0 = 0, y1 = SCREEN_H;
+    if (shown) {
+        while (y0 < y1 && memcmp(picture[y0] + left, shown[y0] + left, row_bytes) == 0) y0++;
+        while (y1 > y0 && memcmp(picture[y1 - 1] + left, shown[y1 - 1] + left, row_bytes) == 0) y1--;
+        if (y0 == y1) return 0;
+    }
+    const int pairs = (y1 - y0) * pairs_per_row, rows = y1 - y0;
+    const unsigned char header[16] = {0x84, 0, (unsigned char)screen, 0x60, 0, 0, 0, 0, 0, 0, (unsigned char)(y0 >> 8), (unsigned char)y0,
+                                      SCREEN_W >> 8, SCREEN_W & 255, (unsigned char)(rows >> 8), (unsigned char)rows};
+    memcpy(out, header, sizeof header);
+    unsigned char *p = out + sizeof header;
+#define PAIR(i) (picture[y0 + (i) / pairs_per_row] + left + (i) % pairs_per_row * 2)
+#define SHOWN(i) (shown[y0 + (i) / pairs_per_row] + left + (i) % pairs_per_row * 2)
+#define SPARE 24                     /* one more short command and the end of the message */
+#define SAME(a, b) ((a)[0] == (b)[0] && (a)[1] == (b)[1])
+    int i = 0;
+    while (i < pairs) {
+        int from = i++;
+        const uint16_t *pair = PAIR(from);
+        if (shown && SAME(pair, SHOWN(from))) {
+            while (i < pairs && SAME(PAIR(i), SHOWN(i))) i++;
+            p = command(p, 2, i - from);
+        } else if (i < pairs && SAME(pair, PAIR(i))) {
+            while (i < pairs && SAME(pair, PAIR(i))) i++;
+            p = put_pair(command(p, 1, i - from), pair);
+        } else {
+            while (i < pairs && !(shown && SAME(PAIR(i), SHOWN(i))) && !(i + 1 < pairs && SAME(PAIR(i), PAIR(i + 1)))) i++;
+            if (p - out + 4 + 4 * (i - from) > DISPLAY_MESSAGE_MAX - SPARE) { i = 0; break; }
+            p = command(p, 0, i - from);
+            for (int k = from; k < i; k++) p = put_pair(p, PAIR(k));
+            continue;
+        }
+        if (p - out > DISPLAY_MESSAGE_MAX - SPARE) { i = 0; break; }
+    }
+    if (i < pairs || p - out > 20 + 4 * pairs) {     // too finely broken up: send the rows as they are
+        p = command(out + sizeof header, 0, pairs);
+        for (int k = 0; k < pairs; k++) p = put_pair(p, PAIR(k));
+    }
+    p = command(p, 2, 0);
+    p = command(p, 3, 0);
+    p = command(p, 0x40, 0);
+    return (int)(p - out);
+}

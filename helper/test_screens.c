@@ -1,0 +1,237 @@
+// Tests screens.c on a PC. A small model of the keyboard's display unpacks every message, so what
+// is checked is what the keyboard would show. Run helper/test.sh.
+//   test_screens            the checks
+//   test_screens PAGES OUT  draws the pages in the text file PAGES ("slot text" lines, "= name"
+//                           ends a page) into OUT/name.ppm
+#include "screens.c"
+
+#include <time.h>
+
+static uint16_t picture[SCREEN_H][CANVAS_W], shown[SCREEN_H][CANVAS_W], display[SCREEN_H][CANVAS_W];
+static unsigned char message[DISPLAY_MESSAGE_MAX];
+static int have_shown, bytes_sent;
+
+// Unpacks one message. Returns 0 if it is malformed.
+static int receive(const unsigned char *m, int length) {
+    if (length < 28 || m[0] != 0x84 || m[2] > 1 || m[3] != 0x60) return 0;
+    int x = m[8] << 8 | m[9], y = m[10] << 8 | m[11], w = m[12] << 8 | m[13], h = m[14] << 8 | m[15];
+    if (x != 0 || w != SCREEN_W || h < 1 || y + h > SCREEN_H) return 0;
+    int at = 0, pairs = w * h / 2, i = 16;
+    while (i + 4 <= length) {
+        int code = m[i], count = m[i + 1] << 16 | m[i + 2] << 8 | m[i + 3];
+        i += 4;
+        if (code == 0x40) return i == length && at == pairs;
+        if (code == 3) continue;
+        if (code > 2 || at + count > pairs) return 0;
+        for (int k = 0; k < count && code != 2; k++) {
+            const unsigned char *pair = m + i + (code == 0 ? 4 * k : 0);
+            if (pair + 4 > m + length) return 0;
+            uint16_t *to = &display[y + (at + k) * 2 / w][m[2] * SCREEN_W + (at + k) * 2 % w];
+            to[0] = (uint16_t)(pair[0] << 8 | pair[1]);
+            to[1] = (uint16_t)(pair[2] << 8 | pair[3]);
+        }
+        at += count;
+        i += code == 0 ? 4 * count : code == 1 ? 4 : 0;
+    }
+    return 0;
+}
+
+// Draw and send what changed. Returns 0 if the display does not show the picture afterwards.
+static int update(void) {
+    screens_draw(picture);
+    bytes_sent = 0;
+    for (int screen = 0; screen < 2; screen++) {
+        int n = screens_encode(message, screen, picture, have_shown ? shown : NULL);
+        if (n > DISPLAY_MESSAGE_MAX || (n > 0 && !receive(message, n))) return 0;
+        bytes_sent += n;
+    }
+    memcpy(shown, picture, sizeof shown);
+    have_shown = 1;
+    return memcmp(display, picture, sizeof display) == 0;
+}
+
+static void set(int slot, const char *t) { screens_set((unsigned)slot, t, (unsigned)strlen(t)); }
+
+static int draw_file(const char *path, const char *folder) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 1;
+    char line[300];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == '=') {
+            char name[400];
+            struct timespec a, b;
+            clock_gettime(CLOCK_MONOTONIC, &a);
+            int good = update();
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            printf("%-14s %s, %6d bytes, %.2f ms here\n", line + 2, good ? "ok" : "BAD", bytes_sent,
+                   (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6);
+            snprintf(name, sizeof name, "%s/%s.ppm", folder, line + 2);
+            FILE *o = fopen(name, "wb");
+            if (!o) return 1;
+            fprintf(o, "P6 %d %d 255\n", CANVAS_W, SCREEN_H);
+            for (int y = 0; y < SCREEN_H; y++)
+                for (int x = 0; x < CANVAS_W; x++) {
+                    int c = display[y][x], r = c >> 11, g = c >> 5 & 63, b5 = c & 31;
+                    fputc(r << 3 | r >> 2, o);
+                    fputc(g << 2 | g >> 4, o);
+                    fputc(b5 << 3 | b5 >> 2, o);
+                }
+            fclose(o);
+        } else {
+            char *space = strchr(line, ' ');
+            if (space) set(atoi(line), space + 1);
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+static int expect(const char *name, int ok) {
+    printf("%s  %s\n", ok ? "ok  " : "FAIL", name);
+    return !ok;
+}
+
+static void random_text(int slot) {
+    static const char *const samples[] = {"", "Écho: Mute on", "Å: Solo", "0", "1", "2", "5", "7", "128.00", "1 2 03", "12 4 95", "cmsaq", "c", "500", "b250",
+        "1000", "-50", "50", "On", "A name that is much too long for its place", "ff0000", "00aaff", "\xE9t\xE9", "9", "1/16T",
+        "40 96", "96 1", "r00aaffClip", "pff0000Beat", "q5200ffStabs", "off4400Take", "ff00ff 3 Rhodes", "-999999", "x"};
+    static const char *const words[] = {"IN", "AUTO", "OFF", "RECORD ARM", "Monitor", "Always on: you hear what you play or sing."};
+    static const char *const states[] = {"---", "R--", "ow-", "--t", "rwtGRID VIEW", "Owt", "-w-BROWSER", "", "R"};
+    static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
+    if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
+    else if (slot == S_POSITION) set(slot, positions[(size_t)rand() % (sizeof positions / sizeof positions[0])]);
+    else if (within(slot, S_LEGEND, 36) && rand() % 4) set(slot, rand() % 2 ? "QUANTIZE|Timing Correct" : "|");
+    else if (slot >= S_MONITOR && rand() % 2) set(slot, words[(size_t)rand() % (sizeof words / sizeof words[0])]);
+    else set(slot, samples[(size_t)rand() % (sizeof samples / sizeof samples[0])]);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3) return draw_file(argv[1], argv[2]);
+    int bad = 0;
+    static uint16_t whole[SCREEN_H][CANVAS_W];
+
+    srand(1);
+    int good = 1, same = 1;
+    for (size_t p = 0; p < sizeof pages / sizeof pages[0]; p++) {
+        set(S_PAGE, pages[p].name);
+        for (int round = 0; round < 500; round++) {
+            for (int n = rand() % 6; n >= 0; n--) random_text(1 + rand() % (SLOT_COUNT - 1));
+            good = good && update();
+            if (round % 5) continue;
+            screens_redraw_all();                     // the same page, drawn from scratch
+            screens_draw(whole);
+            if (memcmp(whole, picture, sizeof whole) != 0 && same) {
+                same = 0;
+                printf("      %s differs after %d rounds\n", pages[p].name, round);
+            }
+        }
+    }
+    bad += expect("the display shows every picture that was sent", good);
+    bad += expect("drawing only what changed gives the whole page", same);
+
+    // The same for the first empty track, which offers to add one.
+    same = 1;
+    for (size_t p = 0; p < sizeof pages / sizeof pages[0]; p++) {
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        set(S_PAGE, pages[p].name);
+        for (int round = 0; round < 300; round++) {
+            int i = rand() % COLUMNS;
+            if (rand() % 3) set(S_TRACK_NAME + i, rand() % 2 ? "" : "Kick");
+            else if (rand() % 2) set(S_TRACK_FLAGS + i, rand() % 2 ? "cmsa" : "");
+            else set(S_LEVEL + i, rand() % 2 ? "40 80" : "");
+            screens_draw(picture);
+            screens_redraw_all();
+            screens_draw(whole);
+            same = same && memcmp(whole, picture, sizeof whole) == 0;
+        }
+    }
+    bad += expect("so it does while tracks come and go", same);
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "mixer");
+    set(S_TRACK_NAME, "Kick");
+    screens_draw(whole);
+    int hint = 0, other = 0;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < COLUMN - 4; x++) {
+            hint += whole[y][COLUMN + 2 + x] != whole[2][COLUMN + 2];
+            other += whole[y][2 * COLUMN + 2 + x] != whole[2][2 * COLUMN + 2];
+        }
+    bad += expect("only the first empty track offers to add one", hint > 60 && other == 0);
+
+    // The status line: recording is never pushed out by a message.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    int kept = 1;
+    for (size_t p = 0; p < sizeof status_places / sizeof status_places[0]; p++) {
+        const Status *at = status_places + p;
+        set(S_PAGE, at->page);
+        for (int round = 0; round < 3; round++) {
+            set(S_STATUS, round == 2 ? "---" : "RwtSTEP SEQUENCER");
+            set(S_MESSAGE, round == 0 ? "" : "A message that is longer than the place it has");
+            screens_draw(picture);
+            int red = 0, letters = 0;
+            for (int y = at->y - 13; y < at->y + 4; y++)
+                for (int x = at->x0; x < at->x1; x++) {
+                    red += x > at->x1 - 130 && picture[y][x] == to_565(ACCENT);
+                    letters += x < at->x0 + 40 && picture[y][x] == to_565(WHITE);
+                }
+            kept = kept && (round == 2 ? red == 0 : red > 300) && (round == 0 || letters > 20);
+        }
+    }
+    bad += expect("every page tells of a recording, with a message beside it", kept);
+
+    // Meters: moving all of them sends little, so that they can run beside everything else.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "mixer");
+    for (int i = 0; i < 8; i++) {
+        set(S_TRACK_NAME + i, "Track");
+        set(S_TRACK_COLOR + i, "00aaff");
+        set(S_TRACK_LEVEL + i, "708");
+    }
+    good = good && update();
+    int most = 0, most_drawn = 0;
+    for (int round = 0; round < 200; round++) {
+        for (int i = 0; i < 9; i++) {
+            char levels[24];
+            snprintf(levels, sizeof levels, "%d %d", rand() % (METER_H + 1), rand() % (METER_H + 1));
+            set(S_LEVEL + i, levels);
+        }
+        int drawn = 0;
+        for (int i = 0; i < dirty_count; i++) drawn += (dirty[i].x1 - dirty[i].x0) * (dirty[i].y1 - dirty[i].y0);
+        if (drawn > most_drawn) most_drawn = drawn;
+        good = good && update();
+        if (bytes_sent > most) most = bytes_sent;
+    }
+    printf("      9 meters moving at once: at most %d bytes of %d, %d pixels drawn\n", most, 2 * SCREEN_W * SCREEN_H * 2, most_drawn);
+    bad += expect("moving meters send under 5 % of a picture", good && most < 2 * SCREEN_W * SCREEN_H * 2 / 20);
+    set(S_LEVEL, "96 0");
+    update();
+    bad += expect("a meter reaches the top of the scale, a silent one stays at the bottom",
+                  picture[FADER_BOTTOM - METER_H + 1][40] == to_565(0x00AAFF) && picture[FADER_BOTTOM - 1][60] == to_565(0x00AAFF) &&
+                  picture[FADER_BOTTOM - 2][60] != to_565(0x00AAFF));
+
+    // Pictures that are hard to pack.
+    for (int kind = 0; kind < 4; kind++) {
+        for (int y = 0; y < SCREEN_H; y++)
+            for (int x = 0; x < CANVAS_W; x++)
+                picture[y][x] = (uint16_t)(kind == 0 ? rand() : kind == 1 ? x % 4 < 2 : kind == 2 ? (x / 2 % 3 == 0) * rand() : 7);
+        for (int again = 0; again < 2; again++) {
+            for (int screen = 0; screen < 2; screen++) {
+                int n = screens_encode(message, screen, picture, again ? shown : NULL);
+                good = good && n > 0 && n <= DISPLAY_MESSAGE_MAX && receive(message, n);
+            }
+            good = good && memcmp(display, picture, sizeof display) == 0;
+            for (int i = 0; i < 2000; i++) {
+                shown[rand() % SCREEN_H][rand() % CANVAS_W] ^= 1;
+            }
+            memcpy(display, shown, sizeof display);
+            for (int y = 0; y < SCREEN_H; y++) shown[y][0] = display[y][0] = (uint16_t)~picture[y][0], shown[y][SCREEN_W] = display[y][SCREEN_W] = (uint16_t)~picture[y][SCREEN_W];
+        }
+    }
+    bad += expect("noise, stripes and plain color arrive intact", good);
+    memcpy(shown, picture, sizeof shown);
+    bad += expect("nothing is sent when nothing changed", screens_encode(message, 0, picture, shown) == 0);
+    bad += expect("a slot that does not exist is refused", !screens_set(SLOT_COUNT, "x", 1));
+    printf(bad ? "%d failed\n" : "all passed\n", bad);
+    return bad != 0;
+}

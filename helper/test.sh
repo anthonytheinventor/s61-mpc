@@ -1,0 +1,14 @@
+#!/bin/sh
+# Test the helper on a PC (Linux or WSL with gcc and libasound2-dev). No MPC or keyboard needed.
+cd "$(dirname "$0")" || exit 1
+out="$(mktemp -d)"
+trap 'rm -r "$out"' EXIT
+flags="-Wall -Wextra -Wno-unused-function -fsanitize=address,undefined"
+(gcc -O2 $flags -o "$out/screens" test_screens.c && "$out/screens") &
+(gcc -O1 $flags -o "$out/helper" test_helper.c -lasound -lpthread && "$out/helper" 2>/dev/null) || code=1
+wait $! || code=1
+(gcc -O2 $flags -o "$out/levels" test_levels.c -lm -lpthread && "$out/levels") &
+levels=$!
+gcc -O2 $flags -o "$out/meters" test_meters.c meters.c -lm && "$out/meters" || code=1
+wait $levels || code=1
+exit ${code:-0}

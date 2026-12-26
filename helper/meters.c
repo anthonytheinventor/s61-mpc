@@ -1,0 +1,269 @@
+#include "meters.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+#define WIDTH 1280
+#define HEIGHT 800
+#define STRIP_STEP 159
+#define COLOR_COLUMN 84                      /* the colored line on top of the first strip's header, */
+#define COLOR_ROW 3                          /* beside the handle that hangs into strips 4 and 5 */
+#define BOTTOM_ROW 651                       /* the row under the bars */
+#define TAB_ROW 741
+
+static const int columns[2] = { 64, 99 };    /* inside the first strip's two bars */
+
+static uint32_t look(struct picture *p, int x, int y) {
+    ++p->looks;
+    size_t at = p->turned ? (size_t)(WIDTH - 1 - x) * HEIGHT + (size_t)y : (size_t)y * WIDTH + (size_t)x;
+    return p->pixels[at] & 0xFFFFFF;
+}
+
+static int red(uint32_t c) { return (int)(c >> 16); }
+static int green(uint32_t c) { return (int)(c >> 8 & 255); }
+static int blue(uint32_t c) { return (int)(c & 255); }
+
+static int near(uint32_t c, int r, int g, int b) {
+    return abs(red(c) - r) <= 3 && abs(green(c) - g) <= 3 && abs(blue(c) - b) <= 3;
+}
+
+static int distance(uint32_t a, uint32_t b) {
+    return abs(red(a) - red(b)) + abs(green(a) - green(b)) + abs(blue(a) - blue(b));
+}
+
+// A strip with a track has a colored header; an empty place is dark gray or black.
+static int has_track(uint32_t color) {
+    return red(color) > 60 || green(color) > 60 || blue(color) > 60;
+}
+
+int meters_mixer_shown(struct picture *p) {
+    // The red line over the first tab, the gray ones over the second and third, black between them.
+    if (!near(look(p, 100, TAB_ROW), 211, 17, 69) || !near(look(p, 320, TAB_ROW), 36, 36, 40) ||
+        !near(look(p, 530, TAB_ROW), 36, 36, 40) || !near(look(p, 212, TAB_ROW), 0, 0, 0)) {
+        return 0;
+    }
+    // Two black pixels to the right of each track, a pixel or two apart from page to page. While the
+    // mixer is being dragged sideways they are somewhere else.
+    int tracks = 0;
+    for (int s = 0; s < METER_STRIPS - 1; ++s) {
+        if (!has_track(look(p, COLOR_COLUMN + s * STRIP_STEP, COLOR_ROW))) {
+            break;
+        }
+        ++tracks;
+        int black = 0;
+        for (int x = 158; x <= 164; ++x) {
+            black += look(p, x + s * STRIP_STEP, 400) == 0;
+        }
+        if (black < 1 || black > 4) {
+            return 0;
+        }
+    }
+    return tracks > 0;
+}
+
+// How high a bar reaches. The fader's line can cross it and a peak line can hang over it, but both
+// are thinner than 6 rows, so two rows 6 apart that have the color belong to the bar. The search
+// comes from above: when the MPC is drawing just then, part of the bar can be missing.
+static int bar_level(struct picture *p, int x, int bottom, uint32_t color) {
+    int top = bottom;
+    for (int row = bottom - METER_FULL - 2; row <= bottom - 9; row += 11) {
+        if (look(p, x, row) == color && look(p, x, row + 6) == color) {
+            top = row;
+            break;
+        }
+    }
+    for (int row = top - 1; row >= bottom - METER_FULL && top - row <= 6; --row) {
+        if (look(p, x, row) == color) {
+            top = row;
+        }
+    }
+    // The 3 rows that are always drawn are the "inf" line.
+    int level = bottom - top;
+    return level <= 3 ? 0 : level > METER_FULL ? METER_FULL : level;
+}
+
+// Submixes, returns and outputs are numbered from 1 as well, but have icons of their own: the first two
+// a line on top with little below it, the last a line at the bottom with a gap above it.
+#define ICON_X 10                            /* where an icon can be */
+#define ICON_W 21
+static int is_other(struct picture *p, int s) {
+    enum { TOP, MIDDLE, GAP, BASE, ROWS };
+    static const int rows[ROWS] = { 19, 22, 28, 30 };
+    int shade[ROWS][ICON_W], most = 0, count[ROWS] = { 0 }, longest[ROWS] = { 0 };
+    uint32_t behind = look(p, s * STRIP_STEP + 100, 12);
+    for (int row = 0; row < ROWS; ++row) {
+        for (int x = 0; x < ICON_W; ++x) {
+            shade[row][x] = distance(look(p, s * STRIP_STEP + ICON_X + x, rows[row]), behind);
+            most = shade[row][x] > most ? shade[row][x] : most;
+        }
+    }
+    if (most < 60) {
+        return 0;
+    }
+    for (int row = 0; row < ROWS; ++row) {
+        for (int x = 0, run = 0; x < ICON_W; ++x) {
+            int lit = shade[row][x] * 3 >= most;
+            count[row] += lit;
+            run = lit ? run + 1 : 0;
+            longest[row] = run > longest[row] ? run : longest[row];
+        }
+    }
+    return (longest[TOP] >= 12 && count[MIDDLE] <= 5) || (longest[BASE] >= 11 && count[GAP] == 0);
+}
+
+void meters_read_mixer(struct picture *p, struct strip strips[METER_STRIPS]) {
+    // The tracks come first, so all strips left of a track are tracks.
+    for (int s = METER_STRIPS - 1, tracks = 0; s >= 0; --s) {
+        struct strip *strip = &strips[s];
+        strip->color = look(p, COLOR_COLUMN + s * STRIP_STEP, COLOR_ROW);
+        strip->used = has_track(strip->color) && (tracks || !is_other(p, s));
+        tracks = tracks || strip->used;
+        for (int side = 0; side < 2; ++side) {
+            strip->level[side] = strip->used ? bar_level(p, columns[side] + s * STRIP_STEP, BOTTOM_ROW, strip->color) : 0;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- track numbers
+// The digits of the track numbers as the Track Mixer draws them, 0 = background to 9 = letter.
+static const char digits[10][14][13] = {
+    { "001699720000", "029999996000", "089976999300", "399200089600", "696000039900",
+      "795000029910", "895000019910", "894000019910", "895000029910", "796000029910",
+      "698000049900", "299600299600", "089999999200", "007999991000" },
+    { "000167100000", "004999200000", "179999200000", "899689200000", "492089200000",
+      "000089200000", "000089200000", "000089200000", "000089200000", "000089200000",
+      "000089200000", "000089200000", "000089200000", "000089200000" },
+    { "269998300000", "799999950000", "787689992000", "000002992000", "000001893000",
+      "000002992000", "000007971000", "000079920000", "000699200000", "005993000000",
+      "049930000000", "499300000000", "899999996000", "899999996000" },
+    { "058999610000", "599999981000", "497657996000", "000000697000", "000000597000",
+      "000003995000", "029999971000", "029999982000", "001114997100", "000000398100",
+      "000000398100", "100000798100", "699999994000", "699999970000" },
+    { "000376100000", "000796000000", "002992000000", "005970000000", "018940000000",
+      "039810451000", "069601893000", "189201893000", "497001893000", "797556997400",
+      "899999999700", "788888999700", "000001893000", "000001893000" },
+    { "177777776100", "299999998100", "299888887100", "395000000000", "395000000000",
+      "494477510000", "499999994000", "499888998100", "000000399100", "000000189200",
+      "000000189100", "100000798100", "699999995000", "699999960000" },
+    { "000488875100", "028999999200", "089975567100", "399200000000", "796000000000",
+      "894477610000", "899999996000", "899878999200", "893000089500", "894000069700",
+      "696000069600", "299400399500", "079999998100", "007999981000" },
+    { "677777773000", "899999994000", "788888994000", "000000893000", "000003981000",
+      "000008940000", "000039910000", "000079500000", "000299100000", "000696000000",
+      "001892000000", "006970000000", "018930000000", "049810000000" },
+    { "001688860000", "049999999300", "299976899820", "399300039920", "398200029930",
+      "299700179820", "049999999400", "049999999300", "299821399820", "598100028940",
+      "697000018940", "499500069930", "289999999700", "038999997100" },
+    { "003898500000", "069999982000", "399867997000", "796000299200", "894000079500",
+      "794000059600", "799300389700", "299999999800", "038999889700", "000000069600",
+      "000000189500", "000000799200", "399999996000", "499999940000" },
+};
+
+#define NUMBER_X 30                          /* where a strip's number can be, right of its icon */
+#define NUMBER_W 42
+#define NUMBER_Y 18
+#define DIGIT_H 14
+#define DIGIT_W 12
+#define WORST_MATCH 220                      /* a digit that fits seldom differs by more than 180 */
+#define BEST_LEAD 40                         /* and the next best one differs by 49 more */
+
+// The digit in columns from to end of a number, or -1.
+static int read_digit(int shade[DIGIT_H][NUMBER_W], int from, int end) {
+    int best = -1, best_off = 100000, next_off = 100000;
+    if (end - from > DIGIT_W) {
+        return -1;
+    }
+    for (int digit = 0; digit < 10; ++digit) {
+        int digit_off = 100000;
+        for (int shift = -1; shift <= 1; ++shift) {
+            int off = 0;
+            for (int y = 0; y < DIGIT_H; ++y) {
+                for (int x = 0; x < DIGIT_W; ++x) {
+                    int at = from + x - shift;
+                    off += abs((at >= from && at < end ? shade[y][at] : 0) - (digits[digit][y][x] - '0'));
+                }
+            }
+            digit_off = off < digit_off ? off : digit_off;
+        }
+        if (digit_off < best_off) {
+            next_off = best_off;
+            best_off = digit_off;
+            best = digit;
+        } else if (digit_off < next_off) {
+            next_off = digit_off;
+        }
+    }
+    return best_off <= WORST_MATCH && next_off - best_off >= BEST_LEAD ? best : -1;
+}
+
+// The number in a strip's header, or 0. It has the track's color, or black or white on the track's color.
+static int read_number(struct picture *p, int s) {
+    int shade[DIGIT_H][NUMBER_W], most = 0, number = 0, from = -1;
+    uint32_t behind = look(p, s * STRIP_STEP + 100, 12);
+    for (int y = 0; y < DIGIT_H; ++y) {
+        for (int x = 0; x < NUMBER_W; ++x) {
+            shade[y][x] = distance(look(p, s * STRIP_STEP + NUMBER_X + x, NUMBER_Y + y), behind);
+            most = shade[y][x] > most ? shade[y][x] : most;
+        }
+    }
+    if (most < 60) {
+        return 0;
+    }
+    for (int x = 0; x <= NUMBER_W; ++x) {
+        int part = 0;                        // of a digit
+        for (int y = 0; y < DIGIT_H && x < NUMBER_W; ++y) {
+            part = part || shade[y][x] * 3 >= most;
+            shade[y][x] = shade[y][x] * 10 / most > 9 ? 9 : shade[y][x] * 10 / most;
+        }
+        if (part && from < 0) {
+            from = x;
+        } else if (!part && from >= 0) {
+            int digit = read_digit(shade, from, x);
+            if (digit < 0 || number > 99) {
+                return 0;
+            }
+            number = number * 10 + digit;
+            from = -1;
+        }
+    }
+    return from < 0 ? number : 0;
+}
+
+int meters_first_track(struct picture *p) {
+    int first = read_number(p, 0);
+    if (first > 0 && has_track(look(p, COLOR_COLUMN + STRIP_STEP, COLOR_ROW)) && read_number(p, 1) != first + 1) {
+        return 0;
+    }
+    return first;
+}
+
+// ---------------------------------------------------------------- the Main page
+#define MAIN_CAP_ROW 120                     /* the colored line on top of each of the two meters */
+#define MAIN_BOTTOM_ROW 730                  /* the row under the bars */
+
+static const int main_caps[2] = { 150, 220 };
+static const int main_columns[2][2] = { { 140, 160 }, { 210, 228 } };
+
+int meters_main_shown(struct picture *p) {
+    // The main output's gray, the panels and the gaps beside and below them.
+    if (!near(look(p, main_caps[1], MAIN_CAP_ROW), 162, 169, 173) || !near(look(p, 215, MAIN_BOTTOM_ROW - 2), 162, 169, 173) ||
+        !near(look(p, 122, 400), 36, 36, 40) || !near(look(p, 248, 200), 36, 36, 40) ||
+        !near(look(p, 185, 400), 23, 23, 23) || !near(look(p, 220, MAIN_BOTTOM_ROW + 3), 23, 23, 23)) {
+        return 0;
+    }
+    return has_track(look(p, main_caps[0], MAIN_CAP_ROW));
+}
+
+void meters_read_main(struct picture *p, struct strip strips[2]) {
+    for (int m = 0; m < 2; ++m) {
+        strips[m].used = 1;
+        strips[m].color = look(p, main_caps[m], MAIN_CAP_ROW);
+        for (int side = 0; side < 2; ++side) {
+            strips[m].level[side] = bar_level(p, main_columns[m][side], MAIN_BOTTOM_ROW, strips[m].color);
+        }
+    }
+}
+
+double meters_db(int level) {
+    return level <= 0 ? -100.0 : 6.0 + 40.0 * log10((double)level / METER_FULL);
+}

@@ -1,0 +1,637 @@
+-----------------------------------------------------------------------------------------------
+-- kompleteKontrolS61.lua
+--
+-- Native Instruments Komplete Kontrol S61 MK2 on a standalone MPC: the 8 knobs.
+--
+-- The S61's knobs, buttons and 4-D encoder use USB HID, which a script cannot read. On load this
+-- script starts s61helper (in the same folder as this script), a separate program that turns them
+-- into MIDI on a port called "S61 Controls". kompleteKontrolS61Controls.lua handles that port and
+-- calls the functions here for the knobs and the page buttons.
+--
+-- The knobs have 4 pages, switched with the two page buttons:
+--   page 1: Q-Link banks 1 and 2 (knobs 1-4 and 5-8)
+--   page 2: Q-Link banks 3 and 4
+--   page 3: Mixer: the volumes of the 8 tracks in the group of 8 that holds the current track
+--           (tracks 1-8, 9-16, ...)
+--   page 4: Perform: Track, Preset, Volume, Pan, Send 1, Send 2, Swing, Bar
+-- In Clip Launch they are the volumes of the 8 tracks, and in the Step Sequencer the velocities of
+-- 8 steps. With Shift held they move values in small steps. Their speed and the page that comes up
+-- first are options (Setup, see kompleteKontrolS61Controls.lua).
+--
+-- The knobs have no end stops, so nothing jumps when the page or the track changes. Keys, wheels
+-- and pedals are left alone and play MPC tracks as normal.
+-----------------------------------------------------------------------------------------------
+
+----------------------------------------- CONSTANTS -------------------------------------------
+
+local knobsPerPage = 8;
+
+-- Q-Link index for each knob on pages 1 and 2, left to right. The MPC numbers its Q-Links in
+-- rows from the bottom, and each bank is one column, so bank 1 from top to bottom is 12, 8, 4, 0.
+local qlinkOrder = { 12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3 };
+
+-- What the screen shows when you switch to each page.
+local pageNames = {
+    { "Page 1: Q-Links", "Banks 1 and 2" },
+    { "Page 2: Q-Links", "Banks 3 and 4" },
+    { "Page 3: Mixer", "Track volumes" },
+    { "Page 4: Perform", "Current track" },
+};
+
+-- A slot is a knob on a page: page 1 has slots 0-7, page 2 has 8-15, and so on.
+local mixerFirstSlot = 16;
+local mixerTracks = 8;
+local trackSlot = 24;
+local presetSlot = 25;
+local volumeSlot = 26;
+local panSlot = 27;
+local send1Slot = 28;
+local send2Slot = 29;
+local swingSlot = 30;
+local barSlot = 31;
+local stepFirstSlot = 32;                  -- 16 steps
+local mixerPage = 3;
+
+local faderStep = 1 / 127;                 -- volume, pan, send and swing change per click
+local fineSteps = 8;                       -- small steps in one normal step
+local clicksPerItem = 6;                   -- clicks to the next track, preset or bar
+
+-- Q-Link targets that move in whole units, with their whole range.
+local qlinkRanges = {
+    ["SEQUENCE TEMPO"] = { 20, 999 },
+    ["GLOBAL TEMPO"] = { 20, 999 },
+    ["SEQUENCE LENGTH"] = { 1, 12600 },
+};
+
+local timerMs = 40;                        -- while a value has to settle
+local settleMs = 300;                      -- the MPC has applied a knob's last value after this
+
+-- Loading this library starts s61helper once. It sits in the same folder as this script, so the
+-- folder can have any name and live anywhere inside Devices. One launcher per MPC generation; the
+-- MPC loads only the one built for it.
+local helperLaunchers = {
+    "libs61launch.so",                     -- Gen 1 MPCs (32-bit)
+    "libs61launch64.so",                   -- Gen 2 MPCs (64-bit)
+};
+
+-- The folder this script runs from, or nil if Lua cannot tell.
+local scriptSource = (function()
+    -- Level 1 is the function passed to pcall, which lives in the script file.
+    local ok, info = pcall(function() return debug.getinfo(1, "S"); end);
+    if ok and info ~= nil then
+        return info.source;
+    end
+    return nil;
+end)();
+local scriptFolder = nil;
+if type(scriptSource) == "string" then
+    scriptFolder = scriptSource:gsub("^@", ""):match("^(.*)/[^/]*$");
+end
+
+------------------------------------- SHARED VARIABLES ----------------------------------------
+
+local loaded = false;
+local takenOver = false;                   -- the helper has the knobs
+local currentPage = 1;                     -- 1-4
+local pageBeforeMixer = nil;               -- while the Mixer page is there because of the Track Mixer
+local view = nil;                          -- "clips" or "steps" while such a screen has the knobs
+local stepPage = 0;                        -- 0 = steps 1-8, 1 = steps 9-16
+local fine = false;                        -- Shift is held
+local mixerBase = 0;                       -- first track index of the Mixer page
+local followed = {};                       -- slot -> the value a knob has reached (see reachedValue)
+local settleFrom = nil;                    -- when a knob last moved a value, until it has settled
+local timerRunning = false;
+local clicksLeft = {};                     -- slot -> clicks not yet turned into a track, preset or bar
+local speed = 1;                           -- clicks that one click of a knob counts for
+local partsLeft = {};                      -- knob -> the part of a click not used yet, at half speed
+
+----------------------------------------- FUNCTIONS -------------------------------------------
+
+local function resetState()
+    takenOver = false;
+    currentPage = 1;
+    pageBeforeMixer = nil;
+    view = nil;
+    stepPage = 0;
+    fine = false;
+    mixerBase = 0;
+    followed = {};
+    settleFrom = nil;
+    timerRunning = false;
+    clicksLeft = {};
+end
+
+local function show(primary, secondary)
+    mpc.ui.ShowTUIFeedback(primary, secondary or "");
+end
+
+-- show, and on the S61's screens too. For what they do not show anyway.
+local function announce(primary, secondary)
+    show(primary, secondary);
+    if kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.ShowMessage ~= nil then
+        kompleteKontrolS61Controls.ShowMessage(primary, secondary);
+    end
+end
+
+local function clamp(value, low, high)
+    return math.max(low, math.min(high, value));
+end
+
+local function wholeNumber(value)
+    return math.floor(value + 0.5);
+end
+
+-- Milliseconds since a reading of the timer's clock, which wraps at 32 bits.
+local function msSince(time)
+    return (kompleteKontrolS61.timer.Now() - time) & 0xFFFFFFFF;
+end
+
+-- The value a knob has reached, or the MPC's own when something else moved it since.
+--
+-- The MPC applies a value a moment after it is set and rounds many of them, so the script keeps
+-- its own copy. HandleTimer reads what the MPC made of it once the knob rests; if that has
+-- changed by the next turn, something else moved the value and the knob starts from there.
+local function reachedValue(slot, get)
+    local last = followed[slot];
+    if last ~= nil and (last.settled == nil or last.settled == get()) then
+        return last.value;
+    end
+    return get();
+end
+
+-- Move a value by a number of clicks. get and set read and write it; low and high are its ends.
+local function moveValue(slot, clicks, stepSize, low, high, get, set)
+    -- With another track selected, the knob can mean another value.
+    local owner = mpc.tracks.currentTrack.Index.value;
+    if followed[slot] ~= nil and followed[slot].owner ~= owner then
+        followed[slot] = nil;
+    end
+    local value = clamp(reachedValue(slot, get) + clicks * stepSize, low, high);
+    followed[slot] = { value = value, get = get, owner = owner };
+    set(value);
+    settleFrom = kompleteKontrolS61.timer.Now();
+    if not timerRunning then
+        timerRunning = true;
+        kompleteKontrolS61.timer.Start(timerMs);
+    end
+end
+
+-- Move a value between 0 and 1. The MPC can drop the last of many quick changes, so HandleTimer
+-- sends it once more.
+local function moveFader(slot, clicks, get, set)
+    moveValue(slot, clicks, fine and faderStep / fineSteps or faderStep, 0, 1, get, set);
+    local last = followed[slot];
+    last.resend = function() set(last.value); end;
+end
+
+local function moveProperty(slot, clicks, property)
+    moveFader(slot, clicks,
+        function() return property.value; end,
+        function(value) property.value = value; end);
+end
+
+-- A Q-Link's position from 0 to 127. The MPC rounds it down, so take the middle of the step:
+-- the first click then never moves the value the wrong way.
+local function qlinkPosition(qlink)
+    local position = qlink.GetPosition();
+    if position > 0 and position < 127 then
+        position = position + 0.5;
+    end
+    return position;
+end
+
+-- The Q-Link of a slot. The Step Sequencer numbers its steps straight through.
+local function qlinkOf(slot)
+    return mpc.controlSurface.qlinks[slot >= stepFirstSlot and slot - stepFirstSlot or qlinkOrder[slot + 1]];
+end
+
+local function turnQLink(slot, clicks)
+    local qlink = qlinkOf(slot);
+    local range = qlinkRanges[string.upper(qlink.TargetName.value)];
+    if fine then
+        followed[slot] = nil;
+        qlink.Twist(clicks, true);
+    elseif range ~= nil then
+        moveValue(slot, clicks, 1, range[1], range[2],
+            function() return qlink.GetValue(); end,
+            function(value) qlink.SetValue(wholeNumber(value)); end);
+    else
+        moveValue(slot, clicks, 1, 0, 127,
+            function() return qlinkPosition(qlink); end,
+            function(value) qlink.SetPosition(wholeNumber(value)); end);
+    end
+end
+
+local function volumeText(track)
+    -- The MPC gives no decibels for a track that sends MIDI or CV.
+    if track.Type.value == "MIDI" or track.Type.value == "CV" then
+        return tostring(wholeNumber(track.Volume.value * 127));
+    end
+    local db = track.VolumeDB.value;
+    if db <= -100 then
+        return "-INF dB";
+    end
+    return string.format(math.abs(db) < 0.005 and "0.00dB" or "%+.2fdB", db);
+end
+
+local function percentText(value)
+    return string.format("%d%%", wholeNumber(value * 100));
+end
+
+-- As in the MPC's mixer: -50 to +50.
+local function panText(pan)
+    local amount = wholeNumber((pan - 0.5) * 100);
+    return amount == 0 and "C" or string.format("%+d", amount);
+end
+
+-- The current track as a normal track index, or nil when a master track is selected.
+local function currentNormalTrack()
+    local index = mpc.tracks.currentTrack.Index.value;
+    return index >= 0 and index < mpc.tracks.normalTracks.Count.value and index or nil;
+end
+
+local function turnMixer(slot, clicks)
+    local index = kompleteKontrolS61.GetTrackGroup() + slot - mixerFirstSlot;
+    if index >= mpc.tracks.normalTracks.Count.value then
+        announce("Mixer", "no track " .. (index + 1));
+        return;
+    end
+    local track = mpc.tracks.normalTracks[index];
+    moveProperty(slot, clicks, track.Volume);
+    show(track.Name.value, "Volume " .. volumeText(track));
+end
+
+-- Whole tracks, presets or bars from clicks. A knob turned the other way starts again.
+local function itemsFrom(slot, clicks)
+    local left = clicksLeft[slot] or 0;
+    if left * clicks < 0 then
+        left = 0;
+    end
+    left = left + clicks;
+    local items = left > 0 and left // clicksPerItem or -(-left // clicksPerItem);
+    clicksLeft[slot] = left - items * clicksPerItem;
+    return items;
+end
+
+local function turnPerform(slot, clicks)
+    local current = mpc.tracks.currentTrack;
+
+    if slot == trackSlot or slot == presetSlot or slot == barSlot then
+        local items = itemsFrom(slot, clicks);
+        if items == 0 then
+            return;
+        end
+        if slot == trackSlot then
+            for _ = 1, math.abs(items) do
+                if items > 0 then current.Next() else current.Previous() end
+            end
+            show("Track", current.Name.value);
+        elseif slot == barSlot then
+            mpc.sequencer.JumpByBar(items);
+            show("Playhead", string.format("%+d %s", items, math.abs(items) == 1 and "bar" or "bars"));
+        elseif current.Type.value ~= "Plugin" then
+            announce("Preset", "not a plugin track");
+        else
+            for _ = 1, math.abs(items) do
+                if items > 0 then current.NextPluginPreset() else current.PrevPluginPreset() end
+            end
+            show(current.Name.value, current.PluginPresetName.value);
+        end
+
+    elseif slot == volumeSlot then
+        -- The value is sent once more later, when another track can be selected: name this one.
+        local index = currentNormalTrack();
+        local owner = current.Index.value;
+        if index ~= nil then
+            moveProperty(slot, clicks, mpc.tracks.normalTracks[index].Volume);
+        else
+            moveFader(slot, clicks,
+                function() return current.Volume.value; end,
+                function(value)
+                    if current.Index.value == owner then
+                        current.Volume.value = value;
+                    end
+                end);
+        end
+        show(current.Name.value, "Volume " .. volumeText(current));
+
+    elseif slot == swingSlot then
+        local quantiser = mpc.sequencer.quantiser;
+        moveFader(slot, clicks, function() return quantiser.GetSwing(); end, quantiser.SetSwing);
+        show("Swing", kompleteKontrolS61.SwingText(followed[slot].value) .. "%");
+
+    else
+        local label = slot == panSlot and "Pan" or slot == send1Slot and "Send 1" or "Send 2";
+        local index = currentNormalTrack();
+        if index == nil then
+            announce(label, "select a normal track");
+            return;
+        end
+        local track = mpc.tracks.normalTracks[index];
+        if slot == panSlot then
+            -- Center falls between two clicks, so both of them mean center.
+            local pan = track.Pan;
+            moveFader(slot, clicks,
+                function() return pan.value; end,
+                function(value) pan.value = math.abs(value - 0.5) < 0.004 and 0.5 or value; end);
+            show(track.Name.value, "Pan " .. panText(pan.value));
+        else
+            local send = slot == send1Slot and track.Send1 or track.Send2;
+            moveProperty(slot, clicks, send);
+            show(track.Name.value, label .. " " .. percentText(send.value));
+        end
+    end
+end
+
+-- The slot a knob (0-7) has now.
+local function slotOf(knob)
+    if view == "steps" then
+        return stepFirstSlot + stepPage * knobsPerPage + knob;
+    end
+    return ((view == "clips" and mixerPage or currentPage) - 1) * knobsPerPage + knob;
+end
+
+-- Finish the values that knobs have moved, once no knob has moved one for a while.
+local function settleValues()
+    if settleFrom == nil or msSince(settleFrom) < settleMs then
+        return;
+    end
+    settleFrom = nil;
+    for _, last in pairs(followed) do
+        if last.resend ~= nil then
+            pcall(last.resend);                         -- fails if its track is gone
+            last.resend = nil;
+            settleFrom = kompleteKontrolS61.timer.Now();
+        elseif last.settled == nil then
+            local ok, value = pcall(last.get);
+            last.settled = ok and value or false;       -- false: read the value again next time
+        end
+    end
+end
+
+-- Start s61helper. Returns a short message for the screen.
+local function startHelper()
+    if scriptFolder == nil then
+        return "helper failed: script folder unknown";
+    end
+    local reasons = {};
+    for _, name in ipairs(helperLaunchers) do
+        local ok, library, err = pcall(package.loadlib, scriptFolder .. "/" .. name, "*");
+        if ok and library then
+            return "helper started";
+        end
+        reasons[#reasons + 1] = name .. ": " .. tostring(ok and err or library);
+    end
+    local message = "helper failed: " .. table.concat(reasons, "; ");
+    print("kompleteKontrolS61: " .. message);
+    return message;
+end
+
+local function askForControls(on)
+    if kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.TakeControls ~= nil then
+        kompleteKontrolS61Controls.TakeControls(on);
+    end
+end
+
+------------------ Called from kompleteKontrolS61Controls ---------------
+
+-- That script has loaded, so the helper can now be asked.
+function kompleteKontrolS61.HelperConnected()
+    if loaded then
+        askForControls(true);
+    end
+end
+
+function kompleteKontrolS61.SetTakenOver(on)
+    takenOver = on;
+    clicksLeft = {};
+end
+
+function kompleteKontrolS61.SetSpeed(factor)
+    speed = factor;
+    partsLeft = {};
+end
+
+-- The page to begin with. Only for a script that has just loaded.
+function kompleteKontrolS61.SetFirstPage(page)
+    if pageBeforeMixer ~= nil then
+        pageBeforeMixer = page;            -- the Mixer page is there because of the Track Mixer
+    else
+        currentPage = page;
+    end
+end
+
+function kompleteKontrolS61.SetFine(on)
+    fine = on;
+end
+
+-- What the knobs do instead of their page: "clips", "steps" or nil.
+function kompleteKontrolS61.SetView(name)
+    if view ~= name then
+        view = name;
+        stepPage = 0;
+        clicksLeft = {};
+    end
+end
+
+-- The MPC's Track Mixer opened or closed. The Mixer page comes with it.
+function kompleteKontrolS61.TrackMixerShown(on)
+    if on and currentPage ~= mixerPage then
+        pageBeforeMixer = currentPage;
+        currentPage = mixerPage;
+    elseif not on and pageBeforeMixer ~= nil then
+        currentPage = pageBeforeMixer;
+        pageBeforeMixer = nil;
+    end
+end
+
+-- 0 = steps 1-8, 1 = steps 9-16.
+function kompleteKontrolS61.GetStepPage()
+    return stepPage;
+end
+
+kompleteKontrolS61.VolumeText = volumeText;
+
+-- The MPC shows swing as 50 to 75.
+function kompleteKontrolS61.SwingText(swing)
+    return tostring(wholeNumber(50 + swing * 25));
+end
+
+function kompleteKontrolS61.GetPage()
+    return currentPage, #pageNames;
+end
+
+-- First track index of the group of 8 that holds the current track. With a master track selected
+-- it stays at the last group.
+function kompleteKontrolS61.GetTrackGroup()
+    local current = currentNormalTrack();
+    if current ~= nil then
+        mixerBase = (current // mixerTracks) * mixerTracks;
+    end
+    return mixerBase;
+end
+
+-- Select the first track of the group of 8 before or after. The rest follows the current track.
+function kompleteKontrolS61.StepTrackGroup(direction)
+    local first = kompleteKontrolS61.GetTrackGroup() + direction * mixerTracks;
+    if first >= 0 and first < mpc.tracks.normalTracks.Count.value then
+        mpc.clipMatrix.SelectTrack(first);
+    end
+end
+
+-- A page button went down: -1 = the page before, 1 = the page after.
+function kompleteKontrolS61.PageStepped(direction)
+    if view == "steps" then
+        stepPage = clamp(stepPage + direction, 0, 1);
+        return;
+    end
+    if view == "clips" then
+        kompleteKontrolS61.StepTrackGroup(direction);
+        return;
+    end
+    pageBeforeMixer = nil;
+    currentPage = clamp(currentPage + direction, 1, #pageNames);
+    clicksLeft = {};
+    announce(pageNames[currentPage][1], pageNames[currentPage][2]);
+end
+
+-- The clicks that count, at the speed set. A knob turned the other way starts again.
+local function atSpeed(knob, clicks)
+    local left = partsLeft[knob] or 0;
+    if left * clicks < 0 then
+        left = 0;
+    end
+    left = left + clicks * speed;
+    local whole = left > 0 and math.floor(left) or math.ceil(left);
+    partsLeft[knob] = left - whole;
+    return math.tointeger(whole);
+end
+
+-- What a knob (0-7) moves now, as a text that changes when it moves something else: also when that is
+-- the same setting of another track or pad. The knobs that pick the track stay the same.
+function kompleteKontrolS61.GetTarget(knob)
+    local slot = slotOf(knob);
+    if slot >= mixerFirstSlot and slot < trackSlot then
+        return "volume " .. kompleteKontrolS61.GetTrackGroup() + slot - mixerFirstSlot;
+    end
+    local owner = " of " .. mpc.tracks.currentTrack.Index.value;
+    if slot >= trackSlot and slot < stepFirstSlot then
+        return "perform " .. slot .. (slot >= presetSlot and slot <= send2Slot and owner or "");
+    end
+    local qlink = qlinkOf(slot);
+    local name = qlink ~= nil and qlink.TargetName.value or "";
+    if slot >= stepFirstSlot then
+        local current = mpc.tracks.currentTrack;
+        owner = owner .. " pad " .. (current.Type.value == "Drum" and current.currentInstrument.Index.value or "");
+    end
+    return slot .. " " .. name .. (name ~= "CURRENT TRACK" and owner or "");
+end
+
+-- A knob (0-7) turned by a number of clicks. exact = true: move by just that many, at any speed.
+function kompleteKontrolS61.KnobTurned(knob, clicks, exact)
+    if not takenOver or mpc.tracks.normalTracks.Count.value == 0 then
+        return;
+    end
+    if not exact then
+        clicks = atSpeed(knob, clicks);
+        if clicks == 0 then
+            return;
+        end
+    end
+    local slot = slotOf(knob);
+    if slot < mixerFirstSlot or slot >= stepFirstSlot then
+        turnQLink(slot, clicks);
+    elseif slot < trackSlot then
+        turnMixer(slot, clicks);
+    else
+        turnPerform(slot, clicks);
+    end
+end
+
+-- What a knob (0-7) shows on the screens: name, value and bar. The bar is a number from 0 to 1
+-- (followed by "center" if it starts there), or nil for none. For a Q-Link it is the Q-Link itself,
+-- because its position is slow to read. other = true: the other 8 Q-Links of the page.
+function kompleteKontrolS61.GetKnob(knob, other)
+    local slot = slotOf(knob);
+    if other then
+        slot = slot ~ knobsPerPage;
+    end
+    if slot < mixerFirstSlot or slot >= stepFirstSlot then
+        local qlink = qlinkOf(slot);
+        if qlink == nil then
+            return "", "", nil;
+        end
+        return qlink.TargetName.value, qlink.ValueString.value, qlink;
+    end
+    if slot < trackSlot then
+        local index = kompleteKontrolS61.GetTrackGroup() + slot - mixerFirstSlot;
+        if index >= mpc.tracks.normalTracks.Count.value then
+            return "", "", nil;
+        end
+        local track = mpc.tracks.normalTracks[index];
+        return "VOLUME", volumeText(track), track.Volume.value;
+    end
+
+    local current = mpc.tracks.currentTrack;
+    if slot == trackSlot then
+        return "TRACK", current.Name.value, nil;
+    elseif slot == presetSlot then
+        if current.Type.value ~= "Plugin" then
+            return "", "", nil;
+        end
+        return "PRESET", string.format("%03d", current.PluginPresetIndex.value + 1), nil;
+    elseif slot == volumeSlot then
+        return "VOLUME", volumeText(current), current.Volume.value;
+    elseif slot == swingSlot then
+        return "SWING", "", nil;                        -- slow to read: the screens add it
+    elseif slot == barSlot then
+        return "BAR", "", nil;                          -- so is this
+    end
+    local index = currentNormalTrack();
+    if index == nil then
+        return "", "", nil;
+    end
+    local track = mpc.tracks.normalTracks[index];
+    if slot == panSlot then
+        return "PAN", panText(track.Pan.value), track.Pan.value, "center";
+    end
+    local send = slot == send1Slot and track.Send1.value or track.Send2.value;
+    return slot == send1Slot and "SEND 1" or "SEND 2", percentText(send), send;
+end
+
+--------------------------- REQUIRED FUNCTIONS -------------------------
+---------------------------- Called from MPC ---------------------------
+
+function kompleteKontrolS61.HandleMIDINoteOn(channel, note, velocity)
+end
+
+function kompleteKontrolS61.HandleMIDINoteOff(channel, note, velocity)
+end
+
+function kompleteKontrolS61.HandleMIDICC(channel, cc, value)
+end
+
+function kompleteKontrolS61.HandleMIDISysex(sysexChars)
+end
+
+function kompleteKontrolS61.HandleTimer()
+    settleValues();
+    if settleFrom == nil then
+        timerRunning = false;
+        kompleteKontrolS61.timer.Stop();
+    end
+end
+
+function kompleteKontrolS61.OnLoad()
+    resetState();
+    show("Komplete Kontrol S61 connected", startHelper());
+    loaded = true;
+    askForControls(true);
+end
+
+function kompleteKontrolS61.OnUnload()
+    loaded = false;
+    askForControls(false);
+    kompleteKontrolS61.timer.Stop();
+    timerRunning = false;
+end
