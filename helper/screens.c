@@ -5,6 +5,7 @@
 
 #include "screens.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -233,13 +234,16 @@ static void badge(int right, const char *letter, int color) {
     text(right - 8, 24, letter, F_BADGE, BLACK, CENTER, 0);
 }
 
+// Returns, outputs and submixes in place of tracks.
+static int masters_shown(void) { return is_set(S_FIRST_TRACK) && number_of(S_FIRST_TRACK) == 0; }
+
 // A button that stands for a track.
 static void track_tile(int i, int badges) {
     int x = i * COLUMN + 1;
     if (x >= clip.x1 || x + 118 <= clip.x0) return;
     if (!is_set(S_TRACK_NAME + i)) {
         fill(x, 0, 118, KEY_H, HEADER);
-        if (i > 0 && is_set(S_TRACK_NAME + i - 1) && !page_is("clips")) text(x + 59, 22, "+ TRACK", F_KEY, DISABLED, CENTER, 0);
+        if (i > 0 && is_set(S_TRACK_NAME + i - 1) && !page_is("clips") && !masters_shown()) text(x + 59, 22, "+ TRACK", F_KEY, DISABLED, CENTER, 0);
         return;
     }
     int color = track_color(i), current = flag(i, 'c'), right = x + 112;
@@ -253,10 +257,13 @@ static void track_tile(int i, int badges) {
     }
     if (badges && flag(i, 'm')) { badge(right, "M", MUTE); right -= 19; }
     if (badges && flag(i, 's')) { badge(right, "S", SOLO); right -= 19; }
-    char number[12];
-    snprintf(number, sizeof number, "%d", number_of(S_FIRST_TRACK) + i);
-    int n = text(x + 7, 24, number, F_NAME, letters, LEFT, 0);
-    text(x + 13 + n, 24, text_of(S_TRACK_NAME + i), F_NAME, letters, LEFT, right - (x + 13 + n) - 2);
+    int name = x + 7;
+    if (!masters_shown()) {
+        char number[12];
+        snprintf(number, sizeof number, "%d", number_of(S_FIRST_TRACK) + i);
+        name += text(name, 24, number, F_NAME, letters, LEFT, 0) + 6;
+    }
+    text(name, 24, text_of(S_TRACK_NAME + i), F_NAME, letters, LEFT, right - name - 2);
 }
 static void track_tiles(int badges) {
     for (int i = 0; i < COLUMNS; i++) track_tile(i, badges);
@@ -314,7 +321,7 @@ typedef struct { const char *page; int x0, x1, y; } Status;      /* y = the base
 #define STATUS_UP 17                                             /* an accented capital */
 #define STATUS_H 23
 static const Status status_places[] = {
-    {"qlinks", 490, 840, 126}, {"mixer", 8, 952, 48}, {"perform", 498, 944, 131}, {"clips", 490, 772, 197},
+    {"qlinks", 490, 840, 126}, {"mixer", 490, 952, 48}, {"perform", 498, 944, 131}, {"clips", 490, 772, 197},
     {"steps", 10, 472, 57}, {"popup", 490, 940, 59}, {"idle", 490, 950, 22}, {"setup", 640, 946, 57},
 };
 static const Status *status_place(void) {
@@ -431,7 +438,54 @@ static void meter(int slot, int x, int w, int gap, int color) {
         fill(x + side * (w + gap), FADER_BOTTOM - h, w, h, color);
     }
 }
+static const char *const row_names[] = {"VOLUME", "PAN", "SEND 1", "SEND 2", "SEND 3", "SEND 4"};
+#define KNOB_ROWS 6
+#define FIRST_SEND_ROW 2
+#define SEND_Y 79                                                /* the first of four sends in a strip */
+#define SEND_H 32
+
+// A dial as on the MPC: three quarters of a ring, filled up to a value of 0-1000.
+#define DIAL_R 13
+#define DIAL_SPAN 270
+static void dial(int cx, int cy, int value, int ring) {
+    static struct { signed char level; short angle; } pixel[2 * DIAL_R][2 * DIAL_R];     /* made once */
+    static int made;
+    for (int k = 0; !made && k < 4 * DIAL_R * DIAL_R; k++) {
+        int row = k / (2 * DIAL_R), column = k % (2 * DIAL_R), inside = 0;
+        for (int part = 0; part < 16; part++) {
+            float x = (float)column - DIAL_R + ((float)(part % 4) + .5f) / 4, y = (float)row - DIAL_R + ((float)(part / 4) + .5f) / 4;
+            float r = hypotf(x, y), angle = fmodf(atan2f(y, x) * 57.29578f + 585, 360);
+            inside += r > 8.5f && r < 12.5f && angle < DIAL_SPAN;
+        }
+        float middle = fmodf(atan2f((float)row - DIAL_R + .5f, (float)column - DIAL_R + .5f) * 57.29578f + 585, 360);
+        pixel[row][column].level = (signed char)(inside * 15 / 16);
+        // Just past an end the angle belongs to that end.
+        pixel[row][column].angle = (short)(middle < DIAL_SPAN ? middle : middle < (DIAL_SPAN + 360) / 2 ? DIAL_SPAN - 1 : 0);
+    }
+    made = 1;
+    int full = value * DIAL_SPAN / 1000;
+    for (int row = 0; row < 2 * DIAL_R; row++)
+        for (int column = 0; column < 2 * DIAL_R; column++)
+            blend(cx - DIAL_R + column, cy - DIAL_R + row, pixel[row][column].angle < full ? ACCENT : ring, pixel[row][column].level);
+}
+
+// A strip's four sends, with the one that the knobs move marked.
+static void mixer_sends(int i, int row) {
+    int x = i * COLUMN;
+    for (int send = 0; send < 4; send++) {
+        const char *entry = text_of(S_SEND + send * COLUMNS + i), *value = strchr(entry, ' ');
+        int y = SEND_Y + send * SEND_H, marked = row == FIRST_SEND_ROW + send;
+        if (!value) continue;
+        if (marked) box(x + 6, y, 108, SEND_H - 1, CELL_OFF, ACCENT, 3, 1);
+        dial(x + 26, y + 17, clamp(atoi(entry), 0, 1000), marked || focused(i) ? OUTLINE : FOCUS);
+        text(x + 77, y + 21, value + 1, F_VALUE_S, marked ? WHITE : LABEL, CENTER, 68);
+        if (marked) text(x + 60, 260, value + 1, F_VALUE, WHITE, CENTER, 112);
+    }
+    if (is_set(S_SEND + i)) text(x + 60, 232, row_names[row], F_LABEL, focused(i) ? WHITE : LABEL, CENTER, 0);
+}
+
 static void mixer_strip(int i) {
+    int row = clamp(number_of(S_KNOB_ROW), 0, KNOB_ROWS - 1);
     int x = i * COLUMN, focus = focused(i);
     if (x >= clip.x1 || x + COLUMN <= clip.x0) return;
     fill(x + 1, STRIP_Y, 118, SCREEN_H - STRIP_Y, PAGE);
@@ -442,18 +496,28 @@ static void mixer_strip(int i) {
     int muted = flag(i, 'm'), silenced = flag(i, 'q'), soloed = flag(i, 's'), armed = flag(i, 'a');
     box(x + 8, 55, 32, 20, muted ? MUTE : face, !muted && silenced ? MUTE : NONE, 3, 1);
     text(x + 24, 70, "M", F_BADGE, muted ? BLACK : silenced ? MUTE : WHITE, CENTER, 0);
-    tile(x + 44, 55, 32, 20, soloed ? SOLO : face);
-    text(x + 60, 70, "S", F_BADGE, soloed ? BLACK : WHITE, CENTER, 0);
+    if (!masters_shown()) {                                      // the others have no solo
+        tile(x + 44, 55, 32, 20, soloed ? SOLO : face);
+        text(x + 60, 70, "S", F_BADGE, soloed ? BLACK : WHITE, CENTER, 0);
+    }
     tile(x + 80, 55, 32, 20, armed ? ACCENT : face);
     icon(I_DOT, x + 91, 60, armed ? BLACK : MID);
 
-    int pan = clamp(number_of(S_TRACK_PAN + i), -50, 50);
-    fill(x + 8, 79, 104, 9, CELL_OFF);
-    fill(x + 9, 80, 102, 7, HEADER);
-    fill(middle + (pan < 0 ? pan : 0) - 1, 80, abs(pan) + 2, 7, ACCENT);
-    char value[12];
-    snprintf(value, sizeof value, pan ? "%+d" : "C", pan);
-    text(middle, 102, value, F_VALUE_S, WHITE, CENTER, 0);
+    if (row >= FIRST_SEND_ROW) {
+        mixer_sends(i, row);
+        return;
+    }
+
+    char pan_text[12] = "";
+    if (is_set(S_TRACK_PAN + i)) {
+        int pan = clamp(number_of(S_TRACK_PAN + i), -50, 50);
+        if (row == 1) box(x + 6, 77, 108, 29, CELL_OFF, ACCENT, 3, 1);
+        fill(x + 8, 79, 104, 9, CELL_OFF);
+        fill(x + 9, 80, 102, 7, HEADER);
+        fill(middle + (pan < 0 ? pan : 0) - 1, 80, abs(pan) + 2, 7, ACCENT);
+        snprintf(pan_text, sizeof pan_text, pan ? "%+d" : "C", pan);
+        text(middle, 102, pan_text, F_VALUE_S, WHITE, CENTER, 0);
+    }
 
     // Fader: the MPC's law, +6 dB at the top. Marks at the fader's place for that level.
     static const struct { const char *name; int level; } marks[] = {{"6", 1000}, {"0", 708}, {"9", 422}, {"30", 126}};
@@ -469,12 +533,17 @@ static void mixer_strip(int i) {
     fill(x + 26, y - 1, 74, 2, WHITE);
     icon(I_CAP, x + 98, y - 5, WHITE);
     const char *monitor = text_of(S_MONITOR + i);
+    if (row == 1) {
+        if (pan_text[0]) text(middle, 232, row_names[row], F_LABEL, focus ? WHITE : LABEL, CENTER, 0);
+        text(middle, 260, pan_text, F_VALUE, WHITE, CENTER, 0);
+        return;
+    }
     if (monitor[0]) {
         int in = strcmp(monitor, "IN") == 0;
         fill(x + 24, MONITOR_Y, 72, MONITOR_H, in ? SELECT : face);
         text(middle, 232, monitor, F_LABEL, in ? ON_SELECT : LABEL, CENTER, 68);
     } else {
-        text(middle, 232, "VOLUME", F_LABEL, focus ? WHITE : LABEL, CENTER, 0);
+        text(middle, 232, row_names[row], F_LABEL, focus ? WHITE : LABEL, CENTER, 0);
     }
     text(middle, 260, text_of(S_TRACK_VOLUME + i), F_VALUE, WHITE, CENTER, 112);
 }
@@ -483,8 +552,14 @@ static void page_mixer(void) {
     track_tiles(0);
     fill(0, BODY_Y, CANVAS_W, BAND_H - 1, HEADER);
     status();
+    // What the knobs move, like the MPC's tabs.
+    int row = number_of(S_KNOB_ROW);
+    for (int k = 0; k < KNOB_ROWS; k++) {
+        fill(k * 80 + 4, BODY_Y, 72, 2, k == row ? ACCENT : FOCUS);
+        text(k * 80 + 40, 49, row_names[k], F_LABEL, k == row ? WHITE : DISABLED, CENTER, 0);
+    }
     for (int i = 0; i < COLUMNS; i++) mixer_strip(i);
-    if (is_set(S_OUT_LEVEL)) {
+    if (is_set(S_OUT_LEVEL) && row < FIRST_SEND_ROW) {
         meter(S_OUT_LEVEL, OUT_X, 3, 1, MID);
         text(OUT_X + 7, 232, "OUT", F_SMALL, LABEL, RIGHT, 0);
     }
@@ -580,8 +655,8 @@ static void page_clips(void) {
     if (number_of(S_FIRST_ROW) + row) snprintf(value, sizeof value, "%d", number_of(S_FIRST_ROW) + row);
     else snprintf(value, sizeof value, "ARR");
     text(44, 198, value, F_VALUE_S, WHITE, LEFT, 0);
-    text(88, 197, "BUTTONS: LAUNCH CLIP", F_LABEL, DISABLED, LEFT, 0);
-    text(470, 197, "PUSH: LAUNCH ROW", F_LABEL, DISABLED, RIGHT, 0);
+    text(88, 197, "TILT UP / DOWN: KNOBS", F_LABEL, DISABLED, LEFT, 0);
+    text(470, 197, "SHIFT + PUSH: STOP ALL", F_LABEL, DISABLED, RIGHT, 0);
     status();
     split_position(part);
     snprintf(value, sizeof value, "%.11s:  %.11s:  %.11s", part[0], part[1], part[2]);
@@ -869,12 +944,21 @@ static void mark_slot(int slot) {
         return;
     }
     if (slot == S_METERS) return;
+    if (within(slot, S_SEND, 4 * COLUMNS)) {
+        int row = number_of(S_KNOB_ROW);
+        if (page_is("mixer") && row >= FIRST_SEND_ROW) mark((slot - S_SEND) % COLUMNS * COLUMN, STRIP_Y, COLUMN, SCREEN_H - STRIP_Y);
+        return;
+    }
+    if (slot == S_KNOB_ROW) {
+        if (page_is("mixer")) screens_redraw_all();
+        return;
+    }
     if (within(slot, S_LEVEL, COLUMNS)) {
-        if (page_is("mixer")) mark((slot - S_LEVEL) * COLUMN + 38, FADER_BOTTOM - METER_H, 38, METER_H);
+        if (page_is("mixer") && number_of(S_KNOB_ROW) < FIRST_SEND_ROW) mark((slot - S_LEVEL) * COLUMN + 38, FADER_BOTTOM - METER_H, 38, METER_H);
         return;
     }
     if (slot == S_OUT_LEVEL) {
-        if (page_is("mixer")) mark(OUT_X - 20, FADER_BOTTOM - METER_H, 29, 130);
+        if (page_is("mixer") && number_of(S_KNOB_ROW) < FIRST_SEND_ROW) mark(OUT_X - 20, FADER_BOTTOM - METER_H, 29, 130);
         return;
     }
     if (slot >= S_TAB && !page_is("setup")) return;

@@ -23,7 +23,8 @@
 --   Play                    plays from the start
 --   Rec                     Overdub (an option swaps the two)
 --   Metro                   count-in on or off
---   Page                    the 8 tracks before or after
+--   Page                    the 8 tracks before or after. After the last ones come the returns with the
+--                           first outputs, and the submixes
 --   Scene, Pattern, Mixer, Instance, MIDI   a second screen each
 --   Arp                     the Arpeggiator window
 --   Auto                    automation off (without Shift it swaps Read and Write)
@@ -51,8 +52,11 @@
 --   track's arrangement
 --   Step Sequencer: switch steps 1-8 or 9-16 on and off
 --   a popup: its buttons
--- In Clip Launch the encoder picks the row and its push launches it. In the Step Sequencer it picks
--- the pad, and left and right the bar. With Shift held it stays the data wheel.
+-- In Clip Launch the encoder picks the row and its push launches it; up and down pick what the knobs
+-- move: Volume, Pan or Send 1-4; Shift + push stops all clips. On the Mixer page, while the MPC shows
+-- its Track Mixer or Main page, it picks the track; up and down pick what the knobs move, push goes
+-- back to Volume, left and right go to the 8 tracks before or after. In the Step Sequencer it picks the
+-- pad, and left and right the bar. With Shift held it stays the data wheel.
 --
 -- The lights above the keys show what the MPC's pads show, on the keys that play the same notes: the
 -- scale dim, with its root in red, and the notes that sound on the current track in green. That takes
@@ -185,7 +189,7 @@ local slots = {
     stepNow = 192, stepPage = 193, pad = 194, parameter = 195, popup = 196, correct = 197,
     strength = 198, monitor = 199, tab = 207, title = 208, titleColor = 209, option = 210,
     optionValue = 215, optionRow = 220, choice = 221, choiceNow = 233, choicePick = 234, hint = 235,
-    meters = 237, status = 238, message = 239, legend = 240,
+    meters = 237, status = 238, message = 239, legend = 240, knobRow = 276, send = 277,
 };
 
 local knobPages = { "qlinks", "qlinks", "mixer", "perform" };
@@ -351,6 +355,7 @@ local function keyLight(color)
     return color * 4 + options.keyLevel - 1;
 end
 
+-- First normal track of the 8 shown.
 local function firstTrack()
     return kompleteKontrolS61 ~= nil and kompleteKontrolS61.GetTrackGroup() or 0;
 end
@@ -364,6 +369,14 @@ local function buttonView()
     end
     local mode = mpc.engineMode.CurrentMode.value;
     return mode == "Clip Matrix" and "clips" or mode == "Step Sequencer" and "steps" or nil;
+end
+
+-- Whether the encoder works the Mixer page. On the MPC's other screens, and without tracks, it stays the
+-- data wheel.
+local mixerScreens = { ["Track Mixer"] = true, ["Main Mode"] = true };
+local function onMixerPage()
+    return kompleteKontrolS61 ~= nil and buttonView() == nil and mixerScreens[mpc.engineMode.CurrentMode.value] ~= nil and
+        knobPages[(kompleteKontrolS61.GetPage())] == "mixer" and mpc.tracks.normalTracks.Count.value > 0;
 end
 
 local function stepText(step)
@@ -423,20 +436,21 @@ local function buttonLight(position, currentView, currentIndex)
         end
         return stepText(step) ~= "" and colorLight(blue, true) or colorLight(white, false);
     end
-    local index = firstTrack() + position;
-    if index >= mpc.tracks.normalTracks.Count.value then
+    local track, index = kompleteKontrolS61.GetStrip(position);
+    if track == nil then
         return off;
     end
-    return colorLight(buttonColor(mpc.tracks.normalTracks[index].Colour.value), index == currentIndex);
+    return colorLight(buttonColor(track.Colour.value), index == currentIndex);
 end
 
 local function updateTrackLights()
-    local current, currentIndex = currentNormalTrack();
+    local normal = currentNormalTrack();
+    local current = kompleteKontrolS61 ~= nil and kompleteKontrolS61.CurrentTrack() or nil;
     setLight(muteLight, current == nil and off or current.Mute.value and muteColor or colorLight(white, false));
-    setLight(soloLight, current == nil and off or current.Solo.value and soloColor or colorLight(white, false));
+    setLight(soloLight, normal == nil and off or normal.Solo.value and soloColor or colorLight(white, false));
 
     if kompleteKontrolS61 ~= nil then
-        local currentView = buttonView();
+        local currentView, currentIndex = buttonView(), mpc.tracks.currentTrack.Index.value;
         for i = 0, tracksPerGroup - 1 do
             setLight(firstTrackLight + i, buttonLight(i, currentView, currentIndex));
         end
@@ -999,8 +1013,7 @@ local function updateLights()
         if currentView == "setup" then
             page, pages = setup.tab, #setup.tabs;
         elseif currentView == "clips" or held[shiftNote] then
-            page = firstTrack() // tracksPerGroup + 1;
-            pages = (mpc.tracks.normalTracks.Count.value - 1) // tracksPerGroup + 1;
+            page, pages = kompleteKontrolS61.GetGroup();
         elseif currentView == "steps" then
             page, pages = kompleteKontrolS61.GetStepPage() + 1, 2;
         end
@@ -1025,7 +1038,7 @@ end
 local display = {};
 do
 
-local lastSlot = 275;                      -- the helper fills in the ones after it itself
+local lastSlot = 308;                      -- the helper fills in the ones after it itself
 local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
@@ -1334,28 +1347,42 @@ local function updateKnobs(currentPage)
     setText(slots.knobPage, kompleteKontrolS61.GetPage());
 end
 
-local function updateTracks(currentIndex)
+-- Returns the 8 tracks shown.
+local function updateTracks()
+    local strips = {};
     local tracks = mpc.tracks.normalTracks;
-    local count, first = tracks.Count.value, firstTrack();
+    local currentIndex = mpc.tracks.currentTrack.Index.value;
     local soloed = false;
-    for index = 0, count - 1 do
+    for index = 0, tracks.Count.value - 1 do
         soloed = soloed or tracks[index].Solo.value;
     end
-    setText(slots.firstTrack, first + 1);
+    setText(slots.firstTrack, kompleteKontrolS61.MastersShown() and 0 or firstTrack() + 1);
     for i = 0, tracksPerGroup - 1 do
-        local index = first + i;
-        if index < count then
-            local track = tracks[index];
+        local track, index, isMaster = kompleteKontrolS61.GetStrip(i);
+        strips[i] = track;
+        if track ~= nil then
             setText(slots.trackName + i, track.Name.value == "" and " " or track.Name.value);
             setText(slots.trackColor + i, hexColor(track.Colour.value));
             setText(slots.trackFlags + i, (index == currentIndex and "c" or "") .. (track.Mute.value and "m" or "") ..
-                (track.Solo.value and "s" or soloed and "q" or "") .. (track.RecArm.value and "a" or ""));
+                (isMaster and "" or track.Solo.value and "s" or soloed and "q" or "") .. (track.RecArm.value and "a" or ""));
             setText(slots.trackLevel + i, math.floor(track.Volume.value * 1000 + 0.5));
             setText(slots.trackVolume + i, kompleteKontrolS61.VolumeText(track));
-            setText(slots.trackPan + i, math.floor((track.Pan.value - 0.5) * 100 + 0.5));
-            setText(slots.monitor + i, setup.monitorText(track.Name.value));
+            setText(slots.trackPan + i, kompleteKontrolS61.PanText(track));
+            setText(slots.monitor + i, isMaster and "" or setup.monitorText(track.Name.value));
         else
             setText(slots.trackName + i, "");
+        end
+    end
+    return strips;
+end
+
+-- What only the Mixer page shows.
+local function updateMixer(strips)
+    setText(slots.knobRow, kompleteKontrolS61.GetRow());
+    for i = 0, tracksPerGroup - 1 do
+        local track = strips[i];
+        for send = 0, 3 do
+            setText(slots.send + send * tracksPerGroup + i, track ~= nil and kompleteKontrolS61.SendText(track, send) or "");
         end
     end
 end
@@ -1503,10 +1530,17 @@ end
 
 -- What Shift does, as far as we know: 4 columns of 9 for the screens, in the order of the panel.
 local function updateLegend(view)
-    local tracks, first = mpc.tracks.normalTracks.Count.value, firstTrack();
     for i = 0, 7 do
-        local caption = view == "steps" and "STEP " .. kompleteKontrolS61.GetStepPage() * 8 + i + 1 or first + i >= tracks and "" or
-            (view == "clips" and "ARRANGE" or shiftCaptions[options.shiftKeys]) .. " " .. first + i + 1;
+        local track, index, isMaster = kompleteKontrolS61.GetStrip(i);
+        local job = view == "clips" and "ARRANGE" or shiftCaptions[options.shiftKeys];
+        local caption = "";
+        if view == "steps" then
+            caption = "STEP " .. kompleteKontrolS61.GetStepPage() * 8 + i + 1;
+        elseif isMaster then
+            caption = setup.forMasters(options.shiftKeys) and job or "";
+        elseif track ~= nil then
+            caption = job .. " " .. index + 1;
+        end
         setText(slots.button + i, caption);
     end
     local columns = {
@@ -1517,7 +1551,8 @@ local function updateLegend(view)
             "KEY MODE|Add a track" },
         { "BROWSER|Save the project", "PLUG-IN|Q-Links", "MIXER|" .. setup.titleOf(modeButtons[32]),
             "INSTANCE|" .. setup.titleOf(modeButtons[36]), "MIDI|" .. setup.titleOf(modeButtons[37]), "SETUP|MPC Menu" },
-        { "KNOBS|Small steps", "STRIP|Song position", "FIXED VEL|Half Level", view ~= nil and "ENCODER|Data wheel" or nil },
+        { "KNOBS|Small steps", "STRIP|Song position", "FIXED VEL|Half Level",
+            (view ~= nil or onMixerPage()) and "ENCODER|Data wheel" or "", view == "clips" and "PUSH|Stop all clips" or nil },
     };
     for column = 1, 4 do
         for row = 1, 9 do
@@ -1550,7 +1585,7 @@ function display.update()
     setText(slots.number, currentIndex ~= nil and currentIndex + 1 or "");
     setText(slots.name, current.Name.value);
     setText(slots.color, hexColor(current.Colour.value));
-    setText(slots.type, current.Type.value);
+    setText(slots.type, current.Type.value == "Send" and "Return" or current.Type.value);
     setText(slots.preset, plugin and current.PluginPresetName.value or "");
     setText(slots.presetNumber, plugin and current.PluginPresetIndex.value + 1 or "");
     setText(slots.position, slow.position or "1 1 00");
@@ -1561,11 +1596,13 @@ function display.update()
     setText(slots.progress, slow.progress or 0);
     setText(slots.loop, mpc.sequencer.Loop.value and "1" or "0");
     setText(slots.bars, slow.length ~= nil and math.ceil((slow.length - (slow.first or 0)) / pulsesPerBar) or "");
-    updateTracks(currentIndex);
+    local strips = updateTracks();
     if currentPage ~= "idle" then
         updateKnobs(currentPage);
     end
-    if currentPage == "perform" then
+    if currentPage == "mixer" then
+        updateMixer(strips);
+    elseif currentPage == "perform" then
         updateTrackList(currentIndex);
     elseif currentPage == "clips" then
         updateClips();
@@ -1596,6 +1633,10 @@ setup.mixerFollows = 1;
 setup.recOverdubs = 2;
 
 setup.shiftJobs = { { "RecArm", "Record arm" }, { "Monitor" }, { "Mute" }, { "Solo" } };
+-- Whether returns, outputs and submixes have it, too.
+function setup.forMasters(job)
+    return setup.shiftJobs[job][1] == "RecArm" or setup.shiftJobs[job][1] == "Mute";
+end
 local speeds = { 0.5, 1, 2 };
 local idleMinutes = { 1, 3, 10, math.huge };
 
@@ -1848,7 +1889,7 @@ end
 -- Monitor of one track on the Mixer page, a different one each time. onlyNew: of one that was not read
 -- yet; returns false if there is none.
 function setup.readMonitor(onlyNew)
-    if buttonView() ~= nil or knobPages[(kompleteKontrolS61.GetPage())] ~= "mixer" then
+    if buttonView() ~= nil or knobPages[(kompleteKontrolS61.GetPage())] ~= "mixer" or kompleteKontrolS61.MastersShown() then
         return false;
     end
     local first = firstTrack();
@@ -2050,9 +2091,13 @@ local function toggleMode(mode)
 end
 
 -- Switch Mute or Solo of a track on or off.
+local masterTypes = { Send = true, Submix = true, Output = true };                  -- "Send" is a return
 local function toggleTrack(track, what, label)
     if track == nil then
-        show(label or what, "select a normal track");
+        show(label or what, "select a track");
+        return;
+    elseif what == "Solo" and masterTypes[track.Type.value] then
+        show(track.Name.value, "no solo");               -- as on the MPC
         return;
     end
     local on = not track[what].value;
@@ -2083,9 +2128,12 @@ local function pressTrack(position)
         return;
     end
 
-    local index = firstTrack() + position;
-    if index >= mpc.tracks.normalTracks.Count.value then
-        if index == mpc.tracks.normalTracks.Count.value and muteOrSolo == nil and not held[shiftNote] and currentView ~= "clips" then
+    local track, index, isMaster = kompleteKontrolS61.GetStrip(position);
+    if track == nil then
+        index = firstTrack() + position;
+        if kompleteKontrolS61.MastersShown() then
+            show("Mixer", "nothing here");
+        elseif index == mpc.tracks.normalTracks.Count.value and muteOrSolo == nil and not held[shiftNote] and currentView ~= "clips" then
             addingTrack = true;                          -- the first empty place
             addTrackWait = 6;
         else
@@ -2093,7 +2141,6 @@ local function pressTrack(position)
         end
         return;
     end
-    local track = mpc.tracks.normalTracks[index];
     if muteOrSolo ~= nil then
         toggleTrack(track, muteOrSolo);
     elseif currentView == "clips" then
@@ -2104,14 +2151,16 @@ local function pressTrack(position)
             kompleteKontrolS61Controls.clipMatrixAperture.TriggerClip(position, clipRow);
         end
     elseif held[shiftNote] then
-        if options.shiftKeys == setup.shiftMonitor then
+        if options.shiftKeys == setup.shiftMonitor and isMaster then
+            show(track.Name.value, "no monitor");
+        elseif options.shiftKeys == setup.shiftMonitor then
             setup.stepMonitor(track);
         else
             toggleTrack(track, table.unpack(setup.shiftJobs[options.shiftKeys]));
         end
     else
-        mpc.clipMatrix.SelectTrack(index);
-        show("Track " .. (index + 1), track.Name.value);
+        kompleteKontrolS61.SelectTrack(index);
+        show(isMaster and "Mixer" or "Track " .. (index + 1), track.Name.value);
     end
 end
 
@@ -2127,7 +2176,7 @@ local function stepClipRow(count)
     clipRow = row - rowsBefore;
 end
 
--- The encoder on the Setup page, in Clip Launch and the Step Sequencer. Returns false where it is the
+-- The encoder on the Setup and Mixer pages, in Clip Launch and the Step Sequencer. Returns false where it is the
 -- data wheel.
 local function turnEncoder(count)
     if addingTrack then
@@ -2143,6 +2192,9 @@ local function turnEncoder(count)
         for _ = 1, math.min(math.abs(count), 4) do
             mpc.controlSurface[count > 0 and "fKey6" or "fKey5"].Press();
         end
+    elseif onMixerPage() and not held[shiftNote] then
+        usedHeld[muteNote], usedHeld[soloNote] = true, true;           -- letting go must not mute the new track
+        kompleteKontrolS61.StepTrack(count);
     else
         return false;
     end
@@ -2154,9 +2206,12 @@ local function pushEncoderSideways(note)
         setup.step(note);
         return;
     end
-    local currentView = not held[shiftNote] and buttonView() or nil;
-    if currentView == "clips" and (note == cursorUpNote or note == cursorDownNote) then
-        stepClipRow(note == cursorUpNote and -1 or 1);
+    local currentView = not held[shiftNote] and (onMixerPage() and "mixer" or buttonView()) or nil;
+    if (currentView == "clips" or currentView == "mixer") and (note == cursorUpNote or note == cursorDownNote) then
+        kompleteKontrolS61.StepRow(note == cursorUpNote and -1 or 1);
+    elseif currentView == "mixer" then
+        usedHeld[muteNote], usedHeld[soloNote] = true, true;
+        kompleteKontrolS61.StepTrackGroup(note == cursorLeftNote and -1 or 1);
     elseif currentView == "clips" and note == cursorLeftNote then
         mpc.tracks.currentTrack.Previous();
     elseif currentView == "clips" then
@@ -2338,8 +2393,14 @@ function kompleteKontrolS61Controls.HandleMIDINoteOn(channel, note, velocity)
     elseif note == pushNote then
         if buttonView() == "setup" then
             setup.push();
-        elseif buttonView() == "clips" and not held[shiftNote] then
+        elseif buttonView() == "clips" and held[shiftNote] then
+            -- StopAllClips() starts the third row if it has clips (3.11). An empty row stops every track.
+            mpc.clipMatrix.TriggerRow(mpc.clipMatrix.GetRows());
+            show("Clips", "all stopped");
+        elseif buttonView() == "clips" then
             kompleteKontrolS61Controls.clipMatrixAperture.TriggerRow(clipRow);
+        elseif onMixerPage() and not held[shiftNote] then
+            kompleteKontrolS61.StepRow(nil);
         else
             pushHeld = true;
             mpc.controlSurface.dataDial.Hold();
@@ -2412,7 +2473,7 @@ function kompleteKontrolS61Controls.HandleMIDINoteOff(channel, note, velocity)
     end
     if (note == muteNote or note == soloNote) and held[note] and not usedHeld[note] then
         -- M or S alone is for the current track. With F1-F8 it was for another one.
-        toggleTrack(currentNormalTrack(), note == muteNote and "Mute" or "Solo");
+        toggleTrack(kompleteKontrolS61 ~= nil and kompleteKontrolS61.CurrentTrack() or nil, note == muteNote and "Mute" or "Solo");
     end
     if note == pushNote then
         if pushHeld then

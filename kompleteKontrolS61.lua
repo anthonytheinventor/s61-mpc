@@ -11,11 +11,12 @@
 -- The knobs have 4 pages, switched with the two page buttons:
 --   page 1: Q-Link banks 1 and 2 (knobs 1-4 and 5-8)
 --   page 2: Q-Link banks 3 and 4
---   page 3: Mixer: the volumes of the 8 tracks in the group of 8 that holds the current track
---           (tracks 1-8, 9-16, ...)
+--   page 3: Mixer: the 8 tracks in the group of 8 that holds the current track (tracks 1-8, 9-16, ...).
+--           After the last tracks come two more groups: returns 1-4 with the first 4 outputs, and
+--           the submixes. The knobs move one row at a time: Volume, Pan or Send 1-4.
 --   page 4: Perform: Track, Preset, Volume, Pan, Send 1, Send 2, Swing, Bar
--- In Clip Launch they are the volumes of the 8 tracks, and in the Step Sequencer the velocities of
--- 8 steps. With Shift held they move values in small steps. Their speed and the page that comes up
+-- In Clip Launch they move the same row for the 8 tracks shown, and in the Step Sequencer the
+-- velocities of 8 steps. With Shift held they move values in small steps. Their speed and the page that comes up
 -- first are options (Setup, see kompleteKontrolS61Controls.lua).
 --
 -- The knobs have no end stops, so nothing jumps when the page or the track changes. Keys, wheels
@@ -34,13 +35,13 @@ local qlinkOrder = { 12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3 };
 local pageNames = {
     { "Page 1: Q-Links", "Banks 1 and 2" },
     { "Page 2: Q-Links", "Banks 3 and 4" },
-    { "Page 3: Mixer", "Track volumes" },
+    { "Page 3: Mixer", "Volume, pan, sends" },
     { "Page 4: Perform", "Current track" },
 };
 
 -- A slot is a knob on a page: page 1 has slots 0-7, page 2 has 8-15, and so on.
 local mixerFirstSlot = 16;
-local mixerTracks = 8;
+local groupSize = 8;
 local trackSlot = 24;
 local presetSlot = 25;
 local volumeSlot = 26;
@@ -51,6 +52,16 @@ local swingSlot = 30;
 local barSlot = 31;
 local stepFirstSlot = 32;                  -- 16 steps
 local mixerPage = 3;
+
+-- What the knobs move on the Mixer page and in Clip Launch, one row at a time.
+local mixerRows = {
+    { name = "Volume", property = "Volume" }, { name = "Pan", property = "Pan" },
+    { name = "Send 1", property = "Send1" }, { name = "Send 2", property = "Send2" },
+    { name = "Send 3", property = "Send3" }, { name = "Send 4", property = "Send4" },
+};
+local volumeRow, panRow, firstSendRow = 1, 2, 3;
+local rowOfSlot = { [volumeSlot] = volumeRow, [panSlot] = panRow, [send1Slot] = firstSendRow, [send2Slot] = firstSendRow + 1 };
+local withoutSends = { MIDI = true, CV = true, Send = true, Output = true };        -- "Send" is a return
 
 local faderStep = 1 / 127;                 -- volume, pan, send and swing change per click
 local fineSteps = 8;                       -- small steps in one normal step
@@ -97,8 +108,13 @@ local pageBeforeMixer = nil;               -- while the Mixer page is there beca
 local view = nil;                          -- "clips" or "steps" while such a screen has the knobs
 local stepPage = 0;                        -- 0 = steps 1-8, 1 = steps 9-16
 local fine = false;                        -- Shift is held
-local mixerBase = 0;                       -- first track index of the Mixer page
-local followed = {};                       -- slot -> the value a knob has reached (see reachedValue)
+local mixerRow = volumeRow;
+local normalGroup = 1;                     -- the group of 8 normal tracks that was shown last
+local masterGroup = nil;                   -- the group of masterGroups shown instead, or nil
+local masterGroups = {};                   -- lists of up to 8 master track indexes, see findMasterGroups
+local mastersFound = nil;                  -- how many master tracks there were then
+local followed = {};                       -- slot, or track and row on the Mixer page -> the value a knob
+                                           -- has reached (see reachedValue)
 local settleFrom = nil;                    -- when a knob last moved a value, until it has settled
 local timerRunning = false;
 local clicksLeft = {};                     -- slot -> clicks not yet turned into a track, preset or bar
@@ -114,7 +130,10 @@ local function resetState()
     view = nil;
     stepPage = 0;
     fine = false;
-    mixerBase = 0;
+    mixerRow = volumeRow;
+    normalGroup = 1;
+    masterGroup = nil;
+    mastersFound = nil;
     followed = {};
     settleFrom = nil;
     timerRunning = false;
@@ -161,8 +180,8 @@ end
 
 -- Move a value by a number of clicks. get and set read and write it; low and high are its ends.
 local function moveValue(slot, clicks, stepSize, low, high, get, set)
-    -- With another track selected, the knob can mean another value.
-    local owner = mpc.tracks.currentTrack.Index.value;
+    -- With another track selected, the knob can mean another value. On the Mixer page the slot tells.
+    local owner = type(slot) == "number" and mpc.tracks.currentTrack.Index.value or nil;
     if followed[slot] ~= nil and followed[slot].owner ~= owner then
         followed[slot] = nil;
     end
@@ -234,8 +253,13 @@ local function volumeText(track)
     return string.format(math.abs(db) < 0.005 and "0.00dB" or "%+.2fdB", db);
 end
 
-local function percentText(value)
-    return string.format("%d%%", wholeNumber(value * 100));
+-- As in the MPC's mixer: three digits.
+local function sendText(value)
+    if value <= 0 then
+        return "-INF dB";
+    end
+    local db = 20 * math.log(value, 10);
+    return string.format(db > -9.995 and "%.2fdB" or "%.1fdB", math.abs(db) < 0.005 and 0 or db);
 end
 
 -- As in the MPC's mixer: -50 to +50.
@@ -244,21 +268,108 @@ local function panText(pan)
     return amount == 0 and "C" or string.format("%+d", amount);
 end
 
--- The current track as a normal track index, or nil when a master track is selected.
-local function currentNormalTrack()
-    local index = mpc.tracks.currentTrack.Index.value;
-    return index >= 0 and index < mpc.tracks.normalTracks.Count.value and index or nil;
+-- The setting of a track that a row stands for, or nil if tracks of its type have none.
+local function settingOf(track, row)
+    local kind = track.Type.value;
+    if row == panRow and kind == "CV" or row >= firstSendRow and withoutSends[kind] then
+        return nil;
+    end
+    return track[mixerRows[row].property];
+end
+
+local function settingText(track, row)
+    if row == volumeRow then
+        return volumeText(track);
+    end
+    local value = settingOf(track, row).value;
+    return row == panRow and panText(value) or sendText(value);
+end
+
+-- Move a row's setting of a track.
+local function moveSetting(slot, clicks, track, row)
+    local setting, name = settingOf(track, row), mixerRows[row].name;
+    if setting == nil then
+        announce(track.Name.value, row == panRow and "no pan" or "no sends");
+        return;
+    end
+    if row == panRow then
+        -- Center falls between two clicks, so both of them mean center.
+        moveFader(slot, clicks,
+            function() return setting.value; end,
+            function(value) setting.value = math.abs(value - 0.5) < 0.004 and 0.5 or value; end);
+    else
+        moveProperty(slot, clicks, setting);
+    end
+    show(track.Name.value, name .. " " .. settingText(track, row));
+end
+
+-- The master tracks in groups of 8: returns with the first outputs, as on the MPC, then submixes.
+local function findMasterGroups()
+    local masters = mpc.tracks.masterTracks;
+    local count = masters.Count.value;
+    if count == mastersFound then
+        return;
+    end
+    mastersFound = count;
+    local first, second = {}, {};
+    for _, kind in ipairs({ "Send", "Output", "Submix" }) do
+        local group = kind == "Submix" and second or first;
+        for index = 0, count - 1 do
+            if masters[index].Type.value == kind and #group < groupSize then
+                group[#group + 1] = index;
+            end
+        end
+    end
+    masterGroups = {};
+    for _, group in ipairs({ first, second }) do
+        if #group > 0 then
+            masterGroups[#masterGroups + 1] = group;
+        end
+    end
+end
+
+-- The number of the group shown, the number of groups with normal tracks, and the number of normal
+-- tracks. It is the group that holds the current track; an output that is in none leaves it as it was.
+local function shownGroup()
+    findMasterGroups();
+    local index, count = mpc.tracks.currentTrack.Index.value, mpc.tracks.normalTracks.Count.value;
+    local groups = math.max(1, (count + groupSize - 1) // groupSize);
+    if index >= 0 and index < count then
+        normalGroup, masterGroup = index // groupSize + 1, nil;
+    else
+        for number, group in ipairs(masterGroups) do
+            for _, master in ipairs(group) do
+                masterGroup = index == count + master and number or masterGroup;
+            end
+        end
+    end
+    normalGroup = math.min(normalGroup, groups);
+    if masterGroup == nil or masterGroups[masterGroup] == nil or view ~= nil then           -- those have normal tracks only
+        return normalGroup, groups, count;
+    end
+    return groups + masterGroup, groups, count;
+end
+
+-- A track by the index that currentTrack gives: the master tracks come after the normal ones.
+local function trackAt(index)
+    local count = mpc.tracks.normalTracks.Count.value;
+    if index >= 0 and index < count then
+        return mpc.tracks.normalTracks[index];
+    elseif index >= count and index < count + mpc.tracks.masterTracks.Count.value then
+        return mpc.tracks.masterTracks[index - count];
+    end
+    return nil;
 end
 
 local function turnMixer(slot, clicks)
-    local index = kompleteKontrolS61.GetTrackGroup() + slot - mixerFirstSlot;
-    if index >= mpc.tracks.normalTracks.Count.value then
-        announce("Mixer", "no track " .. (index + 1));
+    local column = slot - mixerFirstSlot;
+    local track, index = kompleteKontrolS61.GetStrip(column);
+    if track == nil then
+        announce("Mixer", kompleteKontrolS61.MastersShown() and "nothing here" or
+            "no track " .. kompleteKontrolS61.GetTrackGroup() + column + 1);
         return;
     end
-    local track = mpc.tracks.normalTracks[index];
-    moveProperty(slot, clicks, track.Volume);
-    show(track.Name.value, "Volume " .. volumeText(track));
+    moveSetting(index .. " " .. mixerRow, clicks, track, mixerRow);
 end
 
 -- Whole tracks, presets or bars from clicks. A knob turned the other way starts again.
@@ -298,47 +409,16 @@ local function turnPerform(slot, clicks)
             show(current.Name.value, current.PluginPresetName.value);
         end
 
-    elseif slot == volumeSlot then
-        -- The value is sent once more later, when another track can be selected: name this one.
-        local index = currentNormalTrack();
-        local owner = current.Index.value;
-        if index ~= nil then
-            moveProperty(slot, clicks, mpc.tracks.normalTracks[index].Volume);
-        else
-            moveFader(slot, clicks,
-                function() return current.Volume.value; end,
-                function(value)
-                    if current.Index.value == owner then
-                        current.Volume.value = value;
-                    end
-                end);
-        end
-        show(current.Name.value, "Volume " .. volumeText(current));
-
     elseif slot == swingSlot then
         local quantiser = mpc.sequencer.quantiser;
         moveFader(slot, clicks, function() return quantiser.GetSwing(); end, quantiser.SetSwing);
         show("Swing", kompleteKontrolS61.SwingText(followed[slot].value) .. "%");
 
     else
-        local label = slot == panSlot and "Pan" or slot == send1Slot and "Send 1" or "Send 2";
-        local index = currentNormalTrack();
-        if index == nil then
-            announce(label, "select a normal track");
-            return;
-        end
-        local track = mpc.tracks.normalTracks[index];
-        if slot == panSlot then
-            -- Center falls between two clicks, so both of them mean center.
-            local pan = track.Pan;
-            moveFader(slot, clicks,
-                function() return pan.value; end,
-                function(value) pan.value = math.abs(value - 0.5) < 0.004 and 0.5 or value; end);
-            show(track.Name.value, "Pan " .. panText(pan.value));
-        else
-            local send = slot == send1Slot and track.Send1 or track.Send2;
-            moveProperty(slot, clicks, send);
-            show(track.Name.value, label .. " " .. percentText(send.value));
+        -- Also when the value is sent once more later and another track is selected, it is for this one.
+        local track = kompleteKontrolS61.CurrentTrack();
+        if track ~= nil then
+            moveSetting(slot, clicks, track, rowOfSlot[slot]);
         end
     end
 end
@@ -461,22 +541,119 @@ function kompleteKontrolS61.GetPage()
     return currentPage, #pageNames;
 end
 
--- First track index of the group of 8 that holds the current track. With a master track selected
--- it stays at the last group.
+-- The number of the group of 8 shown, and how many there are.
+function kompleteKontrolS61.GetGroup()
+    local group, normalGroups = shownGroup();
+    return group, normalGroups + (view ~= nil and 0 or #masterGroups);
+end
+
+-- Whether the group shown has returns, outputs or submixes.
+function kompleteKontrolS61.MastersShown()
+    local group, normalGroups = shownGroup();
+    return group > normalGroups;
+end
+
+-- First track index of the group of 8 that holds the current track. With a master track selected it
+-- is the last group that did.
 function kompleteKontrolS61.GetTrackGroup()
-    local current = currentNormalTrack();
-    if current ~= nil then
-        mixerBase = (current // mixerTracks) * mixerTracks;
+    shownGroup();
+    return (normalGroup - 1) * groupSize;
+end
+
+-- What a column (0-7) of the group shown stands for: the track, its index as currentTrack gives it, and
+-- whether it is a master track. nil if there is none.
+function kompleteKontrolS61.GetStrip(column)
+    local group, normalGroups, count = shownGroup();
+    if group <= normalGroups then
+        local index = (group - 1) * groupSize + column;
+        if index < count then
+            return mpc.tracks.normalTracks[index], index, false;
+        end
+        return nil;
     end
-    return mixerBase;
+    local master = masterGroups[group - normalGroups][column + 1];
+    if master ~= nil then
+        return mpc.tracks.masterTracks[master], count + master, true;
+    end
+    return nil;
+end
+
+-- The current track, normal or master, or nil.
+function kompleteKontrolS61.CurrentTrack()
+    return trackAt(mpc.tracks.currentTrack.Index.value);
+end
+
+-- Select a track by the index that currentTrack gives.
+function kompleteKontrolS61.SelectTrack(index)
+    local count = mpc.tracks.normalTracks.Count.value;
+    if index < count then
+        mpc.clipMatrix.SelectTrack(index);
+    else
+        mpc.masterClipMatrix.SelectTrack(index - count);
+    end
 end
 
 -- Select the first track of the group of 8 before or after. The rest follows the current track.
 function kompleteKontrolS61.StepTrackGroup(direction)
-    local first = kompleteKontrolS61.GetTrackGroup() + direction * mixerTracks;
-    if first >= 0 and first < mpc.tracks.normalTracks.Count.value then
-        mpc.clipMatrix.SelectTrack(first);
+    local group, normalGroups, count = shownGroup();
+    local target = group + direction;
+    if target >= 1 and target <= normalGroups then
+        kompleteKontrolS61.SelectTrack((target - 1) * groupSize);
+    elseif target > normalGroups and view == nil and masterGroups[target - normalGroups] ~= nil then
+        kompleteKontrolS61.SelectTrack(count + masterGroups[target - normalGroups][1]);
     end
+end
+
+-- Select the track a number of places on, in the order in which the groups show them.
+function kompleteKontrolS61.StepTrack(places)
+    findMasterGroups();
+    local order, now = {}, nil;
+    local current, count = mpc.tracks.currentTrack.Index.value, mpc.tracks.normalTracks.Count.value;
+    for index = 0, count - 1 do
+        order[#order + 1] = index;
+    end
+    for _, group in ipairs(masterGroups) do
+        for _, master in ipairs(group) do
+            order[#order + 1] = count + master;
+        end
+    end
+    for place, index in ipairs(order) do
+        now = index == current and place or now;
+    end
+    local index = now ~= nil and order[clamp(now + places, 1, #order)] or select(2, kompleteKontrolS61.GetStrip(0));
+    if index ~= nil and index ~= current then
+        kompleteKontrolS61.SelectTrack(index);
+        local name = trackAt(index).Name.value;
+        if index < count then
+            announce("Track " .. index + 1, name);
+        else
+            announce(name);
+        end
+    end
+end
+
+-- The row that the knobs move on the Mixer page and in Clip Launch, 0-5.
+function kompleteKontrolS61.GetRow()
+    return mixerRow - 1;
+end
+
+-- Another row: a number of rows on, or Volume if that is nil.
+function kompleteKontrolS61.StepRow(rows)
+    mixerRow = rows == nil and volumeRow or clamp(mixerRow + rows, 1, #mixerRows);
+    partsLeft = {};
+    announce("Knobs", mixerRows[mixerRow].name);
+end
+
+-- A send (0-3) of a track for the screens: 0-1000 and the value as text, or nothing if it has none.
+function kompleteKontrolS61.SendText(track, send)
+    local setting = settingOf(track, firstSendRow + send);
+    return setting ~= nil and wholeNumber(setting.value * 1000) .. " " .. sendText(setting.value) or "";
+end
+
+-- The pan of a track for the screens: -50 to 50, or nothing if it has none.
+function kompleteKontrolS61.PanText(track)
+    local setting = settingOf(track, panRow);
+    return setting ~= nil and wholeNumber((setting.value - 0.5) * 100) or "";
 end
 
 -- A page button went down: -1 = the page before, 1 = the page after.
@@ -512,7 +689,8 @@ end
 function kompleteKontrolS61.GetTarget(knob)
     local slot = slotOf(knob);
     if slot >= mixerFirstSlot and slot < trackSlot then
-        return "volume " .. kompleteKontrolS61.GetTrackGroup() + slot - mixerFirstSlot;
+        local _, index = kompleteKontrolS61.GetStrip(slot - mixerFirstSlot);
+        return mixerRows[mixerRow].name .. " of " .. tostring(index);
     end
     local owner = " of " .. mpc.tracks.currentTrack.Index.value;
     if slot >= trackSlot and slot < stepFirstSlot then
@@ -563,13 +741,15 @@ function kompleteKontrolS61.GetKnob(knob, other)
         end
         return qlink.TargetName.value, qlink.ValueString.value, qlink;
     end
-    if slot < trackSlot then
-        local index = kompleteKontrolS61.GetTrackGroup() + slot - mixerFirstSlot;
-        if index >= mpc.tracks.normalTracks.Count.value then
+    local function setting(track, row)
+        local value = track ~= nil and settingOf(track, row) or nil;
+        if value == nil then
             return "", "", nil;
         end
-        local track = mpc.tracks.normalTracks[index];
-        return "VOLUME", volumeText(track), track.Volume.value;
+        return string.upper(mixerRows[row].name), settingText(track, row), value.value, row == panRow and "center" or nil;
+    end
+    if slot < trackSlot then
+        return setting(kompleteKontrolS61.GetStrip(slot - mixerFirstSlot), mixerRow);
     end
 
     local current = mpc.tracks.currentTrack;
@@ -580,23 +760,12 @@ function kompleteKontrolS61.GetKnob(knob, other)
             return "", "", nil;
         end
         return "PRESET", string.format("%03d", current.PluginPresetIndex.value + 1), nil;
-    elseif slot == volumeSlot then
-        return "VOLUME", volumeText(current), current.Volume.value;
     elseif slot == swingSlot then
         return "SWING", "", nil;                        -- slow to read: the screens add it
     elseif slot == barSlot then
         return "BAR", "", nil;                          -- so is this
     end
-    local index = currentNormalTrack();
-    if index == nil then
-        return "", "", nil;
-    end
-    local track = mpc.tracks.normalTracks[index];
-    if slot == panSlot then
-        return "PAN", panText(track.Pan.value), track.Pan.value, "center";
-    end
-    local send = slot == send1Slot and track.Send1.value or track.Send2.value;
-    return slot == send1Slot and "SEND 1" or "SEND 2", percentText(send), send;
+    return setting(kompleteKontrolS61.CurrentTrack(), rowOfSlot[slot]);
 end
 
 --------------------------- REQUIRED FUNCTIONS -------------------------

@@ -98,10 +98,14 @@ static void random_text(int slot) {
         "40 96", "96 1", "r00aaffClip", "pff0000Beat", "q5200ffStabs", "off4400Take", "ff00ff 3 Rhodes", "-999999", "x"};
     static const char *const words[] = {"IN", "AUTO", "OFF", "RECORD ARM", "Monitor", "Always on: you hear what you play or sing."};
     static const char *const states[] = {"---", "R--", "ow-", "--t", "rwtGRID VIEW", "Owt", "-w-BROWSER", "", "R"};
+    static const char *const rows[] = {"0", "1", "2", "3", "4", "5", ""}, *const sends[] = {"", "0 -INF dB", "501 -6.00dB", "1000 0.00dB", "9999 x"};
     static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
     if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
     else if (slot == S_POSITION) set(slot, positions[(size_t)rand() % (sizeof positions / sizeof positions[0])]);
     else if (within(slot, S_LEGEND, 36) && rand() % 4) set(slot, rand() % 2 ? "QUANTIZE|Timing Correct" : "|");
+    else if (slot == S_KNOB_ROW) set(slot, rows[rand() % 7]);
+    else if (within(slot, S_SEND, 4 * COLUMNS)) set(slot, sends[rand() % 5]);
+    else if (slot == S_FIRST_TRACK && rand() % 2) set(slot, rand() % 2 ? "0" : "9");
     else if (slot >= S_MONITOR && rand() % 2) set(slot, words[(size_t)rand() % (sizeof words / sizeof words[0])]);
     else set(slot, samples[(size_t)rand() % (sizeof samples / sizeof samples[0])]);
 }
@@ -158,6 +162,32 @@ int main(int argc, char **argv) {
             other += whole[y][2 * COLUMN + 2 + x] != whole[2][2 * COLUMN + 2];
         }
     bad += expect("only the first empty track offers to add one", hint > 60 && other == 0);
+
+    // The rows of the Mixer page: a send that is not marked does not show in the big value, a track
+    // without sends or pan shows none, and returns have no solo.
+    set(S_TRACK_COLOR, "00aaff");
+    set(S_TRACK_NAME + 1, "MIDI");
+    set(S_FIRST_TRACK, "1");
+    set(S_TRACK_PAN, "-20");
+    for (int send = 0; send < 4; send++) set(S_SEND + send * COLUMNS, send == 1 ? "501 -6.00dB" : "0 -INF dB");
+    static uint16_t rows[KNOB_ROWS][SCREEN_H][CANVAS_W];
+    int differ = 1, bare = 1;
+    for (int row = 0; row < KNOB_ROWS; row++) {
+        char number[12];
+        snprintf(number, sizeof number, "%d", row);
+        set(S_KNOB_ROW, number);
+        good = good && update();
+        memcpy(rows[row], picture, sizeof picture);
+        for (int before = 0; before < row; before++) differ = differ && memcmp(rows[row], rows[before], sizeof picture) != 0;
+        for (int y = 79; row > 0 && y < SCREEN_H; y++)
+            for (int x = COLUMN + 4; x < 2 * COLUMN - 4; x++) bare = bare && (row == 1 && y > 104 && y < 214 ? 1 : picture[y][x] == to_565(PAGE));
+    }
+    bad += expect("every row of the Mixer page looks different", differ);
+    bad += expect("a track without pan and sends shows none", bare);
+    int solo_before = picture[65][48] != to_565(PAGE);
+    set(S_FIRST_TRACK, "0");
+    good = good && update();
+    bad += expect("returns have no solo button", good && solo_before && picture[65][48] == to_565(PAGE));
 
     // The status line: recording is never pushed out by a message.
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");

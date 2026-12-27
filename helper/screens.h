@@ -21,7 +21,7 @@ enum {
                                                 q silenced by another track's solo */
     S_TRACK_LEVEL = 25,                      /* 8 * fader, 0-1000 */
     S_TRACK_VOLUME = 33,                     /* 8 * volume as text */
-    S_TRACK_PAN = 41,                        /* 8 * -50 to 50 */
+    S_TRACK_PAN = 41,                        /* 8 * -50 to 50, empty = no pan */
     S_KNOB_NAME = 49,                        /* 8 * empty = this knob does nothing */
     S_KNOB_VALUE = 57,                       /* 8 * value as text */
     S_KNOB_BAR = 65,                         /* 8 * 0-1000, with a leading b from the center,
@@ -29,7 +29,8 @@ enum {
     S_FOCUS = 73,                            /* 0-7 = the knob being turned, or empty */
     S_OTHER_NAME = 74,                       /* 8 * the Q-Links of the other page */
     S_OTHER_VALUE = 82,
-    S_FIRST_TRACK = 90,                      /* number of the first track shown */
+    S_FIRST_TRACK = 90,                      /* number of the first track shown, 0 = returns,
+                                                outputs or submixes */
     S_NUMBER = 91,                           /* current track: number, name, color, type, preset */
     S_NAME = 92,
     S_COLOR = 93,
@@ -80,10 +81,14 @@ enum {
                                                 screen, in capitals, or nothing */
     S_MESSAGE = 239,                         /* what a button just did, for two seconds */
     S_LEGEND = 240,                          /* 36 * "BUTTON|what it does with Shift", 4 columns of 9 */
-    S_LEVEL = 276,                           /* 8 * "left right", 0-METER_H, empty = no meter. The
+    S_KNOB_ROW = 276,                        /* what the knobs move on the Mixer page: 0 = volume, 1 = pan,
+                                                2-5 = sends 1-4 */
+    S_SEND = 277,                            /* 32 * "level text", level 0-1000, empty = the track has no
+                                                sends; 4 rows of 8, on the Mixer page */
+    S_LEVEL = 309,                           /* 8 * "left right", 0-METER_H, empty = no meter. The
                                                 helper sets these itself, see levels.c */
-    S_OUT_LEVEL = 284,                       /* the same for the main output */
-    SLOT_COUNT = 285
+    S_OUT_LEVEL = 317,                       /* the same for the main output */
+    SLOT_COUNT = 318
 };
 #define SLOT_SIZE 48
 #define METER_H 96                           /* the height of the Mixer page's faders and meters */

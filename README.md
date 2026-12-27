@@ -9,9 +9,9 @@ Use a Native Instruments Komplete Kontrol S61 MK2 as a full controller for a sta
 The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds everything else:
 
 - **The two screens** show your tracks, clips, steps, mixer, and knobs, and say what the MPC is doing.
-- **Knobs** drive all 16 Q-Links, an 8-track mixer, and a page of track and sequencer controls. They turn endlessly.
+- **Knobs** drive all 16 Q-Links, a mixer with volume, pan, and four sends, and a page of track and sequencer controls. They turn endlessly.
 - **F1–F8** select, arm, mute, and solo tracks, launch clips, and switch steps.
-- **The 4-D encoder** works as the MPC's data wheel and cursor keys.
+- **The 4-D encoder** works as the MPC's data wheel and cursor keys, and runs the mixer and Clip Launch.
 - **The touch strip** rolls drums, acts as a fader, and moves through the sequence.
 - **The key lights** show the scale and the notes that sound on the current track.
 - **The button lights** follow the MPC.
@@ -47,12 +47,18 @@ Switch pages with the **Page** buttons.
 | --- | --- | --- | --- |
 | 1 | Q-Links | Bank 1, top to bottom | Bank 2, top to bottom |
 | 2 | Q-Links | Bank 3, top to bottom | Bank 4, top to bottom |
-| 3 | Mixer | Track volumes 1–4 of the group | Track volumes 5–8 of the group |
+| 3 | Mixer | Volume, Pan, or Send 1–4 of tracks 1–4 | The same for tracks 5–8 |
 | 4 | Perform | Track, Preset, Volume, Pan | Send 1, Send 2, Swing, Bar |
 
-In Clip Launch the knobs set the volumes of the eight tracks. In the Step Sequencer they set the velocities of eight steps. Hold **Shift** to move a value in small steps.
+In Clip Launch the knobs work as on the Mixer page. In the Step Sequencer they set the velocities of eight steps. Hold **Shift** to move a value in small steps.
 
-The Mixer page controls the group of eight tracks that holds the current track. It shows live meters while the MPC shows the Volume tab of its Track Mixer or its Main page.
+### Mixer
+
+The Mixer page shows the group of eight tracks that holds the current track. Tilt the encoder up or down to choose what the knobs move: Volume, Pan, or Send 1–4. The Send rows show all four sends of each track.
+
+After the last tracks come two more groups: Returns 1–4 with the first four outputs, and the submixes. Go there with the encoder, or with **Shift** + **Page**. F1–F8 select them, and mute and record arm work as on tracks.
+
+Tracks have live meters while the MPC shows the Volume tab of its Track Mixer or its Main page.
 
 ### F1–F8
 
@@ -105,9 +111,12 @@ Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous s
 | Where | Turn | Push | Tilt |
 | --- | --- | --- | --- |
 | Most pages | Data wheel | Data wheel push | Cursor keys |
-| Clip Launch | Pick a row | Launch the row | Cursor keys |
+| Mixer page | Select a track | Knobs back to Volume | Up and down pick what the knobs move, left and right go to the 8 tracks before or after |
+| Clip Launch | Pick a row | Launch the row | Up and down pick what the knobs move, left and right select a track |
 | Step Sequencer | Pick a pad | Data wheel push | Left and right pick the bar |
 | Setup | Pick an option | Change it | |
+
+The encoder runs the Mixer page while the MPC shows its Track Mixer or Main page. Hold **Shift** to use it as the data wheel there. In Clip Launch, **Shift** and a push stop all clips.
 
 ### Touch strip
 
