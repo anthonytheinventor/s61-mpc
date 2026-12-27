@@ -18,6 +18,8 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   P        choose the marked entry
 //   G n      now.xfx is up to date: make the change, 1 = the one chosen in the list, 0 = the knobs'
 //   C        the list is closed
+//   E        does the track have any effects? The MPC has saved them to keep.xfx, which a keygroup replaces
+//   I k      open the list of instruments or keygroups, see instruments.h. T, F, R, L, P and C are for it then
 void effects_command(const unsigned char *bytes, unsigned n);
 
 // Answers for the script, sent as CC 112.

@@ -1,0 +1,762 @@
+// Choosing an instrument for a plugin track, or a keygroup for a keygroup track.
+//
+// A script can load a preset file (.xpl) onto the current track, which gives it that preset's instrument,
+// and a keygroup file (.xpm or .xty). It cannot look at the drives, so this program lists what is there and
+// tells it the path of what was chosen. An instrument that has no preset files gets one here,
+// with nothing in it but its name: it then starts with its first preset.
+//
+// Drum kits and other tracks are .xpm files too. Which are keygroups stands at the start of each, so every
+// one has to be opened once. That can take a while on a full card: the list fills while the user looks, and
+// what a file was is remembered.
+
+#define _GNU_SOURCE
+#include "instruments.h"
+#include "library.h"
+#include "screens.h"
+
+#include <dirent.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#define PATH_FILE EFFECTS_FOLDER "/path.lua"         /* must match the script */
+#define PRESET_FILE EFFECTS_FOLDER "/next.xpl"
+
+#define ROWS 7                               /* of the list on the left screen */
+#define ITEMS 6                              /* and on the right one */
+#define BAR 194                              /* the height of the scroll bar */
+#define DEPTH 8                              /* folders in folders */
+#define WORK_MS 20                           /* then see whether a command has come */
+#define READ_MS 100                          /* a folder that takes longer is read bit by bit */
+#define SHOW_MS 200                          /* how often the list shows what was found meanwhile */
+
+enum { PLUGINS, KEYGROUPS };
+enum { EXPANSIONS, MINE, DISKS, TABS };
+
+typedef struct { char *name, *path; List files; } Folder;    /* one with keygroups in it */
+typedef struct { Folder *folder; int count; } Place;
+
+static struct {
+    int open, kind;
+    struct { int tab, row, item, inside; char name[NAME]; } plugin;
+    int tab;                                 /* of the keygroups */
+    struct { int row, folder; } at[2];       /* in the first two. folder: the one opened, or -1 */
+    int moved;                               /* the encoder was used since the list opened */
+    char marked[PATH_MAX];                   /* the keygroup or folder that the screen marks, or "" */
+} list = {.at = {{0, -1}, {0, -1}}};
+
+static Place places[2];                      /* what the last look at the drives found */
+static int looked;                           /* there was one */
+
+// The third tab: the drives, and any folder on them.
+static struct {
+    char *path[DEPTH];                       /* the folders opened, one in the other */
+    int row[DEPTH + 1], depth;
+    List rows;                               /* a folder's name starts with a / */
+    int read;
+    DIR *dir;                                /* the folder being read. The list is empty until all of it is */
+} disks;
+
+static struct {
+    Entry entry[16];
+    dev_t device[16];
+    ino_t inode[16];
+    int count;
+} drives;
+
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+// ---------------------------------------------------------------- the drives
+static int is_empty(const char *folder) {
+    DIR *d = opendir(folder);
+    struct dirent *e;
+    int found = 0;
+    while (d && !found && (e = readdir(d)) != NULL) found = e->d_name[0] != '.';
+    if (d) closedir(d);
+    return !found;
+}
+
+// The same drive can be there under two paths.
+static void add_drive(const char *name, const char *path) {
+    struct stat s;
+    int n = drives.count;
+    if (n == 16 || stat(path, &s) != 0 || !S_ISDIR(s.st_mode) || is_empty(path)) return;
+    for (int i = 0; i < n; i++)
+        if (drives.device[i] == s.st_dev && drives.inode[i] == s.st_ino) return;
+    drives.entry[n] = (Entry){strdup(name), strdup(path)};
+    if (!drives.entry[n].name || !drives.entry[n].path) return;
+    drives.device[n] = s.st_dev;
+    drives.inode[n] = s.st_ino;
+    drives.count++;
+}
+
+static void look_at_media(const char *path) {
+    const char *name = strrchr(path, '/') + 1;
+    if (strcmp(name, "acvs-synths") == 0 || strcmp(name, "az01-internal") == 0) return;      // the MPC's own
+    if (strcmp(name, "acvs-content") != 0) add_drive(name, path);
+    else if (drives.count == 0 || strcmp(drives.entry[0].name, "Internal storage") != 0) add_drive("Internal storage", path);
+}
+
+static void find_drives(void) {
+    for (int i = 0; i < drives.count; i++) { free(drives.entry[i].name); free(drives.entry[i].path); }
+    drives.count = 0;
+    add_drive("Internal storage", EFFECTS_ROOT "/storage");
+    add_drive("Internal SSD", EFFECTS_ROOT "/nvme");
+    add_drive("SD card", EFFECTS_ROOT "/sdcard");
+    look_in(EFFECTS_ROOT "/media", look_at_media);
+}
+
+// ---------------------------------------------------------------- which files are keygroups
+// What was read before: a number made from a file's path, size and time, and whether it is a keygroup in
+// the lowest bit.
+static uint64_t *seen;
+static size_t seen_room, seen_count;
+
+static uint64_t *place_in(uint64_t *table, size_t room, uint64_t key) {
+    size_t i = (size_t)(key >> 1) & (room - 1);
+    while (table[i] && table[i] >> 1 != key >> 1) i = (i + 1) & (room - 1);
+    return &table[i];
+}
+
+static void remember(uint64_t key) {
+    if (2 * seen_count >= seen_room) {
+        size_t room = seen_room ? 2 * seen_room : 1024;
+        uint64_t *more = calloc(room, sizeof *more);
+        if (!more) return;
+        for (size_t i = 0; i < seen_room; i++)
+            if (seen[i]) *place_in(more, room, seen[i]) = seen[i];
+        free(seen);
+        seen = more;
+        seen_room = room;
+    }
+    *place_in(seen, seen_room, key) = key;
+    seen_count++;
+}
+
+static int ends_with(const char *name, const char *ending) {
+    size_t n = strlen(name), tail = strlen(ending);
+    return n > tail && strcasecmp(name + n - tail, ending) == 0;
+}
+
+static int is_keygroup(const char *path) {
+    struct stat s;
+    int track = ends_with(path, ".xty");
+    if ((!track && !ends_with(path, ".xpm")) || stat(path, &s) != 0 || !S_ISREG(s.st_mode)) return 0;
+    if (track) return 1;
+    uint64_t key = 14695981039346656037u;
+    for (const char *p = path; *p; p++) key = (key ^ (unsigned char)*p) * 1099511628211u;
+    key = (key ^ (uint64_t)s.st_size) * 1099511628211u;
+    key = (key ^ (uint64_t)s.st_mtime) * 1099511628211u;
+    key |= 2;                                // never 0, which means free
+    if (seen_room) {
+        uint64_t before = *place_in(seen, seen_room, key);
+        if (before) return (int)(before & 1);
+    }
+    char start[8192];
+    int yes = 0, n = read_start(path, start, sizeof start);
+    if (n < 0) return 0;                     // perhaps the next time
+    if (n > 0) {
+        const char *p = strstr(start, start[0] == '<' ? "<Program type=\"" : "\"type\":");
+        if (p && start[0] == '<') yes = strncasecmp(p + 15, "Keygroup\"", 9) == 0;
+        else if (p) yes = number_at(space(p + 7), -1) == 1;
+    }
+    remember((key & ~(uint64_t)1) | (uint64_t)yes);
+    return yes;
+}
+
+// ---------------------------------------------------------------- looking at the drives
+static void clear_place(Place *p) {
+    for (int i = 0; i < p->count; i++) { free(p->folder[i].name); free(p->folder[i].path); clear_list(&p->folder[i].files); }
+    free(p->folder);
+    *p = (Place){0};
+}
+
+typedef struct { char *path, *owner; int place, depth; } Visit;
+static struct {
+    int running;
+    Place found[2];
+    Visit *visit;                            /* the folders to look at. owner: the one that lists what is there */
+    int count;
+    DIR *dir;                                /* the one being read, which is `now` */
+    Visit now;
+} look;
+
+static Place *shown_place(int tab) { return looked ? &places[tab] : &look.found[tab]; }
+
+static void visit_later(const char *path, const char *owner, int place, int depth) {
+    Visit *more = depth > DEPTH ? NULL : realloc(look.visit, (size_t)(look.count + 1) * sizeof *more);
+    if (!more) return;
+    look.visit = more;
+    more[look.count] = (Visit){strdup(path), strdup(owner), place, depth};
+    if (more[look.count].path && more[look.count].owner) look.count++;
+}
+
+// The list closed. Keep no folder open: its drive could not be ejected. What each file was is remembered, so
+// the next look is quick.
+static void stop_looking(void) {
+    if (!look.running) return;
+    if (look.dir) {
+        closedir(look.dir);
+        free(look.now.path);
+        free(look.now.owner);
+    }
+    while (look.count > 0) { free(look.visit[--look.count].path); free(look.visit[look.count].owner); }
+    free(look.visit);
+    for (int k = 0; k < 2; k++) {
+        clear_place(&look.found[k]);
+        if (looked) continue;
+        list.at[k].folder = -1;
+        list.at[k].row = 0;
+    }
+    memset(&look, 0, sizeof look);
+}
+
+static void start_looking(void) {
+    static const char *const folders[2] = {"MPC Documents", "Force Documents"};
+    char path[PATH_MAX];
+    look.running = 1;
+    for (int i = drives.count - 1; i >= 0; i--) {
+        for (int k = 0; k < 2; k++)
+            if ((size_t)snprintf(path, sizeof path, "%s/%s", drives.entry[i].path, folders[k]) < sizeof path && is_folder(path))
+                visit_later(path, path, MINE, 0);
+        if ((size_t)snprintf(path, sizeof path, "%s/Expansions", drives.entry[i].path) < sizeof path && is_folder(path))
+            visit_later(path, "", EXPANSIONS, 0);
+    }
+}
+
+// An expansion calls itself something else than its folder.
+static char *name_of(const char *path, int place) {
+    char file[PATH_MAX], text[8192], name[NAME] = "";
+    if (place == EXPANSIONS && (size_t)snprintf(file, sizeof file, "%s/Expansion.xml", path) < sizeof file && read_start(file, text, sizeof text) > 0) {
+        const char *p = strstr(text, "<title>"), *end = p ? strstr(p, "</title>") : NULL;
+        if (end) unescape(name, sizeof name, p + 7, end);
+    }
+    return strdup(name[0] ? name : strrchr(path, '/') + 1);
+}
+
+// Where a name belongs among the others.
+static int compare(const char *name, const char *path, const char *name2, const char *path2) {
+    int order = strcasecmp(name, name2);
+    return order ? order : strcmp(path, path2);
+}
+
+static void found_keygroup(const char *owner, int place, const char *file) {
+    Place *p = &look.found[place];
+    int at = 0, visible = !looked && list.open && list.kind == KEYGROUPS && list.tab == place;
+    while (at < p->count && strcmp(p->folder[at].path, owner) != 0) at++;
+    if (at == p->count) {
+        char *name = name_of(owner, place), *path = strdup(owner);
+        Folder *more = name && path ? realloc(p->folder, (size_t)(p->count + 1) * sizeof *more) : NULL;
+        if (!more) { free(name); free(path); return; }
+        p->folder = more;
+        for (at = 0; at < p->count && compare(more[at].name, more[at].path, name, path) < 0;) at++;
+        memmove(more + at + 1, more + at, (size_t)(p->count++ - at) * sizeof *more);
+        more[at] = (Folder){name, path, {0}};
+        if (list.at[place].folder >= at && !looked) list.at[place].folder++;
+        else if (visible && list.at[place].folder < 0 && list.moved && list.at[place].row >= at && p->count > 1) list.at[place].row++;
+    }
+    List *l = &p->folder[at].files;
+    const char *start = strrchr(file, '/') + 1;
+    char *name = strndup(start, strlen(start) - 4), *path = strdup(file);
+    Entry *more = name && path ? realloc(l->entry, (size_t)(l->count + 1) * sizeof *more) : NULL;
+    if (!more) { free(name); free(path); return; }
+    l->entry = more;
+    int row = 0;
+    while (row < l->count && compare(more[row].name, more[row].path, name, path) < 0) row++;
+    memmove(more + row + 1, more + row, (size_t)(l->count++ - row) * sizeof *more);
+    more[row] = (Entry){name, path};
+    if (visible && list.at[place].folder == at && list.moved && list.at[place].row >= row) list.at[place].row++;
+}
+
+static int find_folder(const Place *p, const char *path) {
+    for (int i = 0; path && i < p->count; i++)
+        if (strcmp(p->folder[i].path, path) == 0) return i;
+    return -1;
+}
+
+// The drives have been looked at: show the new lists, on the same line as before.
+static void finish_looking(void) {
+    for (int k = 0; k < 2; k++) {
+        int folder = list.at[k].folder, row = list.at[k].row;
+        if (looked) {
+            const Place *old = &places[k], *new = &look.found[k];
+            if (folder >= 0) {
+                int at = find_folder(new, old->folder[folder].path);
+                const List *before = &old->folder[folder].files;
+                const char *path = row < before->count ? before->entry[row].path : "";
+                list.at[k].folder = at;
+                list.at[k].row = 0;
+                for (int i = 0; at >= 0 && i < new->folder[at].files.count; i++)
+                    if (strcmp(new->folder[at].files.entry[i].path, path) == 0) list.at[k].row = i;
+            } else {
+                int at = row < old->count ? find_folder(new, old->folder[row].path) : 0;
+                list.at[k].row = at < 0 ? 0 : at;
+            }
+        }
+        clear_place(&places[k]);
+        places[k] = look.found[k];
+        look.found[k] = (Place){0};
+    }
+    free(look.visit);
+    look.visit = NULL;
+    look.running = 0;
+    looked = 1;
+}
+
+// One step of it: the next file or folder.
+static void look_on(void) {
+    if (!look.dir) {
+        if (look.count == 0) {
+            finish_looking();
+            return;
+        }
+        look.now = look.visit[--look.count];
+        look.dir = opendir(look.now.path);
+    }
+    struct dirent *e = look.dir ? readdir(look.dir) : NULL;
+    if (!e) {
+        if (look.dir) closedir(look.dir);
+        look.dir = NULL;
+        free(look.now.path);
+        free(look.now.owner);
+        return;
+    }
+    char path[PATH_MAX];
+    if (e->d_name[0] == '.' || e->d_type == DT_LNK || (size_t)snprintf(path, sizeof path, "%s/%s", look.now.path, e->d_name) >= sizeof path) return;
+    int top = look.now.place == EXPANSIONS && look.now.depth == 0;       // each folder there is an expansion
+    if (is_keygroup(path)) {
+        if (!top) found_keygroup(look.now.owner, look.now.place, path);
+    } else if (!ends_with(path, "Data]") && is_folder(path)) {           // those hold samples
+        visit_later(path, look.now.place == MINE || top ? path : look.now.owner, look.now.place, look.now.depth + 1);
+    }
+}
+
+// ---------------------------------------------------------------- a folder on a drive
+static int by_row(const void *a, const void *b) {
+    const Entry *x = a, *y = b;
+    if ((x->name[0] == '/') != (y->name[0] == '/')) return x->name[0] == '/' ? -1 : 1;
+    return compare(x->name, x->path, y->name, y->path);
+}
+
+static void add_row(const char *name, size_t n, const char *path, int folder) {
+    List *l = &disks.rows;
+    Entry *more = realloc(l->entry, (size_t)(l->count + 1) * sizeof *more);
+    if (!more) return;
+    l->entry = more;
+    Entry new = {malloc(n + 2), strdup(path)};
+    if (!new.name || !new.path) { free(new.name); free(new.path); return; }
+    snprintf(new.name, n + 2, "%s%.*s", folder ? "/" : "", (int)n, name);
+    more[l->count++] = new;
+}
+
+static void stop_reading(void) {
+    if (disks.dir) closedir(disks.dir);
+    disks.dir = NULL;
+}
+
+// The next file or folder in it.
+static void read_on(void) {
+    const char *folder = disks.path[disks.depth - 1];
+    struct dirent *e = readdir(disks.dir);
+    if (!e) {
+        stop_reading();
+        if (disks.rows.count > 1) qsort(disks.rows.entry, (size_t)disks.rows.count, sizeof(Entry), by_row);
+        if (disks.row[disks.depth] >= disks.rows.count) disks.row[disks.depth] = 0;
+        return;
+    }
+    char path[PATH_MAX];
+    size_t n = strlen(e->d_name);
+    if (e->d_name[0] == '.' || strcmp(e->d_name, "lost+found") == 0 || (size_t)snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= sizeof path) return;
+    if (is_keygroup(path)) add_row(e->d_name, n - 4, path, 0);
+    else if (!ends_with(path, "Data]") && disks.depth < DEPTH && is_folder(path)) add_row(e->d_name, n, path, 1);
+}
+
+static void read_disks(void) {
+    stop_reading();
+    clear_list(&disks.rows);
+    disks.read = 1;
+    // A drive that has gone takes its folders with it.
+    while (disks.depth > 0 && !is_folder(disks.path[disks.depth - 1])) free(disks.path[--disks.depth]);
+    if (disks.depth > 0) {
+        disks.dir = opendir(disks.path[disks.depth - 1]);
+        long long start = now_ms();
+        while (disks.dir && now_ms() - start < READ_MS) read_on();           // a big one goes on in instruments_work()
+        return;
+    }
+    for (int i = 0; i < drives.count; i++) add_row(drives.entry[i].name, strlen(drives.entry[i].name), drives.entry[i].path, 1);
+    if (disks.row[0] >= disks.rows.count) disks.row[0] = 0;
+}
+
+// ---------------------------------------------------------------- the lines of the list
+static int first_of(int tab) {
+    int i = 0;
+    while (i < instrument_count && instruments[i].group < tab) i++;
+    return i;
+}
+static int *row_now(void) {
+    return list.kind == PLUGINS ? &list.plugin.row : list.tab == DISKS ? &disks.row[disks.depth] : &list.at[list.tab].row;
+}
+
+// Line i: what it says, and the file or folder it stands for. Returns 0 if there is none.
+static int line(int i, const char **name, const char **path, List **files) {
+    *files = NULL;
+    if (i < 0) return 0;
+    if (list.kind == PLUGINS) {
+        int at = first_of(list.plugin.tab) + i;
+        if (at >= first_of(list.plugin.tab + 1)) return 0;
+        *name = instruments[at].name;
+        *path = instruments[at].folder;
+        return 1;
+    }
+    const Entry *e;
+    if (list.tab == DISKS) {
+        if (disks.dir || i >= disks.rows.count) return 0;
+        e = &disks.rows.entry[i];
+    } else {
+        const Place *p = shown_place(list.tab);
+        int folder = list.at[list.tab].folder;
+        if (folder < 0) {
+            if (i >= p->count) return 0;
+            *name = p->folder[i].name;
+            *path = p->folder[i].path;
+            *files = &p->folder[i].files;
+            return 1;
+        }
+        if (i >= p->folder[folder].files.count) return 0;
+        e = &p->folder[folder].files.entry[i];
+    }
+    *name = e->name;
+    *path = e->path;
+    return 1;
+}
+static int line_count(void) {
+    if (list.kind == PLUGINS) return first_of(list.plugin.tab + 1) - first_of(list.plugin.tab);
+    if (list.tab == DISKS) return disks.dir ? 0 : disks.rows.count;
+    int folder = list.at[list.tab].folder;
+    return folder < 0 ? shown_place(list.tab)->count : shown_place(list.tab)->folder[folder].files.count;
+}
+static Effect *marked_plugin(void) {
+    return list.kind == PLUGINS && list.plugin.row < line_count() ? &instruments[first_of(list.plugin.tab) + list.plugin.row] : NULL;
+}
+// The keygroup marked, or NULL on a folder.
+static const char *marked_file(void) {
+    const char *name, *path;
+    List *files;
+    if (list.kind == PLUGINS || !line(*row_now(), &name, &path, &files) || files || name[0] == '/') return NULL;
+    return path;
+}
+
+// ---------------------------------------------------------------- what is in a keygroup
+static struct { char path[PATH_MAX]; int samples; long long bytes; } facts;
+
+static int by_name(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+static void read_facts(const char *path) {
+    copy(facts.path, sizeof facts.path, path, strlen(path));
+    facts.samples = 0;
+    facts.bytes = 0;
+    char *data = read_file(path), **name = NULL, folder[PATH_MAX], file[PATH_MAX], text[512];
+    if (!data) return;
+    int xml = data[0] == '<', room = 0, count = 0;
+    const char *key = xml ? "<SampleName>" : "\"sampleFile\":";
+    size_t base = xml ? (size_t)(strrchr(path, '/') - path) : strlen(path) - 4;
+    if (snprintf(folder, sizeof folder, "%.*s%s", (int)base, path, xml ? "" : ends_with(path, ".xty") ? "_[TrackData]" : "_[ProgramData]") >= (int)sizeof folder) folder[0] = 0;
+    for (const char *p = data; (p = strstr(p, key)) != NULL;) {
+        p += strlen(key);
+        const char *end = xml ? strchr(p, '<') : NULL;
+        if (xml && !end) break;
+        if (xml) unescape(text, sizeof text, p, end);
+        else string_at(space(p), text, sizeof text);
+        if (!text[0]) continue;
+        if (count == room) {
+            char **more = realloc(name, (size_t)(room = room ? 2 * room : 64) * sizeof *more);
+            if (!more) break;
+            name = more;
+        }
+        if (!(name[count] = strdup(text))) break;
+        count++;
+    }
+    free(data);
+    if (count > 1) qsort(name, (size_t)count, sizeof *name, by_name);
+    for (int i = 0; i < count; i++) {
+        struct stat s;
+        if (i > 0 && strcasecmp(name[i], name[i - 1]) == 0) continue;
+        facts.samples++;
+        for (int k = 0; k < (xml ? 2 : 1); k++) {
+            if ((size_t)snprintf(file, sizeof file, "%s/%s%s", folder, name[i], !xml ? "" : k ? ".WAV" : ".wav") >= sizeof file || stat(file, &s) != 0) continue;
+            facts.bytes += s.st_size;
+            break;
+        }
+    }
+    for (int i = 0; i < count; i++) free(name[i]);
+    free(name);
+}
+
+// ---------------------------------------------------------------- the commands
+static void open_tab(int tab) {
+    if (list.kind == PLUGINS) {
+        list.plugin.tab = tab;
+        list.plugin.row = list.plugin.item = list.plugin.inside = 0;
+    } else {
+        list.tab = tab;
+        if (tab == DISKS && !disks.read) read_disks();
+    }
+}
+
+static void open_list(int kind) {
+    list.open = 1;
+    list.kind = kind;
+    list.moved = 0;
+    if (kind == PLUGINS) {
+        find_plugins();
+        open_tab(list.plugin.tab);
+        for (int i = 0; i < instrument_count; i++)       // where it was the last time
+            if (strcmp(instruments[i].name, list.plugin.name) == 0 && instruments[i].group == list.plugin.tab) list.plugin.row = i - first_of(list.plugin.tab);
+    } else {
+        stop_looking();
+        find_drives();
+        start_looking();
+        disks.read = 0;
+        open_tab(list.tab);
+    }
+}
+
+static int go_in(void) {
+    const char *name, *path;
+    List *files;
+    int row = *row_now();
+    if (list.kind == PLUGINS) {
+        Effect *e = marked_plugin();
+        if (e && presets_of(e)->count > 0) list.plugin.inside = 1;
+    } else if (!line(row, &name, &path, &files) || marked_file()) {
+        return 0;
+    } else if (list.tab != DISKS) {
+        list.at[list.tab].folder = row;
+        list.at[list.tab].row = 0;
+        list.moved = 0;
+    } else if (disks.depth < DEPTH && (disks.path[disks.depth] = strdup(path)) != NULL) {
+        disks.row[++disks.depth] = 0;
+        read_disks();
+    }
+    return 1;
+}
+
+// Returns 0 if there was nothing to leave but the list itself.
+static int go_back(void) {
+    if (list.kind == PLUGINS) {
+        int inside = list.plugin.inside;
+        list.plugin.inside = 0;
+        return inside;
+    }
+    if (list.tab == DISKS) {
+        if (disks.depth == 0) return 0;
+        free(disks.path[--disks.depth]);
+        read_disks();
+        return 1;
+    }
+    if (list.at[list.tab].folder < 0) return 0;
+    list.at[list.tab].row = list.at[list.tab].folder;
+    list.at[list.tab].folder = -1;
+    list.moved = 1;
+    return 1;
+}
+
+static void move(int count) {
+    if (list.kind == KEYGROUPS && list.tab == DISKS && disks.dir) return;            // to what?
+    Effect *e = marked_plugin();
+    int in_presets = list.kind == PLUGINS && list.plugin.inside && e;
+    int *at = in_presets ? &list.plugin.item : row_now(), last = (in_presets ? presets_of(e)->count : line_count()) - 1;
+    *at += count;
+    if (*at > last) *at = last;
+    if (*at < 0) *at = 0;
+    if (list.kind == PLUGINS && !in_presets) list.plugin.item = 0;
+    list.moved = 1;
+}
+
+// A script cannot read a text file, only run Lua. So the path becomes a line of that, every byte as a number.
+static int tell_path(const char *path, int number) {
+    FILE *f = fopen(PATH_FILE ".new", "w");
+    if (!f) return INSTRUMENTS_FAILED;
+    fputs("return \"", f);
+    for (; *path; path++) fprintf(f, "\\%03u", (unsigned char)*path);
+    fprintf(f, "\", %d\n", number);
+    return fclose(f) == 0 && rename(PATH_FILE ".new", PATH_FILE) == 0 ? INSTRUMENTS_LOAD : INSTRUMENTS_FAILED;
+}
+
+static void put_attribute(FILE *f, const char *name, const char *value) {
+    fprintf(f, " %s=\"", name);
+    for (; *value; value++) {
+        if (strchr("&<>\"", *value)) fprintf(f, "&#%d;", *value);
+        else fputc(*value, f);
+    }
+    fputc('"', f);
+}
+
+static int choose(int number) {
+    Effect *e = marked_plugin();
+    if (e) {
+        const List *presets = presets_of(e);
+        copy(list.plugin.name, NAME, e->name, strlen(e->name));
+        if (presets->count > 0) return tell_path(presets->entry[list.plugin.item < presets->count ? list.plugin.item : 0].path, number);
+        FILE *f = fopen(PRESET_FILE, "w");
+        if (!f) return INSTRUMENTS_FAILED;
+        fputs("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<pluginstate>\n  <version file=\"1\"/>\n  <PLUGIN", f);
+        put_attribute(f, "name", e->name);
+        put_attribute(f, "format", e->format);
+        put_attribute(f, "category", "Synth");
+        put_attribute(f, "manufacturer", e->maker);
+        put_attribute(f, "version", "");
+        put_attribute(f, "file", e->file);
+        fprintf(f, " uid=\"%x\" isInstrument=\"1\" fileTime=\"0\" infoUpdateTime=\"0\" numInputs=\"0\" numOutputs=\"2\" isShell=\"0\"/>\n"
+                   "  <preset name=\"\"/>\n  <state64>AAAAAA==</state64>\n</pluginstate>\n", e->id);     // an empty state is not loaded
+        return fclose(f) == 0 ? tell_path(PRESET_FILE, number) : INSTRUMENTS_FAILED;
+    }
+    const char *file = marked_file();
+    if (file) return tell_path(file, number);
+    if (list.kind == KEYGROUPS) go_in();
+    return INSTRUMENTS_OPENED;
+}
+
+int instruments_open(void) { return list.open; }
+
+// Until the encoder turns, the first line stays marked while the lists fill, so that can be another one by
+// now. The user means the one on the screen.
+static void mark_what_shows(void) {
+    const char *name, *path;
+    List *files;
+    if (list.kind == KEYGROUPS && list.marked[0])
+        for (int i = 0; line(i, &name, &path, &files); i++)
+            if (strcmp(path, list.marked) == 0) {
+                *row_now() = i;
+                break;
+            }
+    list.marked[0] = 0;
+}
+
+int instruments_command(char command, int value) {
+    mark_what_shows();
+    if (command == 'I') {
+        open_list(value == KEYGROUPS ? KEYGROUPS : PLUGINS);
+        return INSTRUMENTS_TAB + (list.kind == PLUGINS ? list.plugin.tab : list.tab);
+    } else if (command == 'C') {
+        list.open = 0;
+        stop_looking();
+        stop_reading();
+    } else if (command == 'T') {
+        move(value);
+    } else if (command == 'F' && value >= 0 && value < TABS) {
+        open_tab(value);
+        return INSTRUMENTS_TAB + value;
+    } else if (command == 'R') {
+        go_in();
+    } else if (command == 'L') {
+        return go_back() ? 0 : INSTRUMENTS_CLOSED;
+    } else if (command == 'P') {
+        return choose(value);
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- the screens
+int instruments_work(void) {
+    static long long shown_at;
+    if (!list.open) return 0;
+    const char *file = marked_file();
+    if (disks.dir) {
+        long long start = now_ms();
+        while (disks.dir && now_ms() - start < WORK_MS) read_on();
+        if (!disks.dir && list.kind == KEYGROUPS && list.tab == DISKS) instruments_show();
+    } else if (file && strcmp(file, facts.path) != 0) {
+        read_facts(file);
+        instruments_show();
+    } else if (!look.running) {
+        return 0;
+    } else {
+        long long start = now_ms();
+        while (look.running && now_ms() - start < WORK_MS) look_on();
+        if (look.running && now_ms() - shown_at < SHOW_MS) return 1;
+        shown_at = now_ms();
+        instruments_show();
+    }
+    return 1;
+}
+
+void instruments_show(void) {
+    int count = line_count(), row = *row_now(), top = top_of(row, count, ROWS), mark = -1, plugins = list.kind == PLUGINS;
+    const char *name, *path, *where = plugins ? "Plugin track" : "Keygroup track", *kind = "", *title = "", *item[ITEMS] = {0};
+    List *files;
+    char note[NAME] = "", bar[24] = "", size[24] = "", samples[16] = "";
+    if (!plugins && list.tab == DISKS && disks.depth > 0) {
+        where = strrchr(disks.path[disks.depth - 1], '/') + 1;
+        for (int i = 0; i < drives.count; i++)
+            if (disks.depth == 1 && strcmp(drives.entry[i].path, disks.path[0]) == 0) where = drives.entry[i].name;
+    } else if (!plugins && list.tab != DISKS && list.at[list.tab].folder >= 0) {
+        where = shown_place(list.tab)->folder[list.at[list.tab].folder].name;
+    }
+    show(S_FX_LIST_SLOT, where);
+    show_number(S_FX_GROUP, plugins ? list.plugin.tab : list.tab);
+    show_number(S_FX_ROW, count > 0 ? row - top : -1);
+    for (int i = 0; i < ROWS; i++) {
+        char text[SLOT_SIZE] = "";
+        if (line(top + i, &name, &path, &files)) snprintf(text, sizeof text, "%s%s", files ? "/" : "", name);
+        show(S_FX_LIST + i, text);
+    }
+    if (count > ROWS) snprintf(bar, sizeof bar, "%d %d", BAR * top / count, BAR * ROWS / count);
+    show(S_FX_BAR, bar);
+
+    list.marked[0] = 0;
+    if (!plugins && line(row, &name, &path, &files)) copy(list.marked, sizeof list.marked, path, strlen(path));
+
+    Effect *e = marked_plugin();
+    int inside = plugins ? list.plugin.inside : list.tab == DISKS ? disks.depth > 0 : list.at[list.tab].folder >= 0;
+    if (e) {
+        const List *presets = presets_of(e);
+        int from = top_of(list.plugin.item, presets->count, ITEMS);
+        title = e->name;
+        kind = presets->count > 0 ? "presets" : "plain";
+        mark = presets->count > 0 ? list.plugin.item - from : -1;
+        if (presets->count > 0) snprintf(note, sizeof note, "%d %s", presets->count, presets->count == 1 ? "PRESET" : "PRESETS");
+        else snprintf(note, sizeof note, "%s", e->maker);
+        for (int i = 0; i < ITEMS && from + i < presets->count; i++) item[i] = presets->entry[from + i].name;
+    } else if (plugins) {
+        kind = "none";
+    } else if (!line(row, &name, &path, &files)) {
+        kind = (list.tab == DISKS ? disks.dir != NULL : look.running && !looked) ? "wait" : list.tab == DISKS && disks.depth > 0 ? "bare" : "none";
+    } else if (files) {
+        kind = "folder";
+        title = name;
+        snprintf(note, sizeof note, "%d %s", files->count, files->count == 1 ? "KEYGROUP" : "KEYGROUPS");
+        for (int i = 0; i < ITEMS && i < files->count; i++) item[i] = files->entry[i].name;
+    } else if (name[0] == '/') {
+        kind = "closed";
+        title = name + 1;
+        snprintf(note, sizeof note, "%s", disks.depth > 0 ? "FOLDER" : "DRIVE");
+    } else {
+        kind = "keygroup";
+        title = name;
+        snprintf(note, sizeof note, "KEYGROUP");
+        if (strcmp(facts.path, path) == 0) {
+            double mb = (double)facts.bytes / 1048576;
+            snprintf(samples, sizeof samples, "%d", facts.samples);
+            if (facts.bytes == 0) snprintf(size, sizeof size, "-");
+            else if (mb >= 1000) snprintf(size, sizeof size, "%.1f GB", mb / 1024);
+            else snprintf(size, sizeof size, mb < 10 ? "%.1f MB" : "%.0f MB", mb < 0.1 ? 0.1 : mb);
+        }
+        item[0] = samples;
+        item[1] = size;
+    }
+    show_number(S_FX_SIDE, inside);
+    show(S_FX_KIND, kind);
+    show(S_FX_TITLE, title);
+    show(S_FX_NOTE, note);
+    show_number(S_FX_PICK, mark);
+    for (int i = 0; i < ITEMS; i++) show(S_FX_ITEM + i, item[i] ? item[i] : "");
+}

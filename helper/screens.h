@@ -15,7 +15,7 @@
 // Slots. Those with "8 *" or a similar note hold one text per column, left to right.
 enum {
     S_PAGE = 0,                              /* qlinks track mixer perform clips steps popup idle setup legend
-                                                effects fxlist */
+                                                effects fxlist plugins keygroups */
     S_TRACK_NAME = 1,                        /* 8 * name, empty = no track */
     S_TRACK_COLOR = 9,                       /* 8 * rrggbb */
     S_TRACK_FLAGS = 17,                      /* 8 * letters: c current, m muted, s soloed, a armed,
@@ -97,16 +97,20 @@ enum {
     S_FX_ON = 342,                           /* 4 * 1 = on, 0 = off */
     S_FX_SLOT = 346,                         /* 0-3 = the slot marked, empty = the track cannot have any */
     S_FX_ALL = 347,                          /* 0 = all effects of the track are switched off */
-    S_FX_GROUP = 348,                        /* the list of effects: 0-7 = the type shown */
-    S_FX_LIST_SLOT = 349,                    /* 1-4 = the slot it is for */
-    S_FX_LIST = 350,                         /* 7 * a line on the left screen */
+    S_FX_GROUP = 348,                        /* a list (fxlist, plugins, keygroups): 0-7 = the tab
+                                                shown */
+    S_FX_LIST_SLOT = 349,                    /* 1-4 = the slot it is for. Instruments and keygroups:
+                                                what is listed */
+    S_FX_LIST = 350,                         /* 7 * a line on the left screen, with a leading / for
+                                                a folder of keygroups */
     S_FX_ROW = 357,                          /* 0-6 = the one marked */
     S_FX_BAR = 358,                          /* "top height" of the scroll bar, 0-194, empty = none */
     S_FX_SIDE = 359,                         /* 1 = the encoder moves in the presets, or in a folder */
-    S_FX_KIND = 360,                         /* what the right screen shows: presets, rack, folder, none, empty */
+    S_FX_KIND = 360,                         /* what the right screen shows: presets, rack, folder, none,
+                                                empty, plain, keygroup, closed, bare, wait */
     S_FX_TITLE = 361,
     S_FX_NOTE = 362,
-    S_FX_ITEM = 363,                         /* 6 * a line on it */
+    S_FX_ITEM = 363,                         /* 6 * a line on it, or a keygroup's samples and size */
     S_FX_PICK = 369,                         /* 0-5 = the one marked, or -1 */
     S_ENCODER = 370,                         /* 1 = the encoder works this page, which frames where in white;
                                                 empty = it works the MPC */

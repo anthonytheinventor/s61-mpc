@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
     // The encoder: a white frame where it is, none while it works the MPC, and what it does under a finger.
     static const struct { const char *page; int x, y; } frames[] = {
         {"mixer", 2 * COLUMN + 60, STRIP_Y - 1}, {"track", 100, 38}, {"effects", FX_W + 60, TRACK_Y}, {"clips", 700, BODY_Y + CLIP_H - 2},
-        {"steps", 50, 39}, {"setup", 200, 74}, {"fxlist", 200, 72}, {"popup", 400, 36},
+        {"steps", 50, 39}, {"setup", 200, 74}, {"fxlist", 200, 72}, {"plugins", 200, 72}, {"keygroups", 200, 72}, {"popup", 400, 36},
     };
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
     set(S_TRACK_NAME + 2, "Keys");
@@ -299,7 +299,7 @@ int main(int argc, char **argv) {
     set(S_FX_LIST, "None");
     int framed = 1, told = 1;
     for (size_t p = 0; p < sizeof frames / sizeof frames[0]; p++) {
-        int silent = strcmp(frames[p].page, "setup") == 0 || strcmp(frames[p].page, "fxlist") == 0;      // they tell it themselves
+        int silent = p >= 5 && p <= 8;      // they tell it themselves
         set(S_PAGE, frames[p].page);
         for (int round = 0; round < 6; round++) {
             int here = round % 2, finger = round / 2 % 2;

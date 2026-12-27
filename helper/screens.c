@@ -83,6 +83,7 @@ static int number_of(int slot) { return atoi(slots[slot]); }
 static int is_set(int slot) { return slots[slot][0] != 0; }
 static int flag(int track, char letter) { return strchr(slots[S_TRACK_FLAGS + track], letter) != NULL; }
 static int page_is(const char *name) { return strcmp(slots[S_PAGE], name) == 0; }
+static int is_list(void) { return page_is("fxlist") || page_is("plugins") || page_is("keygroups"); }
 
 static int within(int slot, int first, int count) { return slot >= first && slot < first + count; }
 static int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
@@ -284,10 +285,10 @@ static void encoder_frame(int x, int y, int w, int h) {
 }
 
 // While a finger rests on the encoder: what it works and what it does, in place of knobs 5-8. The Setup
-// page and the list of effects tell that themselves.
+// page and the lists tell that themselves.
 static int encoder_told(void) {
     if (!is_set(S_TOUCH) || page_is("idle") || page_is("legend")) return 0;
-    return !is_set(S_ENCODER) || !(page_is("setup") || page_is("fxlist"));
+    return !is_set(S_ENCODER) || !(page_is("setup") || is_list());
 }
 static void encoder_jobs(void) {
     static const struct { int x; const char *how; } moves[4] = {{550, "TURN"}, {642, "PUSH"}, {736, "TILT UP / DOWN"}, {843, "TILT LEFT / RIGHT"}};
@@ -1053,50 +1054,86 @@ static void page_effects(void) {
     }
 }
 
-// Choosing an effect, one of its presets, or a rack.
-#define FX_GROUPS 8
-#define FX_ROWS 7
-#define FX_ITEMS 6
-#define RACK_GROUP 7
-static void page_fxlist(void) {
-    static const char *const groups[FX_GROUPS] = {"DELAY/REVERB", "DYNAMICS", "EQ/FILTER", "HARMONIC", "MODULATION", "VOCAL/VINT.", "EXTERNAL", "RACKS"};
-    int group = number_of(S_FX_GROUP), row = number_of(S_FX_ROW), inside = number_of(S_FX_SIDE) == 1, racks = group == RACK_GROUP;
-    const char *kind = text_of(S_FX_KIND);
-    for (int i = 0; i < FX_GROUPS; i++) {
-        if (i == group) {
+// A list: of effects, instruments or keygroups. F1-F8 are its tabs, the left screen has the lines and the
+// right one tells about the line marked.
+#define LIST_TABS 8
+#define LIST_ROWS 7
+#define LIST_ITEMS 6
+static void list_tabs(const char *const tabs[LIST_TABS], int now) {
+    for (int i = 0; i < LIST_TABS; i++) {
+        if (i == now) {
             tile(i * COLUMN + 2, 2, 116, 30, SELECT);
-            text(i * COLUMN + 60, 22, groups[i], F_KEY, ON_SELECT, CENTER, 110);
+            text(i * COLUMN + 60, 22, tabs[i], F_KEY, ON_SELECT, CENTER, 110);
         } else {
-            key(i, groups[i]);
+            key(i, tabs[i] ? tabs[i] : "");
         }
     }
+}
+
+static void list_header(const char *what) {
     for (int x = 0; x < CANVAS_W; x += 482) {
         fill(x, BODY_Y, 478, SCREEN_H - BODY_Y, PAGE);
         fill(x, BODY_Y, 478, 30, HEADER);
     }
     fill(0, BODY_Y, 4, 30, color_from(text_of(S_COLOR), DISABLED));
-    int slot = number_of(S_FX_LIST_SLOT), at = 14 + text(14, 57, text_of(S_NAME), F_VALUE_S, WHITE, LEFT, 180) + 12;
-    char what[SLOT_SIZE + 16] = "All four slots";
-    if (!racks && within(slot, 1, FX_SLOTS))
-        snprintf(what, sizeof what, "Slot %d: %s", slot, is_set(S_FX_NAME + slot - 1) ? text_of(S_FX_NAME + slot - 1) : "No effect");
+    int at = 14 + text(14, 57, text_of(S_NAME), F_VALUE_S, WHITE, LEFT, 180) + 12;
     text(at, 57, what, F_VALUE_S, LABEL, LEFT, 468 - at);
+    int note = width(F_LABEL, text_of(S_FX_NOTE));
+    if (note > 200) note = 200;
+    text(944, 57, text_of(S_FX_NOTE), F_LABEL, DISABLED, RIGHT, 200);
+    text(496, 57, text_of(S_FX_TITLE), F_VALUE_S, WHITE, LEFT, 436 - note);
+}
 
-    for (int i = 0; i < FX_ROWS; i++) {
-        int y = 72 + i * 28, marked = i == row;
-        if (!is_set(S_FX_LIST + i)) continue;
+static void list_rows(int framed) {
+    for (int i = 0; i < LIST_ROWS; i++) {
+        int y = 72 + i * 28, marked = i == number_of(S_FX_ROW);
+        const char *name = text_of(S_FX_LIST + i);
+        if (!name[0]) continue;
         if (marked) box(6, y, 458, 27, FOCUS, OUTLINE, 4, 1);
-        if (marked && (racks || !inside)) encoder_frame(6, y, 458, 27);
-        text(20, y + 19, text_of(S_FX_LIST + i), F_VALUE_S, marked ? WHITE : MID, LEFT, 420);
+        if (marked && framed) encoder_frame(6, y, 458, 27);
+        if (name[0] == '/') text(452, y + 19, ">", F_VALUE_S, marked ? WHITE : DISABLED, RIGHT, 0);      // a folder
+        text(20, y + 19, name[0] == '/' ? name + 1 : name, F_VALUE_S, marked ? WHITE : MID, LEFT, 420);
     }
     int top = 0, height = 0;
     if (sscanf(text_of(S_FX_BAR), "%d %d", &top, &height) == 2) {
         fill(470, 72, 3, 194, CELL_OFF);
         fill(470, 72 + clamp(top, 0, 190), 3, clamp(height, 4, 194), LABEL);
     }
+}
 
-    int note = width(F_LABEL, text_of(S_FX_NOTE));
-    text(944, 57, text_of(S_FX_NOTE), F_LABEL, DISABLED, RIGHT, 0);
-    text(496, 57, text_of(S_FX_TITLE), F_VALUE_S, WHITE, LEFT, 436 - note);
+static void list_items(int inside) {
+    for (int i = 0; i < LIST_ITEMS; i++) {
+        int y = 72 + i * 27, marked = i == number_of(S_FX_PICK);
+        if (!is_set(S_FX_ITEM + i)) continue;
+        if (marked) box(488, y, 456, 26, inside ? FOCUS : NONE, OUTLINE, 4, 1);
+        if (marked && inside) encoder_frame(488, y, 456, 26);
+        text(502, y + 18, text_of(S_FX_ITEM + i), F_VALUE_S, marked ? WHITE : LABEL, LEFT, 420);
+    }
+}
+
+// What the encoder does here. nothing: there is no line to choose.
+static void list_keys(const char *const keys[4][2], int nothing) {
+    hline(496, 240, 448, FOCUS);
+    for (int k = 0; k < 4; k++) {
+        if (!keys[k][0] || !keys[k][1] || (nothing && strcmp(keys[k][0], "LEFT") != 0)) continue;
+        int x = 496 + k * 113, n = text(x, 260, keys[k][0], F_LABEL, MID, LEFT, 0);
+        text(x + n + 6, 260, keys[k][1], F_LABEL, DISABLED, LEFT, 0);
+    }
+}
+
+// Choosing an effect, one of its presets, or a rack.
+#define RACK_GROUP 7
+static void page_fxlist(void) {
+    static const char *const groups[LIST_TABS] = {"DELAY/REVERB", "DYNAMICS", "EQ/FILTER", "HARMONIC", "MODULATION", "VOCAL/VINT.", "EXTERNAL", "RACKS"};
+    int group = number_of(S_FX_GROUP), inside = number_of(S_FX_SIDE) == 1, racks = group == RACK_GROUP;
+    const char *kind = text_of(S_FX_KIND);
+    int slot = number_of(S_FX_LIST_SLOT);
+    char what[SLOT_SIZE + 16] = "All four slots";
+    if (!racks && within(slot, 1, FX_SLOTS))
+        snprintf(what, sizeof what, "Slot %d: %s", slot, is_set(S_FX_NAME + slot - 1) ? text_of(S_FX_NAME + slot - 1) : "No effect");
+    list_tabs(groups, group);
+    list_header(what);
+    list_rows(racks || !inside);
     if (strcmp(kind, "rack") == 0) {
         for (int i = 0; i < FX_SLOTS; i++) {
             int y = 76 + i * 38, used = is_set(S_FX_ITEM + i);
@@ -1106,13 +1143,7 @@ static void page_fxlist(void) {
             text(534, y + 23, used ? text_of(S_FX_ITEM + i) : "No effect", F_VALUE_S, used ? WHITE : DISABLED, LEFT, 400);
         }
     } else if (strcmp(kind, "presets") == 0) {
-        for (int i = 0; i < FX_ITEMS; i++) {
-            int y = 72 + i * 27, marked = i == number_of(S_FX_PICK);
-            if (!is_set(S_FX_ITEM + i)) continue;
-            if (marked) box(488, y, 456, 26, inside ? FOCUS : NONE, OUTLINE, 4, 1);
-            if (marked && inside) encoder_frame(488, y, 456, 26);
-            text(502, y + 18, text_of(S_FX_ITEM + i), F_VALUE_S, marked ? WHITE : LABEL, LEFT, 420);
-        }
+        list_items(inside);
         if (!is_set(S_FX_ITEM)) text(502, 90, "No presets", F_VALUE_S, DISABLED, LEFT, 0);
     } else {
         const char *hint = strcmp(kind, "folder") == 0 ? "A rack fills all four slots."
@@ -1121,17 +1152,60 @@ static void page_fxlist(void) {
     }
 
     static const char *const keys[4][4][2] = {{{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"RIGHT", "PRESETS"}, {"LEFT", "CANCEL"}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}, {"", ""}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "OPEN"}, {"LEFT", "CANCEL"}, {"", ""}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "FOLDERS"}, {"", ""}}};
-    hline(496, 240, 448, FOCUS);
-    for (int k = 0; k < 4; k++) {
-        const char *const *hint = keys[2 * racks + inside][k];
-        if (strcmp(hint[1], "PRESETS") == 0 && !is_set(S_FX_ITEM)) continue;
-        if (strcmp(kind, "empty") == 0 && strcmp(hint[0], "LEFT") != 0) continue;
-        int x = 496 + k * 113, n = text(x, 260, hint[0], F_LABEL, MID, LEFT, 0);
-        text(x + n + 6, 260, hint[1], F_LABEL, DISABLED, LEFT, 0);
+                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}},
+                                              {{"TURN", "MOVE"}, {"PUSH", "OPEN"}, {"LEFT", "CANCEL"}},
+                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "FOLDERS"}}};
+    static const char *const no_presets[4][2] = {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {NULL, NULL}, {"LEFT", "CANCEL"}};
+    int choose_presets = racks || inside || is_set(S_FX_ITEM);
+    list_keys(choose_presets ? keys[2 * racks + inside] : no_presets, strcmp(kind, "empty") == 0);
+}
+
+// Choosing the instrument of a plugin track.
+static void page_plugins(void) {
+    static const char *const tabs[LIST_TABS] = {"SYNTHS", "DRUMSYNTH", "EXTERNAL"};
+    static const char *const keys[3][4][2] = {{{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"RIGHT", "PRESETS"}, {"LEFT", "CANCEL"}},
+                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}},
+                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "CANCEL"}}};
+    int inside = number_of(S_FX_SIDE) == 1, presets = strcmp(text_of(S_FX_KIND), "presets") == 0;
+    list_tabs(tabs, clamp(number_of(S_FX_GROUP), 0, 2));
+    list_header(text_of(S_FX_LIST_SLOT));
+    list_rows(!inside);
+    if (presets) {
+        list_items(inside);
+    } else if (strcmp(text_of(S_FX_KIND), "plain") == 0) {
+        text(502, 90, "Starts with its first preset.", F_VALUE_S, MID, LEFT, 440);
+        text(502, 114, "Knob 1 on the Track page picks another.", F_VALUE_S, MID, LEFT, 440);
+    } else {
+        text(502, 90, number_of(S_FX_GROUP) == 2 ? "No instruments of your own on this MPC's drives." : "None on this MPC.", F_VALUE_S, MID, LEFT, 440);
     }
+    list_keys(keys[inside ? 1 : presets ? 0 : 2], !is_set(S_FX_LIST));
+}
+
+// Choosing the keygroup of a keygroup track.
+static void page_keygroups(void) {
+    static const char *const tabs[LIST_TABS] = {"EXPANSIONS", "MY FILES", "DRIVES"};
+    static const char *const nothing[] = {"No expansions with keygroups on this MPC's drives.", "No keygroups in MPC Documents.", "No drives found."};
+    const char *kind = text_of(S_FX_KIND), *hint = NULL;
+    int tab = clamp(number_of(S_FX_GROUP), 0, 2), inside = number_of(S_FX_SIDE) == 1, file = strcmp(kind, "keygroup") == 0;
+    list_tabs(tabs, tab);
+    list_header(text_of(S_FX_LIST_SLOT));
+    list_rows(1);
+    if (file) {
+        static const char *const names[] = {"SAMPLES", "SIZE"};
+        for (int i = 0; i < 2; i++) {
+            text(502, 94 + i * 26, names[i], F_LABEL, LABEL, LEFT, 0);
+            text(620, 94 + i * 26, text_of(S_FX_ITEM + i), F_VALUE_S, WHITE, LEFT, 310);
+        }
+        text(502, 156, "Your notes, volume, pan, sends and effects stay.", F_VALUE_S, MID, LEFT, 440);
+    } else if (strcmp(kind, "folder") == 0) {
+        list_items(0);
+    } else {
+        hint = strcmp(kind, "closed") == 0 ? "Push to look inside." : strcmp(kind, "wait") == 0 ? "Looking for keygroups..."
+             : strcmp(kind, "bare") == 0 ? "No keygroups in this folder." : nothing[tab];
+        text(502, 90, hint, F_VALUE_S, MID, LEFT, 440);
+    }
+    const char *const keys[4][2] = {{"TURN", "MOVE"}, {"PUSH", file ? "LOAD" : "OPEN"}, {"LEFT", !inside ? "CANCEL" : tab == 2 ? "BACK" : "FOLDERS"}};
+    list_keys(keys, !is_set(S_FX_LIST));
 }
 
 // While Shift is held: what the buttons do then.
@@ -1153,7 +1227,7 @@ static void page_legend(void) {
 static const struct { const char *name; void (*draw)(void); } pages[] = {
     {"qlinks", page_qlinks}, {"track", page_track}, {"mixer", page_mixer}, {"perform", page_perform}, {"clips", page_clips},
     {"steps", page_steps}, {"popup", page_popup}, {"idle", page_idle}, {"setup", page_setup},
-    {"legend", page_legend}, {"effects", page_effects}, {"fxlist", page_fxlist},
+    {"legend", page_legend}, {"effects", page_effects}, {"fxlist", page_fxlist}, {"plugins", page_plugins}, {"keygroups", page_keygroups},
 };
 
 // ---------------------------------------------------------------- what to draw again
@@ -1195,7 +1269,7 @@ static void mark_slot(int slot) {
     if (column >= 0) {
         int x = column * COLUMN;
         if (page_is("mixer")) mark(x, 0, COLUMN, SCREEN_H);
-        else if ((page_is("effects") || page_is("fxlist")) && slot >= S_KNOB_NAME) return;
+        else if ((page_is("effects") || is_list()) && slot >= S_KNOB_NAME) return;
         else if (page_is("track") && slot >= S_KNOB_NAME) mark(x, TRACK_Y, COLUMN, SCREEN_H - TRACK_Y);
         else if (slot >= S_KNOB_NAME) mark(x, KNOB_Y, COLUMN, SCREEN_H - KNOB_Y);
         else if (page_is("idle")) mark(x, 264, COLUMN, 8);
@@ -1264,7 +1338,7 @@ static void mark_slot(int slot) {
     }
     if (slot >= S_FX_NAME) {
         int i = slot < S_FX_PRESET ? slot - S_FX_NAME : slot < S_FX_NUMBER ? (slot - S_FX_PRESET) / 3 : slot < S_FX_SLOT ? (slot - S_FX_NUMBER) % FX_SLOTS : -1;
-        if (page_is("fxlist") && (i < 0 || slot < S_FX_PRESET)) screens_redraw_all();
+        if (is_list() && (i < 0 || slot < S_FX_PRESET)) screens_redraw_all();
         else if (page_is("effects") && i >= 0) mark(i * FX_W, TRACK_Y, FX_W, SCREEN_H - TRACK_Y);
         else if (page_is("effects") && slot <= S_FX_ALL) mark(0, BODY_Y, CANVAS_W, SCREEN_H - BODY_Y);
         return;

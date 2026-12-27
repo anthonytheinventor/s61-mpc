@@ -2,7 +2,7 @@
 
 Use a Native Instruments Komplete Kontrol S61 MK2 as a full controller for a standalone Akai MPC, with both of its color screens.
 
-![The S61's two screens in Clip Launch, on the Mixer, Track, and Effects pages, in the list of effects, on the Perform page, and with the Shift legend](docs/s61-screens.png)
+![The S61's two screens in Clip Launch, on the Mixer, Track, and Effects pages, in the lists of effects, instruments, and keygroups, on the Perform page, and with the Shift legend](docs/s61-screens.png)
 
 ## What it does
 
@@ -11,7 +11,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 - **The two screens** show your tracks, clips, steps, mixer, and knobs, and say what the MPC is doing.
 - **Knobs** drive all 16 Q-Links, an eight-track mixer, a page with every mixer setting of the current track, a page for its four effects, and a page of track and sequencer controls. They turn endlessly.
 - **F1–F8** select, arm, mute, and solo tracks, launch clips, and switch steps.
-- **The 4-D encoder** picks tracks, clips, effects, and options on the S61, and works as the MPC's data wheel and cursor keys. A white frame on the screens and the lights around the encoder show which of the two it does.
+- **The 4-D encoder** picks tracks, clips, instruments, effects, and options on the S61, and works as the MPC's data wheel and cursor keys. A white frame on the screens and the lights around the encoder show which of the two it does.
 - **The touch strip** rolls drums, acts as a fader, and moves through the sequence.
 - **The key lights** show the scale and the notes that sound on the current track.
 - **The button lights** follow the MPC.
@@ -51,9 +51,28 @@ Switch pages with the **Page** buttons.
 | 4 | Effects | Effects 1 and 2: preset, on or off | Effects 3 and 4: preset, on or off |
 | 5 | Perform | Track, Preset, Volume, Pan | Send 1, Send 2, Swing, Bar |
 
-The Track page shows the current track, with a live meter while the MPC shows its Main page or its Track Mixer.
+The Track page shows the current track, with a live meter while the MPC shows its Main page or its Track Mixer. Push the encoder there to pick an instrument or a keygroup.
 
 In Clip Launch the knobs work as on the Mixer page. In the Step Sequencer they set the velocities of eight steps. Hold **Shift** to move a value in small steps.
+
+### Instruments and keygroups
+
+On the Track page, push the encoder to open the list. On a plugin track it holds the instruments, and on a keygroup track the keygroups:
+
+| Control | Plugin track | Keygroup track |
+| --- | --- | --- |
+| F1 | The MPC's synths | Expansions |
+| F2 | DrumSynths | The files in `MPC Documents` |
+| F3 | Your own VST instruments | All drives, folder by folder |
+| Turn | Move through the list | Move through the list |
+| Tilt up or down | Move faster | Move faster |
+| Push | Load the marked instrument | Open the folder, or load the keygroup |
+| Tilt right | Pick a preset before you load | Open the folder |
+| Tilt left | Go back, or close the list | Go back, or close the list |
+
+Your notes, volume, pan, sends, and effects stay. A keygroup gives the track its name, and it brings its own effects to a track that has none. Press **Undo** right after you load to bring the old sound back.
+
+One of your own VST instruments starts with its first preset, and knob 1 picks another. For the MPC's own synths, pick the preset from the list.
 
 ### Effects
 
@@ -142,7 +161,7 @@ Rest a finger on the encoder, and the right screen tells what turn, push, and ti
 
 | Where | Turn | Push | Tilt up / down | Tilt left / right |
 | --- | --- | --- | --- | --- |
-| Track page | Select a track | | | The 8 tracks before or after |
+| Track page | Select a track | List of instruments or keygroups | | The 8 tracks before or after |
 | Effects page | Pick a slot | Open the list of effects | | Select a track |
 | Mixer page | Select a track | Knobs back to Volume | Pick what the knobs move | The 8 tracks before or after |
 | Clip Launch | Pick a row | Launch the row | Pick what the knobs move | Select a track |
@@ -195,6 +214,8 @@ The S61 talks over USB in several ways. Its MIDI port carries the keys, wheels, 
 | `helper/display.c` | Sends the pages to the S61's screens, only the parts that changed. |
 | `helper/meters.c`, `levels.c` | Read the levels from the meters the MPC draws on its own display. |
 | `helper/effects.c` | Reads and changes the files that the MPC saves a track's effects to, and lists effects, presets, and racks. |
+| `helper/instruments.c` | Lists instruments, their presets, and keygroups. |
+| `helper/library.c` | Finds plugins and their presets on the MPC's drives. The two lists share it. |
 | `helper/s61launch.c` | A tiny shared library that starts the helper as a separate process. |
 
 The helper comes in two builds: `libs61launch.so` and `s61helper` for 32-bit MPCs, and `libs61launch64.so` and `s61helper64` for 64-bit MPCs. The MPC loads whichever matches it.
