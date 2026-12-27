@@ -641,7 +641,21 @@ static void mark_what_shows(void) {
     list.marked[0] = 0;
 }
 
+// An empty track of a type. The MPC takes a file that says nothing else, and gives it its defaults.
+static int write_type(int type) {
+    static const char *const types[] = {"Drum", "Keygroup", "Plugin", "MIDI", "CV", "Audio"};    /* must match the script */
+    char path[PATH_MAX];
+    if (type < 0 || type >= (int)(sizeof types / sizeof types[0])) return INSTRUMENTS_FAILED;
+    snprintf(path, sizeof path, "%s/%s.xpm", EFFECTS_FOLDER, types[type]);
+    FILE *f = fopen(path, "w");
+    if (!f) return INSTRUMENTS_FAILED;
+    fprintf(f, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPCVObject><Program type=\"%s\"><ProgramName>%s</ProgramName></Program></MPCVObject>\n", types[type], types[type]);
+    int good = !ferror(f);
+    return fclose(f) == 0 && good ? INSTRUMENTS_WRITTEN : INSTRUMENTS_FAILED;
+}
+
 int instruments_command(char command, int value) {
+    if (command == 'Y') return write_type(value);
     mark_what_shows();
     if (command == 'I') {
         open_list(value == KEYGROUPS ? KEYGROUPS : PLUGINS);

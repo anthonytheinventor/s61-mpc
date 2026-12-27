@@ -15,7 +15,7 @@
 // Slots. Those with "8 *" or a similar note hold one text per column, left to right.
 enum {
     S_PAGE = 0,                              /* qlinks track mixer perform clips steps popup idle setup legend
-                                                effects fxlist plugins keygroups */
+                                                effects fxlist plugins keygroups types remove */
     S_TRACK_NAME = 1,                        /* 8 * name, empty = no track */
     S_TRACK_COLOR = 9,                       /* 8 * rrggbb */
     S_TRACK_FLAGS = 17,                      /* 8 * letters: c current, m muted, s soloed, a armed,
@@ -66,6 +66,8 @@ enum {
     S_STRENGTH = 198,
     S_MONITOR = 199,                         /* 8 * OFF, IN, AUTO or MERGE, on the Mixer page, empty = none */
     S_TAB = 207,                             /* Setup: 0-6 = the tab shown */
+    // The pages types and remove use some of these, too: S_TITLE, S_CHOICE and its two, S_POPUP for the
+    // title on the right, S_OPTION with S_OPTION_VALUE for 2 facts, S_HINT, and S_BUTTON for what a push does.
     S_TITLE = 208,                           /* the list's title, and its color or empty */
     S_TITLE_COLOR = 209,
     S_OPTION = 210,                          /* 5 * option name, empty = no more options */
@@ -117,7 +119,10 @@ enum {
     S_TOUCH = 371,                           /* 1 = a finger rests on the encoder */
     S_JOB = 372,                             /* 4 * what it does then: turned, pushed, tilted up or down,
                                                 tilted left or right; empty = nothing */
-    SLOT_COUNT = 376
+    S_FIELD = 376,                           /* the field that the encoder is on. Track page: 0 = track,
+                                                1 = type, 2 = preset or keygroup. Timing Correct: 0 = division,
+                                                1 = triplet, 2 = on or off, 3 = swing, 4 = strength */
+    SLOT_COUNT = 377
 };
 #define SLOT_SIZE 48
 #define METER_H 96                           /* the height of the faders and meters */

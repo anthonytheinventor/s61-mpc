@@ -84,6 +84,7 @@ static int is_set(int slot) { return slots[slot][0] != 0; }
 static int flag(int track, char letter) { return strchr(slots[S_TRACK_FLAGS + track], letter) != NULL; }
 static int page_is(const char *name) { return strcmp(slots[S_PAGE], name) == 0; }
 static int is_list(void) { return page_is("fxlist") || page_is("plugins") || page_is("keygroups"); }
+static int is_question(void) { return page_is("types") || page_is("remove"); }
 
 static int within(int slot, int first, int count) { return slot >= first && slot < first + count; }
 static int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
@@ -245,7 +246,7 @@ static void track_tile(int i, int badges) {
     if (x >= clip.x1 || x + 118 <= clip.x0) return;
     if (!is_set(S_TRACK_NAME + i)) {
         fill(x, 0, 118, KEY_H, HEADER);
-        if (i > 0 && is_set(S_TRACK_NAME + i - 1) && !page_is("clips") && !masters_shown()) text(x + 59, 22, "+ TRACK", F_KEY, DISABLED, CENTER, 0);
+        if (i > 0 && is_set(S_TRACK_NAME + i - 1) && !page_is("clips") && !masters_shown()) text(x + 59, 22, "+ TRACK", F_KEY, LABEL, CENTER, 0);
         return;
     }
     int color = track_color(i), current = flag(i, 'c'), right = x + 112;
@@ -288,7 +289,7 @@ static void encoder_frame(int x, int y, int w, int h) {
 // page and the lists tell that themselves.
 static int encoder_told(void) {
     if (!is_set(S_TOUCH) || page_is("idle") || page_is("legend")) return 0;
-    return !is_set(S_ENCODER) || !(page_is("setup") || is_list());
+    return !is_set(S_ENCODER) || !(page_is("setup") || is_list() || is_question());
 }
 static void encoder_jobs(void) {
     static const struct { int x; const char *how; } moves[4] = {{550, "TURN"}, {642, "PUSH"}, {736, "TILT UP / DOWN"}, {843, "TILT LEFT / RIGHT"}};
@@ -421,13 +422,19 @@ static void split_tempo(char whole[12], char fraction[12]) {
 static void track_header(void) {
     fill(0, BODY_Y, CANVAS_W, 68, HEADER);
     box(6, 40, 192, 58, FIELD, NONE, 3, 0);
-    if (page_is("track")) encoder_frame(4, 38, 196, 62);
     text(13, 54, "TRACK", F_LABEL, LABEL, LEFT, 0);
     int n = text(13, 86, text_of(S_NUMBER), F_TRACK, DISABLED, LEFT, 0);
     text(21 + n, 86, text_of(S_NAME), F_TRACK, WHITE, LEFT, 192 - 21 - n);
     vline(206, 46, 46, FOCUS);
     field(216, 43, "TYPE", text_of(S_TYPE), 80);
+    int keygroup = strcmp(text_of(S_TYPE), "Keygroup") == 0;
     if (is_set(S_PRESET)) field(308, 43, "PRESET", text_of(S_PRESET), 164);
+    else if (page_is("track") && (keygroup || strcmp(text_of(S_TYPE), "Plugin") == 0)) field(308, 43, keygroup ? "KEYGROUP" : "PRESET", "Choose...", 164);
+    if (page_is("track")) {
+        static const struct { int x, w; } fields[] = {{4, 196}, {210, 92}, {303, 175}};
+        int now = clamp(number_of(S_FIELD), 0, 2);
+        encoder_frame(fields[now].x, 38, fields[now].w, 62);
+    }
 }
 
 static void page_qlinks(void) {
@@ -875,6 +882,10 @@ static void popup_correct(void) {
     text(500, 186, text_of(S_SWING), F_NUMBER, WHITE, LEFT, 0);
     text(726, 150, "STRENGTH", F_LABEL, DISABLED, LEFT, 0);
     text(726, 186, text_of(S_STRENGTH), F_NUMBER, WHITE, LEFT, 0);
+
+    static const struct { int x, y, w, h; } fields[] = {{17, 105, 370, 52}, {389, 105, 84, 52}, {723, 81, 220, 44}, {492, 134, 120, 62}, {718, 134, 120, 62}};
+    int now = clamp(number_of(S_FIELD), 0, 4);
+    encoder_frame(fields[now].x, fields[now].y, fields[now].w, fields[now].h);
 }
 
 static void page_popup(void) {
@@ -882,7 +893,7 @@ static void page_popup(void) {
     fill(8, 38, 944, 166, PANEL);
     fill(8, 38, 944, 28, HEADER);
     box(8, 38, 944, 166, NONE, OUTLINE, 0, 1);
-    encoder_frame(6, 36, 948, 170);
+    if (!is_set(S_CORRECT)) encoder_frame(6, 36, 948, 170);
     if (is_set(S_CORRECT)) {
         icon(I_CLOCK, 20, 43, WHITE);
         text(48, 59, text_of(S_POPUP), F_VALUE_S, WHITE, LEFT, 420);
@@ -1016,7 +1027,7 @@ static void effect_card(int i) {
             text(x + 14, y + 14, text_of(S_FX_PRESET + 3 * i + k), F_SMALL, k == 1 ? ON_SELECT : LABEL, LEFT, 97);
         }
         text(preset, 232, "PRESET", F_LABEL, focused(2 * i) ? WHITE : LABEL, CENTER, 0);
-        text(preset, 260, is_set(S_FX_NUMBER + i) ? text_of(S_FX_NUMBER + i) : "-", F_VALUE, WHITE, CENTER, 0);
+        text(preset, 260, is_set(S_FX_NUMBER + i) ? text_of(S_FX_NUMBER + i) : "-", F_VALUE, WHITE, CENTER, 106);
     } else {
         text(preset, 180, "No presets", F_SMALL, DISABLED, CENTER, 0);
     }
@@ -1208,6 +1219,40 @@ static void page_keygroups(void) {
     list_keys(keys, !is_set(S_FX_LIST));
 }
 
+// Choosing the type of a track, or whether to remove it: the choices on the left, what the marked one does
+// on the right.
+static void page_question(void) {
+    for (int x = 0; x < CANVAS_W; x += 482) {
+        fill(x, BODY_Y, 478, SCREEN_H - BODY_Y, PAGE);
+        fill(x, BODY_Y, 478, 30, HEADER);
+    }
+    fill(0, BODY_Y, 4, 30, color_from(text_of(S_COLOR), DISABLED));
+    int at = 14 + text(14, 57, text_of(S_NAME), F_VALUE_S, WHITE, LEFT, 180) + 12;
+    text(at, 57, text_of(S_TITLE), F_VALUE_S, LABEL, LEFT, 468 - at);
+    for (int i = 0; i < LIST_ROWS; i++) {
+        int y = 72 + i * 28, marked = i == number_of(S_CHOICE_PICK);
+        if (!is_set(S_CHOICE + i)) continue;
+        if (marked) {
+            box(6, y, 458, 27, FOCUS, OUTLINE, 4, 1);
+            encoder_frame(6, y, 458, 27);
+        }
+        text(20, y + 19, text_of(S_CHOICE + i), F_VALUE_S, marked ? WHITE : MID, LEFT, 380);
+        if (is_set(S_CHOICE_NOW) && i == number_of(S_CHOICE_NOW)) text(452, y + 19, "NOW", F_LABEL, LABEL, RIGHT, 0);
+    }
+    text(496, 57, text_of(S_POPUP), F_VALUE_S, WHITE, LEFT, 440);
+    int y = 94;
+    for (int i = 0; i < 2; i++) {
+        if (!is_set(S_OPTION + i)) continue;
+        text(502, y, text_of(S_OPTION + i), F_LABEL, LABEL, LEFT, 100);
+        text(570, y, text_of(S_OPTION_VALUE + i), F_VALUE_S, WHITE, LEFT, 374);
+        y += 26;
+    }
+    if (y > 94) y += 10;
+    for (int i = 0; i < 2; i++, y += 24) text(502, y, text_of(S_HINT + i), F_VALUE_S, MID, LEFT, 440);
+    const char *const keys[4][2] = {{"TURN", "PICK"}, {"PUSH", text_of(S_BUTTON)}, {"LEFT", "CANCEL"}};
+    if (is_set(S_BUTTON)) list_keys(keys, 0);                    // none while the track changes
+}
+
 // While Shift is held: what the buttons do then.
 static void page_legend(void) {
     for (int i = 0; i < COLUMNS; i++) key(i, text_of(S_BUTTON + i));
@@ -1228,6 +1273,7 @@ static const struct { const char *name; void (*draw)(void); } pages[] = {
     {"qlinks", page_qlinks}, {"track", page_track}, {"mixer", page_mixer}, {"perform", page_perform}, {"clips", page_clips},
     {"steps", page_steps}, {"popup", page_popup}, {"idle", page_idle}, {"setup", page_setup},
     {"legend", page_legend}, {"effects", page_effects}, {"fxlist", page_fxlist}, {"plugins", page_plugins}, {"keygroups", page_keygroups},
+    {"types", page_question}, {"remove", page_question},
 };
 
 // ---------------------------------------------------------------- what to draw again
@@ -1250,10 +1296,21 @@ void screens_redraw_all(void) {
 // working out: only what changes while playing or turning a knob matters.
 static void mark_slot(int slot) {
     int column = -1;
+    if (is_question()) {
+        if (slot == S_PAGE || within(slot, S_NAME, 2) || slot == S_BUTTON || slot == S_POPUP || slot == S_ENCODER || slot == S_TITLE ||
+            slot == S_TOUCH || within(slot, S_JOB, 4) ||
+            within(slot, S_OPTION, 10) || within(slot, S_CHOICE, 16)) screens_redraw_all();
+        return;
+    }
+    if (slot == S_FIELD) {
+        if (page_is("track")) mark(0, BODY_Y, SCREEN_W, 68);
+        else if (page_is("popup") && is_set(S_CORRECT)) mark(0, BODY_Y, CANVAS_W, KNOB_Y - BODY_Y);
+        return;
+    }
     if (slot == S_ENCODER) {
         for (int i = 0; i < COLUMNS && page_is("mixer"); i++)
             if (flag(i, 'c')) mark(i * COLUMN, BODY_Y, COLUMN, SCREEN_H - BODY_Y);
-        if (page_is("track")) mark(0, BODY_Y, 206, 68);
+        if (page_is("track")) mark(0, BODY_Y, SCREEN_W, 68);
         else if (page_is("steps")) mark(0, BODY_Y, STEP_X - 2, 30);
         else if (page_is("clips")) mark(0, KEY_H, CANVAS_W, KNOB_Y - KEY_H);
         else if (!page_is("mixer") && !page_is("qlinks") && !page_is("perform") && !page_is("idle")) mark(0, BODY_Y, CANVAS_W, SCREEN_H - BODY_Y);

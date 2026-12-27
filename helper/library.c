@@ -47,6 +47,10 @@ static const struct { const char *name; int group; unsigned id; } known[] = {
     {"Chorus 4-voice", MODULATION, 0}, {"Flanger", MODULATION, 0}, {"Flanger Sync", MODULATION, 0}, {"Phaser 1", MODULATION, 0},
     {"Phaser 2", MODULATION, 0}, {"Phaser Sync", MODULATION, 0}, {"Tremolo", MODULATION, 0}, {"Tremolo Sync", MODULATION, 0},
     {"AIR Vocal Doubler", VOICE, 0}, {"AIR Vocal Harmonizer", VOICE, 0}, {"AIR Vocal Tuner", VOICE, 0},
+    // Sold or handed out apart from MPC OS.
+    {"AIR Delay Pro", DELAY, 0}, {"AIR Ether", DELAY, 0}, {"AIR Multitap Delay", DELAY, 0}, {"AIR Reverb Pro", DELAY, 0},
+    {"AIR Expander", DYNAMICS, 0}, {"Color Compressor", DYNAMICS, 0}, {"AIR Vintage Filter", FILTER, 0},
+    {"AIR Visual EQ4", FILTER, 0}, {"AIR Soft Clipper", HARMONIC, 0}, {"AIR Chorus", MODULATION, 0}, {"AIR Jura Chorus", MODULATION, 0},
     {"MPC3000", VOICE, 0x41437666}, {"MPC60", VOICE, 0x41437665}, {"SP1200", VOICE, 0x41437667}, {"SP1200 ring", VOICE, 0x41437668},
 };
 #define KNOWN ((int)(sizeof known / sizeof known[0]))
@@ -328,6 +332,19 @@ static int group_of(const char *name) {
     return EXTERNAL;
 }
 
+// Where an effect of the MPC's that is not in the table belongs, as far as its name tells.
+static int group_by_words(const char *name) {
+    static const struct { const char *word; int group; } words[] = {
+        {"vocal", VOICE}, {"reverb", DELAY}, {"delay", DELAY}, {"echo", DELAY}, {"compressor", DYNAMICS}, {"limiter", DYNAMICS},
+        {"expander", DYNAMICS}, {"gate", DYNAMICS}, {"maximizer", DYNAMICS}, {"channel strip", DYNAMICS}, {"filter", FILTER}, {" eq", FILTER},
+        {"distortion", HARMONIC}, {"clip", HARMONIC}, {"saturat", HARMONIC}, {"chorus", MODULATION}, {"flanger", MODULATION},
+        {"phaser", MODULATION}, {"tremolo", MODULATION},
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (strcasestr(name, words[i].word)) return words[i].group;
+    return EXTERNAL;
+}
+
 // A plugin as the MPC keeps its own: what it is stands in its presets. A few of those call an effect of
 // ours an instrument, so for the ones in the table that does not count.
 static void look_at_synth(const char *folder) {
@@ -343,6 +360,7 @@ static void look_at_synth(const char *folder) {
         e.id = (unsigned)strtoul(id, NULL, 16);
         e.group = group_of(e.name);
         int is_effect = e.group != EXTERNAL || strcmp(kind, "0") == 0, before = effect_count + instrument_count;
+        if (e.group == EXTERNAL && strcmp(e.format, "MPC") == 0) e.group = group_by_words(e.name);
         if (is_effect) {
             add_to(&effects, &effect_count, &e);
         } else if (strcmp(kind, "1") == 0) {

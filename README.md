@@ -51,13 +51,36 @@ Switch pages with the **Page** buttons.
 | 4 | Effects | Effects 1 and 2: preset, on or off | Effects 3 and 4: preset, on or off |
 | 5 | Perform | Track, Preset, Volume, Pan | Send 1, Send 2, Swing, Bar |
 
-The Track page shows the current track, with a live meter while the MPC shows its Main page or its Track Mixer. Push the encoder there to pick an instrument or a keygroup.
+The Track page shows the current track, with a live meter while the MPC shows its Main page or its Track Mixer. The encoder changes its track, type, and sound: see [Track page](#track-page).
 
 In Clip Launch the knobs work as on the Mixer page. In the Step Sequencer they set the velocities of eight steps. Hold **Shift** to move a value in small steps.
 
+### Track page
+
+Tilt the encoder left or right to move the white frame between the fields at the top:
+
+| Field | Turn | Push |
+| --- | --- | --- |
+| Track | Select a track | Remove the track. The S61 asks first |
+| Type | Open the list of types and pick one | |
+| Preset (plugin track) | Pick a preset of your own VST instrument | Open the list of instruments |
+| Keygroup (keygroup track) | | Open the list of keygroups |
+
+Tilt up or down to show the 8 tracks before or after.
+
+#### Change the type
+
+In the list of types, the right screen shows what stays and what goes. Push to change the track, or tilt left to cancel. Your notes and the track's name, color, mute, and solo stay. Volume, pan, sends, and effects stay between drum, keygroup, plugin, and audio tracks. An audio track can't hold notes, so changing to Audio removes them.
+
+A track that becomes a plugin or keygroup track starts empty, and the frame moves on to the field where you pick its sound. Press **Undo** right after the change to bring everything back.
+
+#### Remove a track
+
+The question starts on **Keep it**. Turn to **Remove** and push. **Undo** brings the whole track back. The last track stays.
+
 ### Instruments and keygroups
 
-On the Track page, push the encoder to open the list. On a plugin track it holds the instruments, and on a keygroup track the keygroups:
+On the Track page, move the frame to **Preset** or **Keygroup** and push the encoder to open the list:
 
 | Control | Plugin track | Keygroup track |
 | --- | --- | --- |
@@ -82,8 +105,8 @@ While the MPC shows its Main page or its Track Mixer, turn the encoder to pick a
 
 | Control | Action |
 | --- | --- |
-| F1–F6 | The MPC's types of effects |
-| F7 | Your own VST effects |
+| F1–F6 | The MPC's types of effects, with the ones you added later |
+| F7 | Your own VST effects, and MPC effects that fit no type |
 | F8 | Racks: ready-made sets of four effects |
 | Turn | Move through the list. Tilt up or down to move faster |
 | Push | Load the marked effect or rack, or open a folder of racks |
@@ -104,11 +127,25 @@ After the last tracks come two more groups: Returns 1–4 with the first four ou
 
 Tracks have live meters while the MPC shows the Volume tab of its Track Mixer.
 
+### Quantize window
+
+Press **Quantize** to open the MPC's Timing Correct window. The encoder works it from the S61. Tilt left or right to move the frame:
+
+| Field | Turn | Push |
+| --- | --- | --- |
+| Division | 4/4 to 1/64 | Do It |
+| Triplet | On or off | On or off |
+| On or off | Timing Correct on or off | Timing Correct on or off |
+| Swing | 50 to 75% | Do It |
+| Strength | 0 to 100 | Do It |
+
+**Do It** quantizes the notes. **Undo** takes it back.
+
 ### F1–F8
 
 | Where | F1–F8 | With Shift |
 | --- | --- | --- |
-| Most pages | Select a track, or add one where there is none | Record arm |
+| Most pages | Select a track. The white button after the last track adds one. After 8, 16, or 24 tracks, use **Shift** + **Key Mode** | Record arm |
 | Clip Launch | Launch the track's clip in the outlined row | End the clip and play the track's arrangement |
 | Step Sequencer | Switch steps 1–8 or 9–16 on and off | The same |
 | A window on the MPC | Press the window's buttons | The same |
@@ -161,12 +198,13 @@ Rest a finger on the encoder, and the right screen tells what turn, push, and ti
 
 | Where | Turn | Push | Tilt up / down | Tilt left / right |
 | --- | --- | --- | --- | --- |
-| Track page | Select a track | List of instruments or keygroups | | The 8 tracks before or after |
+| Track page | Change the framed field | See [Track page](#track-page) | The 8 tracks before or after | Move between the fields |
 | Effects page | Pick a slot | Open the list of effects | | Select a track |
 | Mixer page | Select a track | Knobs back to Volume | Pick what the knobs move | The 8 tracks before or after |
 | Clip Launch | Pick a row | Launch the row | Pick what the knobs move | Select a track |
 | Step Sequencer | Pick a pad | Data wheel push | Cursor keys | Pick the bar |
 | Setup | Pick an option | Change it | Pick an option | Switch tabs |
+| Quantize window | Change the framed field | See [Quantize window](#quantize-window) | | Move between the fields |
 | Everywhere else | Data wheel | Data wheel push | Cursor keys | Cursor keys |
 
 On the Track and Effects pages the encoder works the S61 while the MPC shows its Main page or its Track Mixer. When you open another screen there, such as the Browser, the encoder goes to the MPC. In Clip Launch, **Shift** and a push stop all clips.

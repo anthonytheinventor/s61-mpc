@@ -312,6 +312,53 @@ int main(int argc, char **argv) {
         }
     }
     bad += expect("a white frame shows where the encoder is, and only then", framed);
+
+    // The fields of the Track page and of the Timing Correct window: one frame, where the encoder is.
+    static const struct { const char *page; int count, at[5][2]; } fields[] = {
+        {"track", 3, {{100, 38}, {250, 38}, {390, 38}}}, {"popup", 5, {{200, 105}, {430, 105}, {830, 81}, {550, 134}, {780, 134}}},
+    };
+    int one = 1;
+    set(S_TYPE, "Plugin");
+    set(S_TOUCH, "");
+    set(S_ENCODER, "1");
+    for (size_t p = 0; p < 2; p++) {
+        set(S_PAGE, fields[p].page);
+        set(S_CORRECT, p == 1 ? "1/16" : "");
+        for (int now = 0; now < fields[p].count; now++) {
+            char number[12];
+            snprintf(number, sizeof number, "%d", now);
+            set(S_FIELD, number);
+            screens_draw(picture);
+            for (int i = 0; i < fields[p].count; i++) one = one && (picture[fields[p].at[i][1]][fields[p].at[i][0]] == to_565(WHITE)) == (i == now);
+        }
+    }
+    set(S_CORRECT, "");
+    set(S_FIELD, "");
+    bad += expect("one field at a time has the frame", one);
+
+    // The questions: the marked choice has the frame.
+    int asked = 1;
+    for (int p = 0; p < 2; p++) {
+        set(S_PAGE, p == 0 ? "types" : "remove");
+        for (int i = 0; i < 2; i++) set(S_CHOICE + i, "Choice");
+        for (int now = 0; now < 2; now++) {
+            set(S_CHOICE_PICK, now == 0 ? "0" : "1");
+            screens_draw(picture);
+            for (int i = 0; i < 2; i++) asked = asked && (picture[72 + i * 28][200] == to_565(WHITE)) == (i == now);
+        }
+    }
+    bad += expect("a question frames the marked answer", asked);
+    int told_right = 1;
+    set(S_ENCODER, "");
+    for (int finger = 1; finger >= 0; finger--) {
+        static uint16_t fresh[SCREEN_H][CANVAS_W];
+        set(S_TOUCH, finger ? "1" : "");
+        screens_draw(picture);
+        screens_redraw_all();
+        screens_draw(fresh);
+        told_right = told_right && memcmp(fresh, picture, sizeof fresh) == 0;
+    }
+    bad += expect("and tells of the MPC while Shift is held", told_right);
     bad += expect("under a finger the screens tell what it works", told);
 
     // Meters: moving all of them sends little, so that they can run beside everything else.

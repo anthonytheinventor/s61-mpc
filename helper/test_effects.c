@@ -86,6 +86,9 @@ int main(void) {
     preset(SYNTH("AIR - MPC - AIR Compressor"), "000-Init", "name=\"AIR Compressor\" format=\"MPC\" manufacturer=\"AIR\" file=\"MPC:AIR Compressor\" uid=\"61464370\" isInstrument=\"1\"", "2.CP");
     preset(SYNTH("AIR - MPC - TubeSynth"), "000-Init", "name=\"TubeSynth\" format=\"MPC\" manufacturer=\"AIR\" file=\"MPC:TubeSynth\" uid=\"1\" isInstrument=\"1\"", "2.TS");
     mkdir("root/usr/share/Akai/Content/Synths/Generic", 0700);
+#define ADDED(name) (snprintf(at, sizeof at, "media/acvs-synths/Synths/%s", name), at)
+    preset(ADDED("AIR - MPC - AIR Reverb Pro"), "000-Init", "name=\"AIR Reverb Pro\" format=\"MPC\" manufacturer=\"AIR\" file=\"MPC:AIR Reverb Pro\" uid=\"61505276\" isInstrument=\"0\"", "2.RP");
+    preset(ADDED("AIR - MPC - AIR New EQ"), "000-Init", "name=\"AIR New EQ\" format=\"MPC\" manufacturer=\"AIR\" file=\"MPC:AIR New EQ\" uid=\"61505277\" isInstrument=\"0\"", "2.EQ");
     put_file("root/media/My Card/VST2 Plugins/me - VST - Wob/plugin.json", "{\n  \"name\": \"Wob \\\"X\\\"\", \"manufacturer\": \"me\", \"kind\": \"effect\", \"uid\": \"AcWb\"\n}", 0);
     put_file("root/storage/VST2 Plugins/me - VST - Wob/plugin.json", "{\"name\": \"Wob \\\"X\\\"\", \"manufacturer\": \"me\", \"kind\": \"effect\", \"uid\": \"AcWb\"}", 0);
     put_file("root/storage/VST2 Plugins/me - VST - Keys/plugin.json", "{\"name\": \"Keys\", \"manufacturer\": \"me\", \"kind\": \"instrument\", \"uid\": \"AcKy\"}", 0);
@@ -134,9 +137,12 @@ int main(void) {
 
     // The list.
     send('O', 2, 0);
-    bad += expect("the list opens on the slot's effect", is(S_FX_GROUP, "2") & is(S_FX_LIST, "None") & is(S_FX_LIST + 1, "PEQ 4-Band") & is(S_FX_ROW, "1") & is(S_FX_LIST_SLOT, "3") & is(S_FX_KIND, "presets") & is(S_FX_ITEM, "Init"));
+    bad += expect("the list opens on the slot's effect", is(S_FX_GROUP, "2") & is(S_FX_LIST, "None") & is(S_FX_LIST + 2, "PEQ 4-Band") & is(S_FX_ROW, "2") & is(S_FX_LIST_SLOT, "3") & is(S_FX_KIND, "presets") & is(S_FX_ITEM, "Init"));
     send('F', 0, 0);
-    bad += expect("another type", is(S_FX_LIST + 1, "AIR Reverb") & is(S_FX_LIST + 2, "") & is(S_FX_NOTE, "3 PRESETS"));
+    bad += expect("another type", is(S_FX_LIST + 1, "AIR Reverb") & is(S_FX_NOTE, "3 PRESETS"));
+    bad += expect("an effect that came later is among its kind", is(S_FX_LIST + 2, "AIR Reverb Pro") & is(S_FX_LIST + 3, ""));
+    send('F', 2, 0);
+    bad += expect("also one that nobody has told us of", is(S_FX_LIST + 1, "AIR New EQ") & is(S_FX_LIST + 2, "PEQ 4-Band") & is(S_FX_LIST + 3, ""));
     send('F', 1, 0);
     bad += expect("a preset that calls itself an instrument does not hide its effect", is(S_FX_LIST + 1, "AIR Compressor"));
     send('F', 6, 0);

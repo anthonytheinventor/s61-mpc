@@ -121,6 +121,11 @@ int main(void) {
     put_file("root/media/My Card/Packs/Old/Kit.xpm", XML("Drum", ""), 0);
     mkdir("root/media/acvs-synths", 0700);
     mkdir("root/sdcard", 0700);
+    int types_good = send('Y', 5) == INSTRUMENTS_WRITTEN && send('Y', 0) == INSTRUMENTS_WRITTEN;
+    char *type_file = read_file(EFFECTS_FOLDER "/Audio.xpm");
+    bad += expect("an empty track of a type", types_good && type_file && strstr(type_file, "<Program type=\"Audio\">") && access(EFFECTS_FOLDER "/Drum.xpm", R_OK) == 0);
+    free(type_file);
+    bad += expect("no type that there is not", send('Y', 6) == INSTRUMENTS_FAILED && send('Y', -1) == INSTRUMENTS_FAILED);
     bad += expect("the keygroups open", send('I', 1) == INSTRUMENTS_TAB + EXPANSIONS && is(S_FX_KIND, "wait") & is(S_FX_ROW, "-1"));
     finish();
     bad += expect("only expansions with keygroups", is(S_FX_LIST, "/Bells") & is(S_FX_LIST + 1, "/Strings & Co") & is(S_FX_LIST + 2, "") & is(S_FX_KIND, "folder") & is(S_FX_NOTE, "1 KEYGROUP") & is(S_FX_ITEM, "Bell"));

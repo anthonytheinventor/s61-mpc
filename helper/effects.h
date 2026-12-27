@@ -20,6 +20,7 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   C        the list is closed
 //   E        does the track have any effects? The MPC has saved them to keep.xfx, which a keygroup replaces
 //   I k      open the list of instruments or keygroups, see instruments.h. T, F, R, L, P and C are for it then
+//   Y n      write an empty track file of a type, see instruments.h
 void effects_command(const unsigned char *bytes, unsigned n);
 
 // Answers for the script, sent as CC 112.

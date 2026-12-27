@@ -6,6 +6,8 @@
 // A command from the script, passed on by effects.c, whose thread runs all of this:
 //   I k      open the list: 0 = instruments, 1 = keygroups
 //   P n      take the marked line. path.lua also returns n, so that the script knows a late answer
+//   Y n      write an empty track file of a type, TYPE.xpm in the folder: 0 = Drum, 1 = Keygroup, 2 = Plugin,
+//            3 = MIDI, 4 = CV, 5 = Audio. Loading it changes the type of the current track
 //   T n, F n, R, L, C   as in the list of effects, see effects.h
 // Returns an answer, or 0.
 int instruments_command(char command, int value);
@@ -21,6 +23,7 @@ enum {
     INSTRUMENTS_FAILED = 67,
     INSTRUMENTS_EFFECTS = 68,                /* E: the track has effects of its own */
     INSTRUMENTS_NO_EFFECTS = 69,
+    INSTRUMENTS_WRITTEN = 70,                /* Y's file is there */
     INSTRUMENTS_TAB = 72                     /* + the tab that the list shows, 0-2 */
 };
 

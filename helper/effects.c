@@ -494,7 +494,8 @@ static int carry_out(char command, int a, int b) {
         match_slots();                       // it has read the plugins again
         return a;
     }
-    if (instruments_open() && command == 'P') unlink(KEEP);          // the script has it written again
+    if (command == 'Y' || (instruments_open() && command == 'P')) unlink(KEEP);          // the script has it written again
+    if (command == 'Y') return instruments_command(command, a);
     if (instruments_open() && strchr("TFRLPC", command)) return instruments_command(command, a);
     if (command == 'O') {
         if (instruments_open()) instruments_command('C', 0);

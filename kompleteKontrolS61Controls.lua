@@ -18,8 +18,8 @@
 -- The encoder works either a page of the S61 or the MPC. On the S61 it moves the white frame, and the
 -- lights around it are white, bright where tilting it does something. Without a frame they are red, and
 -- turn and push act as the MPC's data wheel and a tilt moves the cursor. A finger resting on it shows
--- which and what it does. With Shift held it always works the MPC. Most buttons act as the matching MPC button, so Shift combinations work as on the
--- MPC. Scene, Pattern, Mixer, Instance and MIDI each open a screen; pressed again, they go back.
+-- which and what it does. With Shift held it always works the MPC. Most buttons act as the matching MPC
+-- button, so Shift combinations work as on the MPC. Scene, Pattern, Mixer, Instance and MIDI each open a screen; pressed again, they go back.
 -- Fixed Velocity also presses the MPC's Full Level.
 --
 -- With Shift (hold just that for half a second and the screens list these):
@@ -57,12 +57,16 @@
 --   a popup: its buttons
 --   a list of effects, instruments or keygroups: its tabs
 -- In Clip Launch the encoder picks the row and its push launches it; up and down pick what the knobs
--- move: Volume, Pan, Monitor or Send 1-4, left and right the track; Shift + push stops all clips. On the Mixer page, which comes
--- up with the MPC's Track Mixer, it picks the track; up and down pick what the knobs move, push goes
--- back to Volume, left and right go to the 8 tracks before or after. While the MPC shows its Main page or
--- Track Mixer, it picks the track on the Track page, too, and one of the track's four effects on the
--- Effects page; there push opens the list of effects, and left and right go to another track. In the Step
--- Sequencer it picks the pad, and left and right the bar.
+-- move: Volume, Pan, Monitor or Send 1-4, left and right the track; Shift + push stops all clips. On the
+-- Mixer page, which comes up with the MPC's Track Mixer, it picks the track; up and down pick what the
+-- knobs move, push goes back to Volume, left and right go to the 8 tracks before or after. While the MPC
+-- shows its Main page or Track Mixer, it also works the Track page and the Effects page. On the Track
+-- page left and right move between the fields: the track (push asks whether to remove it), its type
+-- (turning opens the list of types) and its preset or keygroup (push opens the list); up and down go to
+-- the 8 tracks before or after. On the Effects page it picks one of the track's four effects; push opens
+-- the list of effects, and left and right go to another track. In the Step Sequencer it picks the pad,
+-- and left and right the bar. In the MPC's Timing Correct window left and right move between the fields,
+-- turning changes one, and push switches it or presses Do It.
 --
 -- The lights above the keys show what the MPC's pads show, on the keys that play the same notes: the
 -- scale dim, with its root in red, and the notes that sound on the current track in green. That takes
@@ -200,6 +204,7 @@ local slots = {
     optionValue = 215, optionRow = 220, choice = 221, choiceNow = 233, choicePick = 234, hint = 235,
     meters = 237, status = 238, message = 239, legend = 240, knobRow = 276, send = 277,
     effectOn = 342, effectSlot = 346, effectsOn = 347, encoder = 370, encoderTouch = 371, encoderJob = 372,
+    field = 376,
 };
 
 local knobPages = { "qlinks", "qlinks", "track", "effects", "perform", "mixer" };
@@ -374,8 +379,9 @@ local function firstTrack()
     return kompleteKontrolS61 ~= nil and kompleteKontrolS61.GetTrackGroup() or 0;
 end
 
--- The lists that the encoder works: of effects, instruments and keygroups.
-local isList = { fxlist = true, plugins = true, keygroups = true };
+-- The lists that the encoder works: of effects, instruments, keygroups and track types, and the question
+-- whether to remove a track.
+local isList = { fxlist = true, plugins = true, keygroups = true, types = true, remove = true };
 
 -- "clips", "steps", "popup", "setup", one of isList or nil: what F1-F8 do instead of selecting tracks.
 local function buttonView()
@@ -409,16 +415,30 @@ local jobs = {
     fxlist = { "Line", "Load", "Lines", "Presets" },
     plugins = { "Line", "Load", "Lines", "Presets" },
     keygroups = { "Line", "Load", "Lines", "Folders" },
+    types = { "Type", "Change", "Type", "Cancel" },
+    remove = { "Pick", "Choose", "Pick", "Cancel" },
     clips = { "Row", "Launch row", "Knob row", "Track" },
     steps = { "Pad", "MPC enter", "MPC cursor", "Bar" },
     mixer = { "Track", "Volume row", "Knob row", "8 tracks" },
-    track = { "Track", "", "", "8 tracks" },
-    trackPlugins = { "Track", "Instruments", "", "8 tracks" },
-    trackKeygroups = { "Track", "Keygroups", "", "8 tracks" },
     effects = { "Slot", "Open list", "", "Track" },
     noEffects = { "", "", "", "Track" },
     clipsShift = { "Data wheel", "Stop clips", "Cursor", "Cursor" },
 };
+-- The same for each field of the Track page and of the Timing Correct window: how many fields a track has
+-- depends on its type.
+local fieldJobs = {
+    track = {
+        { "Track", "Remove", "8 tracks", "Field" }, { "Type", "", "8 tracks", "Field" },
+        { "Preset", "Instruments", "8 tracks", "Field" },
+        only = { "Track", "", "8 tracks", "" }, first = { "Track", "", "8 tracks", "Field" },
+        plugins = { "", "Instruments", "8 tracks", "Field" }, keygroups = { "", "Keygroups", "8 tracks", "Field" },
+    },
+    correct = {
+        { "Division", "Do it", "", "Field" }, { "Triplet", "Switch", "", "Field" }, { "On or off", "Switch", "", "Field" },
+        { "Swing", "Do it", "", "Field" }, { "Strength", "Do it", "", "Field" },
+    },
+};
+local field = { track = 1, correct = 1 };  -- the one that the frame is on
 local restTicks = 5;                       -- a finger rests this long before the screens tell
 local rested = 0;
 
@@ -428,7 +448,10 @@ function encoder.home()
     if addingTrack then
         return "adding";
     elseif view ~= nil then
-        return view ~= "popup" and view or nil;
+        if view == "popup" then
+            return currentPopup() == "TC" and kompleteKontrolS61 ~= nil and mpc.tracks.normalTracks.Count.value > 0 and "correct" or nil;
+        end
+        return view;
     elseif kompleteKontrolS61 == nil or mpc.tracks.normalTracks.Count.value == 0 then
         return nil;
     end
@@ -444,13 +467,35 @@ function encoder.place()
     return not held[shiftNote] and encoder.home() or nil;
 end
 
+local function fieldCount(place)
+    if place == "correct" then
+        return #fieldJobs.correct;
+    end
+    return not instruments.canChange() and 1 or instruments.possible() ~= nil and 3 or 2;
+end
+
+-- The field of a page that the frame is on, from 1.
+function encoder.field(place)
+    return math.min(field[place], fieldCount(place));
+end
+
+function encoder.stepField(place, count)
+    field[place] = math.max(1, math.min(encoder.field(place) + count, fieldCount(place)));
+end
+
 local function jobsNow(place)
     if place == "effects" and not effects.possible() then
         return jobs.noEffects;
-    elseif place == "track" and instruments.possible() == "plugins" then
-        return jobs.trackPlugins;
-    elseif place == "track" and instruments.possible() == "keygroups" then
-        return jobs.trackKeygroups;
+    elseif place == "correct" then
+        return fieldJobs.correct[encoder.field(place)];
+    elseif place == "track" then
+        local now, kind = encoder.field(place), instruments.possible();
+        if now == 1 and not instruments.canRemove() then
+            return fieldJobs.track[instruments.canChange() and "first" or "only"];
+        elseif now == 3 and (kind == "keygroups" or not instruments.hasPresets()) then
+            return fieldJobs.track[kind];
+        end
+        return fieldJobs.track[now];
     elseif place == nil and buttonView() == "clips" then
         return jobs.clipsShift;
     end
@@ -461,6 +506,14 @@ function encoder.updateTexts()
     local place = encoder.place();
     rested = held[encoderTouchNote] and math.min(rested + 1, restTicks) or 0;
     texts[slots.encoder] = place ~= nil and "1" or "";
+    local home = encoder.home();
+    if home ~= "correct" then
+        field.correct = 1;                                             -- the window opens on its first one
+    end
+    if kompleteKontrolS61 ~= nil and knobPages[(kompleteKontrolS61.GetPage())] ~= "track" then
+        field.track = 1;
+    end
+    texts[slots.field] = tostring(encoder.field(currentPopup() == "TC" and "correct" or "track") - 1);
     local covered = focus ~= nil and focus >= 4;                       -- a knob whose value it would hide
     texts[slots.encoderTouch] = rested == restTicks and not covered and "1" or "";
     for i, job in ipairs(jobsNow(place)) do
@@ -473,6 +526,12 @@ function encoder.updateLights()
     local now = jobsNow(place);
     for note, light in pairs(encoderLights) do
         local works = now[(note == cursorUpNote or note == cursorDownNote) and 3 or 4] ~= "";
+        if place == "track" or place == "correct" then
+            local at = encoder.field(place);
+            works = works and (note ~= cursorLeftNote or at > 1) and (note ~= cursorRightNote or at < fieldCount(place));
+        elseif place == "types" or place == "remove" then
+            works = note ~= cursorRightNote;
+        end
         setLight(light, (place ~= nil and white or red) * 4 + (works and 3 or 0));
     end
 end
@@ -532,6 +591,12 @@ local function playheadStep()
     return slow.bar == shownBar and slow.step or nil;
 end
 
+-- Whether a press of this button adds a track: it stands for the first empty place.
+local function addsTrack(position, currentView)
+    return currentView ~= "clips" and not kompleteKontrolS61.MastersShown() and not held[shiftNote] and not held[muteNote] and
+        not held[soloNote] and firstTrack() + position == mpc.tracks.normalTracks.Count.value;
+end
+
 local function buttonLight(position, currentView, currentIndex)
     if currentView == "popup" then
         return popupPresses[position + 1] ~= nil and colorLight(white, false) or off;
@@ -540,7 +605,7 @@ local function buttonLight(position, currentView, currentIndex)
     elseif currentView == "fxlist" then
         return colorLight(white, position == effects.group);
     elseif isList[currentView] then
-        return position < instruments.tabs and colorLight(white, position == instruments.tab) or off;
+        return position < (instruments.tabs[currentView] or 0) and colorLight(white, position == instruments.tab) or off;
     elseif currentView == "clips" then
         return clipLight(position);
     elseif currentView == "steps" then
@@ -552,7 +617,7 @@ local function buttonLight(position, currentView, currentIndex)
     end
     local track, index = kompleteKontrolS61.GetStrip(position);
     if track == nil then
-        return off;
+        return addsTrack(position, currentView) and colorLight(white, false) or off;
     end
     return colorLight(buttonColor(track.Colour.value), index == currentIndex);
 end
@@ -1150,7 +1215,7 @@ end
 local display = {};
 (function()
 
-local lastSlot = 375;                      -- the helper fills in 309-341 and 348-369 itself
+local lastSlot = 376;                      -- the helper fills in 309-341 and 348-369 itself
 local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
@@ -1733,6 +1798,8 @@ function display.update()
         updateSteps();
     elseif currentPage == "popup" then
         updatePopup(popup);
+    elseif currentPage == "types" or currentPage == "remove" then
+        instruments.update();
     elseif currentPage == "setup" then
         setup.update();
     end
@@ -2609,34 +2676,48 @@ end)();
 
 ---------------------------------------- INSTRUMENTS ------------------------------------------
 
--- On the Track page a push of the encoder lists the instruments for a plugin track, and the keygroups for a
--- keygroup track. The helper finds them and tells the path of the one chosen (see helper/instruments.h).
+-- What the encoder opens from the fields of the Track page: the instruments for a plugin track, the keygroups
+-- for a keygroup track, the types that any track can change to, and the question whether to remove it.
+-- The helper finds the instruments and keygroups and tells the path of the one chosen (see helper/instruments.h).
 -- Loading a preset file changes nothing but the instrument. A keygroup file is a whole track, so what the
--- track had goes back after it: its volume, pan, sends, monitor, color and effects, and whether those are on.
+-- track had goes back after it: its volume, pan, sends, mute, solo, monitor, color and effects, and whether
+-- those are on. The type changes the same way, with the file of an empty track. The MPC keeps the notes, but
+-- an audio track cannot hold any.
 -- In a function of its own, because Lua allows 200 local names in each.
 (function()
 
-local pathFile, keptFile = "/tmp/s61fx/path.lua", "/tmp/s61fx/keep.xfx";
+local folder = "/tmp/s61fx/";
+local pathFile, keptFile = folder .. "path.lua", folder .. "keep.xfx";
 local kinds = { Plugin = "plugins", Keygroup = "keygroups" };                              -- track type -> list
 local rowsPerPush = 6;                                   -- the encoder pushed up or down
 local answerTicks = 60;                                  -- an answer that takes longer is not coming
 local openTicks = 200;                                   -- the helper reads all plugins first
 local kept = { "Volume", "Pan", "Send1", "Send2", "Send3", "Send4" };
+local switches = { "Mute", "Solo" };
+-- Types of tracks, as the helper numbers them from 0. sound: it has a volume, sends and effects of its own.
+local types = {
+    { name = "Drum", sound = true, own = "The drum kit" }, { name = "Keygroup", sound = true, own = "The keygroup" },
+    { name = "Plugin", sound = true, own = "The instrument" }, { name = "MIDI", own = "The MIDI settings" },
+    { name = "CV", own = "The CV settings" }, { name = "Audio", sound = true, own = "The recordings" },
+};
 -- Answers of the helper.
-local load, closed, opened, failed, hasEffects, noEffects, tab = 64, 65, 66, 67, 68, 69, 72;
+local load, closed, opened, failed, hasEffects, noEffects, written, tab = 64, 65, 66, 67, 68, 69, 70, 72;
 
-instruments.tabs = 3;
+instruments.tabs = { plugins = 3, keygroups = 3 };
 
 local index, name;                                       -- of the track that the list is for
+local from, pick;                                        -- its type as a number of `types`, and the line marked
 -- What is being done, or nil. step: "open" (the helper gets the list ready), "chosen" (it is asked for the
--- path), "save" (let the MPC save the effects), "effects" (the helper is asked whether there are any), "load".
+-- path), "write" (it writes the empty track), "save" (let the MPC save the effects), "effects" (the helper is
+-- asked whether there are any), "load".
 local job;
 local working;                                           -- the MPC runs our timer while it saves or loads
 local undone;                                            -- what the last keygroup put on the MPC's Undo list, or nil
 local pushes = 0;                                        -- numbers the questions for a path
 
 function instruments.reset()
-    instruments.open = nil;                              -- the list that is there: "plugins" or "keygroups"
+    instruments.open = nil;                              -- the list that is there: one of `kinds`, "types" or
+                                                         -- "remove"
     instruments.tab = nil;
     index, name, job, undone = nil, nil, nil, nil;       -- the MPC may still be loading: `working` stays
 end
@@ -2644,6 +2725,25 @@ end
 -- The list that a push opens, or nil.
 function instruments.possible()
     return effects.connected and kinds[mpc.tracks.currentTrack.Type.value] or nil;
+end
+
+-- Whether the track is one whose type can change: not a return, an output or a submix.
+function instruments.canChange()
+    return effects.connected and currentNormalTrack() ~= nil;
+end
+
+-- The screens stand still while there is no track at all, so the last one stays.
+function instruments.canRemove()
+    return instruments.canChange() and mpc.tracks.normalTracks.Count.value > 1;
+end
+
+-- Scripts can go through the presets of plugins that bring their own list, but not of the MPC's own ones.
+function instruments.hasPresets()
+    local track = mpc.tracks.currentTrack;
+    if track.PluginPresetIndex.value > 0 or (presetNames[4] or "") ~= "" then
+        instruments.listed = track.Name.value;           -- the names are gone for a moment after each step
+    end
+    return instruments.listed == track.Name.value;
 end
 
 function instruments.loading()
@@ -2656,10 +2756,10 @@ local function tell(command, a)
 end
 
 local function close()
-    if instruments.open then
-        instruments.open = nil;
+    if instruments.tabs[instruments.open] ~= nil then
         tell("C");
     end
+    instruments.open = nil;
 end
 
 local function goTo(step, ticks)
@@ -2667,32 +2767,57 @@ local function goTo(step, ticks)
 end
 
 local function fail()
+    local what = instruments.open == "types" and "cannot be changed" or "cannot be loaded";
     job = nil;
     close();
-    show(mpc.tracks.currentTrack.Name.value, "cannot be loaded");
+    show(mpc.tracks.currentTrack.Name.value, what);
 end
 
 local function isThere()
     local current = mpc.tracks.currentTrack;
     return current.Index.value == index and current.Name.value == name and
-        kinds[current.Type.value] == instruments.open;
+        (instruments.tabs[instruments.open] == nil or kinds[current.Type.value] == instruments.open) and
+        (instruments.open ~= "types" or types[from].name == current.Type.value);
 end
 
--- Give the track back what the keygroup file changed. Only that: each is a step of the MPC's Undo.
+-- The first thing that differs from what the track had, or nil.
+local function changed(track, before)
+    for _, what in ipairs(kept) do
+        if before[what] ~= nil and math.abs(track[what].value - before[what]) > 0.0001 then
+            return what;
+        end
+    end
+    for _, what in ipairs(switches) do
+        if track[what].value ~= before[what] then
+            return what;
+        end
+    end
+    return before.name ~= nil and track.Name.value ~= before.name and "Name" or nil;
+end
+
+-- Give the track back what the file changed. Only that: each is a step of the MPC's Undo.
 local function restore(track, before)
+    if before.name ~= nil and track.Name.value ~= before.name then
+        track.Name.value = before.name;                  -- first: the rest goes by the name
+    end
     for _, what in ipairs(kept) do
         if before[what] ~= nil and math.abs(track[what].value - before[what]) > 0.0001 then
             track[what].value = before[what];
         end
     end
-    local name = track.Name.value;
+    for _, what in ipairs(switches) do
+        if track[what].value ~= before[what] then
+            track[what].value = before[what];
+        end
+    end
+    local name = before.name or track.Name.value;
     if mpc.tracks.GetTrackMonitorState(name) ~= before.monitor then
         mpc.tracks.SetTrackMonitorState(name, before.monitor);
     end
     if track.Colour.value ~= before.color then
         mpc.tracks.SetTrackColour(name, before.color);
     end
-    if mpc.tracks.GetGlobalInsertEnabled(name) ~= before.effectsOn then
+    if before.both and mpc.tracks.GetGlobalInsertEnabled(name) ~= before.effectsOn then
         mpc.tracks.SetGlobalInsertEnabled(name, before.effectsOn);
     end
 end
@@ -2718,38 +2843,60 @@ function instruments.undo()
         return false;
     end
     -- The MPC adds a change to its last step if that was one of the same value.
-    for _, what in ipairs(kept) do
-        if all.before[what] ~= nil and math.abs(track[what].value - all.before[what]) > 0.0001 then
-            return false;
-        end
+    if changed(track, all.before) ~= nil then
+        return false;
     end
     working = true;
     for _ = all.first + 1, all.last do
         effects.run(history.Undo);
+    end
+    track = mpc.tracks.normalTracks[all.at];
+    if all.before.effectsOn == false and track ~= nil then
+        -- The MPC brings effects back switched off one by one if they were switched off as a whole.
+        for which, on in pairs(all.before.on) do
+            if mpc.tracks.GetInsertEnabled(track.Name.value, which) ~= on then
+                mpc.tracks.SetInsertEnabled(track.Name.value, which, on);
+            end
+        end
     end
     working = false;
     show(mpc.tracks.currentTrack.Name.value, "is back");
     return true;
 end
 
-local function loadKeygroup(path, hasOwn)
+-- Load a file that is a whole track. to: the type that it makes the track, when it is an empty one: then the
+-- name stays, and the volume and effects if both types have them.
+local function loadTrack(path, hasOwn, to)
     local at, before = index, {};                        -- index is gone if the keyboard is unplugged meanwhile
     local track = mpc.tracks.normalTracks[at];
-    for _, what in ipairs(kept) do
-        before[what] = track[what] ~= nil and track[what].value or nil;
+    local both = to == nil or to.sound and types[from].sound;
+    if both then
+        for _, what in ipairs(kept) do
+            before[what] = track[what] ~= nil and track[what].value or nil;
+        end
     end
+    if to == nil or types[from].sound then
+        before.both = both;
+        before.effectsOn, before.on = mpc.tracks.GetGlobalInsertEnabled(track.Name.value), {};
+        for which = 0, 3 do
+            before.on[which] = mpc.tracks.GetInsertEnabled(track.Name.value, which);
+        end
+    end
+    for _, what in ipairs(switches) do
+        before[what] = track[what].value;
+    end
+    before.name = to ~= nil and track.Name.value or nil;
     before.monitor = mpc.tracks.GetTrackMonitorState(track.Name.value);
     before.color = track.Colour.value;
-    before.effectsOn = mpc.tracks.GetGlobalInsertEnabled(track.Name.value);
     if not effects.run(mpc.project.Load, path) then
         return false;
     end
     local first = mpc.commandManager.NumCommands() - 1;  -- counted here: what could be redone before is gone now
     track = mpc.tracks.normalTracks[at];
-    if track == nil or track.Type.value ~= "Keygroup" then
+    if track == nil or track.Type.value ~= (to ~= nil and to.name or "Keygroup") then
         return false;
     end
-    restore(track, before);
+    pcall(restore, track, before);                       -- whatever happens, Undo has to know of the change
     local good = not hasOwn or mpc.tracks.currentTrack.Index.value == at and effects.run(mpc.project.Load, keptFile);
     local last = mpc.commandManager.NumCommands();
     undone = last > first and { first = first, last = last, at = at, before = before } or nil;
@@ -2757,22 +2904,28 @@ local function loadKeygroup(path, hasOwn)
 end
 
 local function loadIt()
-    local path, hasOwn, good = job.path, job.effects, nil;
+    local path, hasOwn, to, good = job.path, job.effects, job.to, nil;
     working, effects.loading = true, true;
     if instruments.open == "plugins" then
         good = effects.run(mpc.project.Load, path);
     else
-        good = loadKeygroup(path, hasOwn);
+        local ran, result = pcall(loadTrack, path, hasOwn, to);
+        good = ran and result;
     end
     working, effects.loading = false, false;
     effects.stale = true;
-    presetsFor = nil;                                    -- two instruments can have a preset of the same name
+    presetsFor, instruments.listed = nil, nil;           -- two instruments can have a preset of the same name
     if not good then
         fail();
         return;
     end
     job = nil;
     close();
+    if to ~= nil then
+        encoder.stepField("track", 1);                   -- on to its instrument or keygroup
+        show(mpc.tracks.currentTrack.Name.value, "now " .. to.name);
+        return;
+    end
     local current = mpc.tracks.currentTrack;
     show(current.Name.value, current.Type.value == "Plugin" and current.PluginPresetName.value ~= "" and
         current.PluginPresetName.value or "loaded");
@@ -2833,6 +2986,8 @@ function instruments.answered(answer)
         return;                                          -- the list was closed meanwhile
     elseif answer == opened then
         job = nil;
+    elseif answer == written and job.step == "write" then
+        goTo(types[from].sound and job.to.sound and "save" or "load");
     elseif answer == load and job.step == "chosen" then
         local ok, path, number = pcall(dofile, pathFile);
         if ok and number ~= pushes then
@@ -2852,18 +3007,84 @@ function instruments.answered(answer)
     end
 end
 
+-- Open one of the lists for the current track.
+local function open(kind)
+    if effects.loading or working then
+        return false;
+    end
+    instruments.open, instruments.tab = kind, nil;
+    index, name = mpc.tracks.currentTrack.Index.value, mpc.tracks.currentTrack.Name.value;
+    from, pick = nil, 1;
+    for i, entry in ipairs(types) do
+        if entry.name == mpc.tracks.currentTrack.Type.value then
+            from = i;
+        end
+    end
+    return true;
+end
+
+local function removeIt()
+    local track = mpc.tracks.normalTracks[index];
+    if not isThere() or not instruments.canRemove() or track == nil or track.Name.value ~= name then
+        close();
+        return;
+    end
+    local was, count = name, mpc.tracks.normalTracks.Count;
+    local all = count.value;
+    close();
+    pcall(mpc.clipMatrix.DeleteTrack, mpc.tracks.currentTrack.Index.value);
+    effects.stale = true;
+    show(was, count.value < all and "removed" or "cannot be removed");
+end
+
+-- The encoder turned on the Track page's TYPE: the list opens on the next one.
+function instruments.openTypes(count)
+    if instruments.canChange() and open("types") then
+        if from == nil then
+            close();                                     -- a type that is not in the list
+            return;
+        end
+        pick = from;
+        instruments.turn(count);
+    end
+end
+
+function instruments.openRemove()
+    if instruments.canRemove() then
+        open("remove");
+    end
+end
+
 -- The encoder pushed: open the list, or take the line marked in it.
 function instruments.push()
     if not instruments.open then
         local kind = instruments.possible();
-        if kind ~= nil and not effects.loading then
-            instruments.open, instruments.tab = kind, nil;
-            index, name = mpc.tracks.currentTrack.Index.value, mpc.tracks.currentTrack.Name.value;
+        if kind ~= nil and open(kind) then
             job = {};
             goTo("open", openTicks);
             tell("I", kind == "keygroups" and 1 or 0);
         end
-    elseif job == nil then
+    elseif job ~= nil then
+        return;
+    elseif instruments.open == "remove" then
+        if pick == 2 then
+            removeIt();
+        else
+            close();
+        end
+    elseif instruments.open == "types" then
+        if pick == from then
+            close();
+            return;
+        elseif not isThere() then
+            close();
+            return;
+        end
+        job = { to = types[pick], path = folder .. types[pick].name .. ".xpm" };
+        goTo("write");
+        tell("Y", pick - 1);
+        kompleteKontrolS61Controls.ShowMessage(name, "changing");
+    else
         job = {};
         goTo("chosen");
         pushes = pushes % 32 + 1;
@@ -2872,8 +3093,12 @@ function instruments.push()
 end
 
 function instruments.turn(count)
-    if job == nil then
+    if job ~= nil then
+        return;
+    elseif instruments.tabs[instruments.open] ~= nil then
         tell("T", count);
+    else
+        pick = math.max(1, math.min(pick + count, instruments.open == "types" and #types or 2));
     end
 end
 
@@ -2883,6 +3108,12 @@ function instruments.step(note)
         close();
     elseif job ~= nil then
         return;
+    elseif instruments.tabs[instruments.open] == nil then
+        if note == cursorLeftNote then
+            close();
+        elseif note ~= cursorRightNote then
+            instruments.turn(note == cursorUpNote and -1 or 1);
+        end
     elseif note == cursorUpNote or note == cursorDownNote then
         tell("T", note == cursorUpNote and -rowsPerPush or rowsPerPush);
     else
@@ -2892,9 +3123,62 @@ end
 
 -- F1-F3 in the list.
 function instruments.showTab(number)
-    if job == nil and number < instruments.tabs then
+    if job == nil and number < (instruments.tabs[instruments.open] or 0) then
         tell("F", number);
     end
+end
+
+-- The texts of the list of types, or of the question.
+function instruments.update()
+    local lines, push, title, stays, goes, first, second = {}, "CLOSE", "", "", "", "", "";
+    if instruments.open == "remove" then
+        lines = { "Keep it", "Remove " .. name };
+        title = "Track " .. index + 1 .. ", " .. name;
+        if pick == 2 then
+            push, first, second = "REMOVE", "Its notes, clips and sound go with it.", "Undo brings the whole track back.";
+        else
+            first = "Nothing changes.";
+        end
+    else
+        local old, new = types[from], types[pick];
+        for i, entry in ipairs(types) do
+            lines[i] = entry.name;
+        end
+        title = old == new and new.name or old.name .. " to " .. new.name;
+        if job ~= nil then
+            push, first = "", "Changing...";
+        elseif old == new then
+            first = "Nothing changes.";
+        else
+            push = "CHANGE";
+            local both, notes = old.sound and new.sound, old.name ~= "Audio" and new.name ~= "Audio";
+            stays = (notes and "Notes, name" or "Name") .. (both and ", volume, pan, sends, effects" or ", color, mute");
+            goes = old.own;
+            if new.name == "Audio" then
+                goes = "The notes and " .. string.lower(string.sub(goes, 1, 1)) .. string.sub(goes, 2);
+                first, second = "Audio tracks can't hold notes.", "Undo brings everything back.";
+            else
+                first = "Undo brings everything back.";
+            end
+            if old.sound and not new.sound then
+                goes = goes .. ", volume, pan, sends, effects";
+            end
+        end
+    end
+    for i = 1, 12 do
+        setText(slots.choice + i - 1, lines[i] or "");
+    end
+    setText(slots.title, instruments.open == "remove" and "Remove track" or "Track type");
+    setText(slots.choiceNow, instruments.open == "types" and from ~= nil and from - 1 or "");
+    setText(slots.choicePick, pick - 1);
+    setText(slots.popup, title);
+    setText(slots.option, stays ~= "" and "STAYS" or "");
+    setText(slots.optionValue, stays);
+    setText(slots.option + 1, goes ~= "" and "GOES" or "");
+    setText(slots.optionValue + 1, goes);
+    setText(slots.hint, first);
+    setText(slots.hint + 1, second);
+    setText(slots.button, push);
 end
 
 end)();
@@ -2987,8 +3271,8 @@ local function pressTrack(position)
         index = firstTrack() + position;
         if kompleteKontrolS61.MastersShown() then
             show("Mixer", "nothing here");
-        elseif index == mpc.tracks.normalTracks.Count.value and muteOrSolo == nil and not held[shiftNote] and currentView ~= "clips" then
-            addingTrack = true;                          -- the first empty place
+        elseif addsTrack(position, currentView) then
+            addingTrack = true;
             addTrackWait = 6;
         else
             show("Track " .. (index + 1), "no track");
@@ -3028,11 +3312,57 @@ local function stepClipRow(count)
     clipRow = row - rowsBefore;
 end
 
+-- The Timing Correct window: what the encoder does in each of its fields.
+local divisions = { "4/4", "1/4", "1/8", "1/16", "1/32", "1/64" };                          -- the ones scripts can set
+local correct = {};
+correct.division = function(count)
+    local quantiser = mpc.sequencer.quantiser;
+    local now, triplet = string.match(quantiser.GetTimeDivision(), "^(%d+/%d+) ?(T?)$");
+    local at = now == "1/2" and (count > 0 and 1 or 2) or 1;
+    for i, division in ipairs(divisions) do
+        at = division == now and i or at;
+    end
+    at = math.max(1, math.min(at + count, #divisions));
+    quantiser.SetTimeDivision(divisions[at] .. (at > 1 and triplet or ""));
+    slow.division = quantiser.GetTimeDivision();
+end;
+correct.triplet = function(count)
+    local quantiser = mpc.sequencer.quantiser;
+    local now, triplet = string.match(quantiser.GetTimeDivision(), "^(%d+/%d+) ?(T?)$");
+    local on = count == nil and triplet == "" or count ~= nil and count > 0;
+    if now == "4/4" or now == "1/2" then
+        show(now, "no triplets");
+    elseif on ~= (triplet == "T") then
+        quantiser.SetTimeDivision(now .. (on and "T" or ""));
+        slow.division = quantiser.GetTimeDivision();
+    end
+end;
+correct.enabled = function(count)
+    local enabled = mpc.sequencer.quantiser.Enabled;
+    local on = count == nil and not enabled.value or count ~= nil and count > 0;
+    if on ~= enabled.value then
+        enabled.value = on;
+    end
+end;
+correct.swing = function(count)                          -- 0 to 1, which the MPC shows as 50 to 75
+    local quantiser = mpc.sequencer.quantiser;
+    quantiser.SetSwing(math.max(0, math.min(math.floor(quantiser.GetSwing() * 25 + 0.5) + count, 25)) / 25);
+    slow.swing = quantiser.GetSwing();
+end;
+correct.strength = function(count)
+    local quantiser = mpc.sequencer.quantiser;
+    quantiser.SetStrength(math.max(0, math.min(math.floor(quantiser.GetStrength() + 0.5) + count, 100)));
+    slow.strength = quantiser.GetStrength();
+end;
+local correctFields = { correct.division, correct.triplet, correct.enabled, correct.swing, correct.strength };
+
 local function turnEncoder(count)
     local place = encoder.place();
     if place == "setup" then
         setup.turn(count);
-    elseif place == "plugins" or place == "keygroups" then
+    elseif place == "correct" then
+        correctFields[encoder.field(place)](count);
+    elseif place ~= nil and place == instruments.open then
         instruments.turn(count);
     elseif place == "fxlist" or place == "effects" and effects.possible() then
         effects.turn(count);
@@ -3041,6 +3371,14 @@ local function turnEncoder(count)
     elseif place == "steps" then
         for _ = 1, math.min(math.abs(count), 4) do
             mpc.controlSurface[count > 0 and "fKey6" or "fKey5"].Press();
+        end
+    elseif place == "track" and encoder.field(place) == 2 then
+        instruments.openTypes(count);
+    elseif place == "track" and encoder.field(place) == 3 then
+        if instruments.possible() == "plugins" and instruments.hasPresets() then
+            for _ = 1, math.abs(count) do
+                mpc.tracks.currentTrack[count > 0 and "NextPluginPreset" or "PrevPluginPreset"]();
+            end
         end
     elseif place == "mixer" or place == "track" then
         encoder.stepTrack(count);
@@ -3053,7 +3391,16 @@ local function pushEncoder()
     local place = encoder.place();
     if place == "setup" then
         setup.push();
-    elseif place == "track" or place == "plugins" or place == "keygroups" then
+    elseif place == "correct" then
+        local at = encoder.field(place);
+        if at == 2 or at == 3 then
+            correctFields[at]();
+        elseif popupPresses[5] ~= nil then
+            popupPresses[5]();                           -- Do It
+        end
+    elseif place == "track" and encoder.field(place) == 1 then
+        instruments.openRemove();
+    elseif place == "track" and encoder.field(place) == 3 or place ~= nil and place == instruments.open then
         instruments.push();
     elseif place == "fxlist" or place == "effects" and effects.possible() then
         effects.push();
@@ -3076,8 +3423,12 @@ local function tiltEncoder(note)
     local upOrDown = note == cursorUpNote or note == cursorDownNote;
     if place == "setup" then
         setup.step(note);
-    elseif place == "plugins" or place == "keygroups" then
+    elseif place ~= nil and place == instruments.open then
         instruments.step(note);
+    elseif place == "correct" then
+        if not upOrDown then
+            encoder.stepField(place, step);
+        end
     elseif place == "fxlist" then
         effects.step(note);
     elseif place == nil or place == "steps" and upOrDown then
@@ -3087,8 +3438,12 @@ local function tiltEncoder(note)
     elseif upOrDown then
         if place == "clips" or place == "mixer" then
             kompleteKontrolS61.StepRow(step);
+        elseif place == "track" then
+            encoder.stepTrack(step, true);
         end
-    elseif place == "mixer" or place == "track" then
+    elseif place == "track" then
+        encoder.stepField(place, step);
+    elseif place == "mixer" then
         encoder.stepTrack(step, true);
     elseif place == "effects" then
         encoder.stepTrack(step);
@@ -3229,7 +3584,8 @@ local function countsFrom(value)
     return value >= 64 and value - 128 or value;
 end
 
-local wakesFirst = { setup = true, fxlist = true, plugins = true, keygroups = true, track = true, effects = true };
+local wakesFirst = { setup = true, fxlist = true, plugins = true, keygroups = true, types = true, remove = true, correct = true,
+    track = true, effects = true };
 local legendTicks = 10;                                  -- half a second
 
 --------------------- Called from kompleteKontrolS61 -------------------
