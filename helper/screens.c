@@ -278,6 +278,31 @@ static void key(int i, const char *caption) {
     text(x + 58, 22, caption, F_KEY, WHITE, CENTER, 108);
 }
 
+// Where the encoder is, in white. While it works the MPC there is no frame.
+static void encoder_frame(int x, int y, int w, int h) {
+    if (is_set(S_ENCODER)) box(x, y, w, h, NONE, WHITE, 4, 2);
+}
+
+// While a finger rests on the encoder: what it works and what it does, in place of knobs 5-8. The Setup
+// page and the list of effects tell that themselves.
+static int encoder_told(void) {
+    if (!is_set(S_TOUCH) || page_is("idle") || page_is("legend")) return 0;
+    return !is_set(S_ENCODER) || !(page_is("setup") || page_is("fxlist"));
+}
+static void encoder_jobs(void) {
+    static const struct { int x; const char *how; } moves[4] = {{550, "TURN"}, {642, "PUSH"}, {736, "TILT UP / DOWN"}, {843, "TILT LEFT / RIGHT"}};
+    int here = is_set(S_ENCODER), color = here ? WHITE : ACCENT;
+    fill(SCREEN_W, KNOB_Y, SCREEN_W, SCREEN_H - KNOB_Y, FIELD);
+    fill(SCREEN_W, KNOB_Y, SCREEN_W, 2, color);
+    tile(486, KNOB_Y + 18, 54, 32, color);
+    text(513, KNOB_Y + 40, here ? "S61" : "MPC", F_VALUE_S, here ? BLACK : WHITE, CENTER, 0);
+    for (int k = 0; k < 4; k++) {
+        const char *job = text_of(S_JOB + k);
+        text(moves[k].x, KNOB_Y + 26, moves[k].how, F_LABEL, job[0] ? LABEL : OUTLINE, LEFT, 0);
+        text(moves[k].x, KNOB_Y + 50, job[0] ? job : "-", F_VALUE_S, job[0] ? WHITE : OUTLINE, LEFT, 88);
+    }
+}
+
 static int focused(int i) { return is_set(S_FOCUS) && number_of(S_FOCUS) == i; }
 
 static void knobs(void) {
@@ -318,12 +343,13 @@ static void field(int x, int y, const char *caption, const char *value, int w) {
 
 // The status line: what the last button did on the left, what the MPC is doing on the right. Each page
 // has its own place for it.
+#define STEP_X 112                                               /* on the Step Sequencer: after the pad */
 typedef struct { const char *page; int x0, x1, y; } Status;      /* y = the baseline */
 #define STATUS_UP 17                                             /* an accented capital */
 #define STATUS_H 23
 static const Status status_places[] = {
     {"qlinks", 490, 840, 126}, {"track", 490, 952, 57}, {"mixer", 490, 952, 48}, {"perform", 498, 944, 131}, {"clips", 490, 772, 197},
-    {"steps", 10, 472, 57}, {"popup", 490, 940, 59}, {"idle", 490, 950, 22}, {"setup", 640, 946, 57},
+    {"steps", STEP_X, 472, 57}, {"popup", 490, 940, 59}, {"idle", 490, 950, 22}, {"setup", 640, 946, 57},
     {"effects", 490, 952, 57},
 };
 static const Status *status_place(void) {
@@ -393,7 +419,8 @@ static void split_tempo(char whole[12], char fraction[12]) {
 // The current track under the track buttons, on the left screen.
 static void track_header(void) {
     fill(0, BODY_Y, CANVAS_W, 68, HEADER);
-    box(6, 40, 192, 58, FIELD, ACCENT, 3, 1);
+    box(6, 40, 192, 58, FIELD, NONE, 3, 0);
+    if (page_is("track")) encoder_frame(4, 38, 196, 62);
     text(13, 54, "TRACK", F_LABEL, LABEL, LEFT, 0);
     int n = text(13, 86, text_of(S_NUMBER), F_TRACK, DISABLED, LEFT, 0);
     text(21 + n, 86, text_of(S_NAME), F_TRACK, WHITE, LEFT, 192 - 21 - n);
@@ -517,10 +544,9 @@ static void out_meter(void) {
     text(OUT_X + 7, 232, "OUT", F_SMALL, LABEL, RIGHT, 0);
 }
 
-static void mixer_strip(int i) {
+static void strip_parts(int i) {
     int row = clamp(number_of(S_KNOB_ROW), 0, KNOB_ROWS - 1);
     int x = i * COLUMN, focus = focused(i);
-    if (x >= clip.x1 || x + COLUMN <= clip.x0) return;
     fill(x + 1, STRIP_Y, 118, SCREEN_H - STRIP_Y, PAGE);
     if (!is_set(S_TRACK_NAME + i)) return;
     if (focus) box(x + 2, STRIP_Y + 1, 116, SCREEN_H - STRIP_Y - 2, FOCUS, ACCENT, 3, 1);
@@ -574,6 +600,13 @@ static void mixer_strip(int i) {
         text(middle, 232, row_names[row], F_LABEL, focus ? WHITE : LABEL, CENTER, 0);
     }
     text(middle, 260, text_of(S_TRACK_VOLUME + i), F_VALUE, WHITE, CENTER, 112);
+}
+
+static void mixer_strip(int i) {
+    int x = i * COLUMN;
+    if (x >= clip.x1 || x + COLUMN <= clip.x0) return;
+    strip_parts(i);
+    if (is_set(S_TRACK_NAME + i) && flag(i, 'c')) encoder_frame(x, STRIP_Y - 1, COLUMN, SCREEN_H - STRIP_Y + 1);
 }
 
 static void page_mixer(void) {
@@ -743,7 +776,10 @@ static void page_clips(void) {
         }
     int row = number_of(S_ROW), y = BODY_Y + row * CLIP_H;
     if (is_set(S_ROW))
-        for (int x = 0; x < CANVAS_W; x += SCREEN_W) box(x, y - 2, SCREEN_W, 26, NONE, SELECT, 4, 2);
+        for (int x = 0; x < CANVAS_W; x += SCREEN_W) {
+            box(x, y - 2, SCREEN_W, 26, NONE, OUTLINE, 4, 2);
+            encoder_frame(x, y - 2, SCREEN_W, 26);
+        }
 
     fill(0, 181, CANVAS_W, 23, HEADER);
     char value[40], part[3][12];
@@ -751,8 +787,6 @@ static void page_clips(void) {
     if (number_of(S_FIRST_ROW) + row) snprintf(value, sizeof value, "%d", number_of(S_FIRST_ROW) + row);
     else snprintf(value, sizeof value, "ARR");
     text(44, 198, value, F_VALUE_S, WHITE, LEFT, 0);
-    text(88, 197, "TILT UP / DOWN: KNOBS", F_LABEL, DISABLED, LEFT, 0);
-    text(470, 197, "SHIFT + PUSH: STOP ALL", F_LABEL, DISABLED, RIGHT, 0);
     status();
     split_position(part);
     snprintf(value, sizeof value, "%.11s:  %.11s:  %.11s", part[0], part[1], part[2]);
@@ -789,11 +823,12 @@ static void page_steps(void) {
     }
 
     const struct { const char *caption; int slot, color, font; } facts[] = {
-        {"TRACK", S_NAME, ink(color_from(text_of(S_COLOR), WHITE)), F_VALUE_S},
-        {"PAD", S_PAD, WHITE, F_VALUE_S}, {"PARAMETER", S_PARAMETER, WHITE, F_VALUE_S}};
-    int x = 10, right = is_set(S_MESSAGE) ? 0 : status_tags(status_place(), 0) - 12;
+        {"TRACK", S_NAME, ink(color_from(text_of(S_COLOR), WHITE)), F_VALUE_S}, {"PARAMETER", S_PARAMETER, WHITE, F_VALUE_S}};
+    text(12 + text(12, 56, "PAD", F_LABEL, LABEL, LEFT, 0) + 7, 57, is_set(S_PAD) ? text_of(S_PAD) : "-", F_VALUE_S, WHITE, LEFT, 50);
+    encoder_frame(4, 39, STEP_X - 14, 25);
+    int x = STEP_X, right = is_set(S_MESSAGE) ? 0 : status_tags(status_place(), 0) - 12;
     if (is_set(S_MESSAGE)) status();
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 2; k++) {
         if (!is_set(facts[k].slot) || x + 90 > right) continue;
         x += text(x, 56, facts[k].caption, F_LABEL, LABEL, LEFT, 0) + 7;
         x += text(x, 57, text_of(facts[k].slot), facts[k].font, facts[k].color, LEFT, clamp(right - x, 1, 150)) + 20;
@@ -803,11 +838,11 @@ static void page_steps(void) {
     snprintf(value, sizeof value, "%.11s:  %.11s:  %.11s", part[0], part[1], part[2]);
     if (number_of(S_PLAYING)) icon(I_PLAY, 490, 45, PLAY);
     text(508, 57, value, F_VALUE_S, WHITE, LEFT, 0);
-    // All 16 steps. The frame marks the eight on the knobs.
+    // All 16 steps. The gray frame marks the eight on the knobs.
     text(718, 56, first ? "9-16" : "1-8", F_LABEL, WHITE, RIGHT, 0);
     for (int k = 0; k < 16; k++)
         fill(730 + k * 13 + (k > 7 ? 4 : 0), 45, 10, 12, k == now ? PLAYHEAD : is_set(S_STEP + k) ? STEP_ON : FOCUS);
-    frame(first ? 834 : 726, 41, 109, 20, SELECT);
+    frame(first ? 834 : 726, 41, 109, 20, OUTLINE);
     knobs();
 }
 
@@ -846,6 +881,7 @@ static void page_popup(void) {
     fill(8, 38, 944, 166, PANEL);
     fill(8, 38, 944, 28, HEADER);
     box(8, 38, 944, 166, NONE, OUTLINE, 0, 1);
+    encoder_frame(6, 36, 948, 170);
     if (is_set(S_CORRECT)) {
         icon(I_CLOCK, 20, 43, WHITE);
         text(48, 59, text_of(S_POPUP), F_VALUE_S, WHITE, LEFT, 420);
@@ -904,7 +940,8 @@ static void choices(void) {
         int x = 496 + i % per_row * (w + 8), y = many ? 76 + i / per_row * 38 : 84;
         if (i == now) tile(x, y, w, h, SELECT);
         else frame(x, y, w, h, OUTLINE);
-        if (i == pick) box(x - 3, y - 3, w + 6, h + 6, NONE, ACCENT, 4, 2);
+        if (i == pick) box(x - 3, y - 3, w + 6, h + 6, NONE, OUTLINE, 4, 2);
+        if (i == pick) encoder_frame(x - 3, y - 3, w + 6, h + 6);
         text(x + w / 2, y + h / 2 + 6, text_of(S_CHOICE + i), F_KEY, i == now ? ON_SELECT : i == pick ? WHITE : MID, CENTER, w - 8);
     }
     if (many) return;                        // no room left for the explanation
@@ -932,7 +969,8 @@ static void page_setup(void) {
     text(14, 57, text_of(S_TITLE), F_VALUE_S, color != NONE ? ink(color) : WHITE, LEFT, 450);
     for (int i = 0; i < OPTIONS && is_set(S_OPTION + i); i++) {
         int y = 74 + i * 38, marked = i == row;
-        if (marked) box(6, y, 466, 34, FOCUS, picking ? OUTLINE : ACCENT, 3, 1);
+        if (marked) box(6, y, 466, 34, FOCUS, OUTLINE, 4, 1);
+        if (marked && !picking) encoder_frame(6, y, 466, 34);
         text(20, y + 23, text_of(S_OPTION + i), F_VALUE_S, marked ? WHITE : MID, LEFT, 250);
         text(458, y + 23, text_of(S_OPTION_VALUE + i), F_VALUE_S, marked ? WHITE : LABEL, RIGHT, 180);
     }
@@ -952,13 +990,13 @@ static void page_setup(void) {
 #define FX_SLOTS 4
 #define FX_W 240
 static void effect_card(int i) {
-    int x = i * FX_W, marked = number_of(S_FX_SLOT) == i, used = is_set(S_FX_NAME + i);
+    int x = i * FX_W, marked = is_set(S_ENCODER) && number_of(S_FX_SLOT) == i, used = is_set(S_FX_NAME + i);
     int active = strcmp(text_of(S_FX_ON + i), "0") != 0 && strcmp(text_of(S_FX_ALL), "0") != 0;
     if (x >= clip.x1 || x + FX_W <= clip.x0) return;
     fill(x + 1, TRACK_Y, FX_W - 2, SCREEN_H - TRACK_Y, PAGE);
-    if (marked) box(x + 2, TRACK_Y + 1, FX_W - 4, SCREEN_H - TRACK_Y - 2, NONE, ACCENT, 3, 1);
+    if (marked) encoder_frame(x + 1, TRACK_Y, FX_W - 2, SCREEN_H - TRACK_Y);
     char number[2] = {(char)('1' + i), 0};
-    text(x + 12, 132, number, F_TRACK, marked ? ACCENT : DISABLED, LEFT, 0);
+    text(x + 12, 132, number, F_TRACK, marked ? WHITE : DISABLED, LEFT, 0);
     if (strcmp(text_of(S_FX_NAME + i), " ") == 0) return;        // not known yet
     text(x + 32, 132, used ? text_of(S_FX_NAME + i) : "No effect", F_TRACK, used && active ? WHITE : DISABLED, LEFT, 198);
     if (!used) {
@@ -1011,6 +1049,7 @@ static void page_effects(void) {
         fill(0, TRACK_Y, SCREEN_W - 2, SCREEN_H - TRACK_Y, PAGE);
         fill(SCREEN_W + 2, TRACK_Y, SCREEN_W - 2, SCREEN_H - TRACK_Y, PAGE);
         text(SCREEN_W / 2, 190, "This track has no effects.", F_VALUE_S, LABEL, CENTER, 0);
+        encoder_frame(1, TRACK_Y, SCREEN_W - 2, SCREEN_H - TRACK_Y);
     }
 }
 
@@ -1045,7 +1084,8 @@ static void page_fxlist(void) {
     for (int i = 0; i < FX_ROWS; i++) {
         int y = 72 + i * 28, marked = i == row;
         if (!is_set(S_FX_LIST + i)) continue;
-        if (marked) box(6, y, 458, 27, FOCUS, inside && !racks ? OUTLINE : ACCENT, 3, 1);
+        if (marked) box(6, y, 458, 27, FOCUS, OUTLINE, 4, 1);
+        if (marked && (racks || !inside)) encoder_frame(6, y, 458, 27);
         text(20, y + 19, text_of(S_FX_LIST + i), F_VALUE_S, marked ? WHITE : MID, LEFT, 420);
     }
     int top = 0, height = 0;
@@ -1069,7 +1109,8 @@ static void page_fxlist(void) {
         for (int i = 0; i < FX_ITEMS; i++) {
             int y = 72 + i * 27, marked = i == number_of(S_FX_PICK);
             if (!is_set(S_FX_ITEM + i)) continue;
-            if (marked) box(488, y, 456, 26, inside ? FOCUS : NONE, inside ? ACCENT : OUTLINE, 3, 1);
+            if (marked) box(488, y, 456, 26, inside ? FOCUS : NONE, OUTLINE, 4, 1);
+            if (marked && inside) encoder_frame(488, y, 456, 26);
             text(502, y + 18, text_of(S_FX_ITEM + i), F_VALUE_S, marked ? WHITE : LABEL, LEFT, 420);
         }
         if (!is_set(S_FX_ITEM)) text(502, 90, "No presets", F_VALUE_S, DISABLED, LEFT, 0);
@@ -1135,6 +1176,18 @@ void screens_redraw_all(void) {
 // working out: only what changes while playing or turning a knob matters.
 static void mark_slot(int slot) {
     int column = -1;
+    if (slot == S_ENCODER) {
+        for (int i = 0; i < COLUMNS && page_is("mixer"); i++)
+            if (flag(i, 'c')) mark(i * COLUMN, BODY_Y, COLUMN, SCREEN_H - BODY_Y);
+        if (page_is("track")) mark(0, BODY_Y, 206, 68);
+        else if (page_is("steps")) mark(0, BODY_Y, STEP_X - 2, 30);
+        else if (page_is("clips")) mark(0, KEY_H, CANVAS_W, KNOB_Y - KEY_H);
+        else if (!page_is("mixer") && !page_is("qlinks") && !page_is("perform") && !page_is("idle")) mark(0, BODY_Y, CANVAS_W, SCREEN_H - BODY_Y);
+    }
+    if (slot == S_ENCODER || slot == S_TOUCH || within(slot, S_JOB, 4)) {
+        mark(SCREEN_W, KNOB_Y, SCREEN_W, SCREEN_H - KNOB_Y);
+        return;
+    }
     if (within(slot, S_TRACK_NAME, COLUMNS - 1) && !page_is("idle"))
         mark((slot - S_TRACK_NAME + 1) * COLUMN, 0, COLUMN, KEY_H);        // the next one may offer to add a track
     if (within(slot, S_TRACK_NAME, 6 * COLUMNS)) column = (slot - S_TRACK_NAME) % COLUMNS;
@@ -1271,6 +1324,7 @@ int screens_draw(uint16_t picture[SCREEN_H][CANVAS_W]) {
         fill(0, 0, CANVAS_W, SCREEN_H, BLACK);
         for (size_t k = 0; k < sizeof pages / sizeof pages[0]; k++)
             if (page_is(pages[k].name)) pages[k].draw();
+        if (encoder_told()) encoder_jobs();
         for (int y = clip.y0; y < clip.y1; y++)
             for (int x = clip.x0; x < clip.x1; x++) picture[y][x] = to_565(canvas[y][x]);
     }

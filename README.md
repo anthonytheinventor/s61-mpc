@@ -11,7 +11,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 - **The two screens** show your tracks, clips, steps, mixer, and knobs, and say what the MPC is doing.
 - **Knobs** drive all 16 Q-Links, an eight-track mixer, a page with every mixer setting of the current track, a page for its four effects, and a page of track and sequencer controls. They turn endlessly.
 - **F1–F8** select, arm, mute, and solo tracks, launch clips, and switch steps.
-- **The 4-D encoder** works as the MPC's data wheel and cursor keys, and runs the mixer, the effects, and Clip Launch.
+- **The 4-D encoder** picks tracks, clips, effects, and options on the S61, and works as the MPC's data wheel and cursor keys. A white frame on the screens and the lights around the encoder show which of the two it does.
 - **The touch strip** rolls drums, acts as a fader, and moves through the sequence.
 - **The key lights** show the scale and the notes that sound on the current track.
 - **The button lights** follow the MPC.
@@ -133,16 +133,24 @@ Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous s
 
 ### 4-D encoder
 
-| Where | Turn | Push | Tilt |
-| --- | --- | --- | --- |
-| Most pages | Data wheel | Data wheel push | Cursor keys |
-| Mixer page | Select a track | Knobs back to Volume | Up and down pick what the knobs move, left and right go to the 8 tracks before or after |
-| Clip Launch | Pick a row | Launch the row | Up and down pick what the knobs move, left and right select a track |
-| Step Sequencer | Pick a pad | Data wheel push | Left and right pick the bar |
-| Effects page | Pick a slot | Open the list of effects | Cursor keys |
-| Setup | Pick an option | Change it | |
+The encoder works either the S61's screens or the MPC:
 
-On the Mixer and Effects pages, hold **Shift** to use the encoder as the data wheel. In Clip Launch, **Shift** and a push stop all clips.
+- **White frame, white lights:** it moves the frame. A bright light marks a direction you can tilt, and a dim one does nothing.
+- **No frame, red lights:** it is the MPC's data wheel, and a tilt moves the cursor.
+
+Rest a finger on the encoder, and the right screen tells what turn, push, and tilt do. Hold **Shift** to work the MPC from any page.
+
+| Where | Turn | Push | Tilt up / down | Tilt left / right |
+| --- | --- | --- | --- | --- |
+| Track page | Select a track | | | The 8 tracks before or after |
+| Effects page | Pick a slot | Open the list of effects | | Select a track |
+| Mixer page | Select a track | Knobs back to Volume | Pick what the knobs move | The 8 tracks before or after |
+| Clip Launch | Pick a row | Launch the row | Pick what the knobs move | Select a track |
+| Step Sequencer | Pick a pad | Data wheel push | Cursor keys | Pick the bar |
+| Setup | Pick an option | Change it | Pick an option | Switch tabs |
+| Everywhere else | Data wheel | Data wheel push | Cursor keys | Cursor keys |
+
+On the Track and Effects pages the encoder works the S61 while the MPC shows its Main page or its Track Mixer. When you open another screen there, such as the Browser, the encoder goes to the MPC. In Clip Launch, **Shift** and a push stop all clips.
 
 ### Touch strip
 

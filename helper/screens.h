@@ -108,7 +108,12 @@ enum {
     S_FX_NOTE = 362,
     S_FX_ITEM = 363,                         /* 6 * a line on it */
     S_FX_PICK = 369,                         /* 0-5 = the one marked, or -1 */
-    SLOT_COUNT = 370
+    S_ENCODER = 370,                         /* 1 = the encoder works this page, which frames where in white;
+                                                empty = it works the MPC */
+    S_TOUCH = 371,                           /* 1 = a finger rests on the encoder */
+    S_JOB = 372,                             /* 4 * what it does then: turned, pushed, tilted up or down,
+                                                tilted left or right; empty = nothing */
+    SLOT_COUNT = 376
 };
 #define SLOT_SIZE 48
 #define METER_H 96                           /* the height of the faders and meters */

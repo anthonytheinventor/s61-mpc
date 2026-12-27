@@ -285,6 +285,35 @@ int main(int argc, char **argv) {
     }
     bad += expect("every page tells of a recording, with a message beside it", kept);
 
+    // The encoder: a white frame where it is, none while it works the MPC, and what it does under a finger.
+    static const struct { const char *page; int x, y; } frames[] = {
+        {"mixer", 2 * COLUMN + 60, STRIP_Y - 1}, {"track", 100, 38}, {"effects", FX_W + 60, TRACK_Y}, {"clips", 700, BODY_Y + CLIP_H - 2},
+        {"steps", 50, 39}, {"setup", 200, 74}, {"fxlist", 200, 72}, {"popup", 400, 36},
+    };
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_TRACK_NAME + 2, "Keys");
+    set(S_TRACK_FLAGS + 2, "c");
+    set(S_FX_SLOT, "1");
+    set(S_ROW, "1");
+    set(S_OPTION, "Monitor");
+    set(S_FX_LIST, "None");
+    int framed = 1, told = 1;
+    for (size_t p = 0; p < sizeof frames / sizeof frames[0]; p++) {
+        int silent = strcmp(frames[p].page, "setup") == 0 || strcmp(frames[p].page, "fxlist") == 0;      // they tell it themselves
+        set(S_PAGE, frames[p].page);
+        for (int round = 0; round < 6; round++) {
+            int here = round % 2, finger = round / 2 % 2;
+            set(S_ENCODER, here ? "1" : "");
+            set(S_TOUCH, finger ? "1" : "");
+            screens_draw(picture);
+            framed = framed && (picture[frames[p].y][frames[p].x] == to_565(WHITE)) == here;
+            uint16_t line = picture[KNOB_Y + 1][940], tag = picture[KNOB_Y + 22][500];
+            told = told && (line == tag && line == to_565(here ? WHITE : ACCENT)) == (finger && !(here && silent));
+        }
+    }
+    bad += expect("a white frame shows where the encoder is, and only then", framed);
+    bad += expect("under a finger the screens tell what it works", told);
+
     // Meters: moving all of them sends little, so that they can run beside everything else.
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
     set(S_PAGE, "mixer");
