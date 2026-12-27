@@ -1,0 +1,38 @@
+// The effects of the current track: reads them from the file the MPC saves them to, writes one with a
+// change for the MPC to load, and keeps the lists of effects, presets and racks. See effects.c.
+
+#ifndef EFFECTS_H
+#define EFFECTS_H
+
+int effects_start(void);                     /* once, at the start; 0 if it failed */
+
+// A command from the script: a letter and its values, each 64 + a number from -32 to 63.
+//   N        the MPC has saved the current track's effects to now.xfx: show them
+//            (each now.xfx is read once and then deleted, so an old one never counts as a new one)
+//   X        another track, whose effects are not known yet: show nothing
+//   K s n    show the preset n places further for the effect in slot s
+//   O s      open the list for slot s
+//   T n      move n places in the list
+//   F n      the list's type n, 0-7
+//   R, L     go into the marked entry, or back out
+//   P        choose the marked entry
+//   G n      now.xfx is up to date: make the change, 1 = the one chosen in the list, 0 = the knobs'
+//   C        the list is closed
+void effects_command(const unsigned char *bytes, unsigned n);
+
+// Answers for the script, sent as CC 112.
+enum {
+    EFFECTS_LOAD = 1,                        /* next.xfx is ready, load it */
+    EFFECTS_SAVE = 2,                        /* save the effects, then send G */
+    EFFECTS_CLOSED = 3,                      /* the list was left with nothing chosen */
+    EFFECTS_CHANGED = 4,                     /* they are not what they were: save them, then send N */
+    EFFECTS_FAILED = 5,
+    EFFECTS_OPENED = 6,                      /* P opened a folder, or there is nothing to choose */
+    EFFECTS_UNREAD = 7,                      /* there is no now.xfx to show */
+    EFFECTS_SHOWN = 16,                      /* + 1, 2, 4 and 8 for the slots that have an effect */
+    EFFECTS_GROUP = 32                       /* + the type that the list shows */
+};
+int effects_fd(void);                        /* readable while there is an answer, or -1 */
+int effects_answer(void);                    /* the next one, or 0 */
+
+#endif

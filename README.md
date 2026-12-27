@@ -2,16 +2,16 @@
 
 Use a Native Instruments Komplete Kontrol S61 MK2 as a full controller for a standalone Akai MPC, with both of its color screens.
 
-![The S61's two screens in Clip Launch, on the Mixer page, on the Perform page, and with the Shift legend](docs/s61-screens.png)
+![The S61's two screens in Clip Launch, on the Mixer, Track, and Effects pages, in the list of effects, on the Perform page, and with the Shift legend](docs/s61-screens.png)
 
 ## What it does
 
 The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds everything else:
 
 - **The two screens** show your tracks, clips, steps, mixer, and knobs, and say what the MPC is doing.
-- **Knobs** drive all 16 Q-Links, a mixer with volume, pan, and four sends, and a page of track and sequencer controls. They turn endlessly.
+- **Knobs** drive all 16 Q-Links, an eight-track mixer, a page with every mixer setting of the current track, a page for its four effects, and a page of track and sequencer controls. They turn endlessly.
 - **F1–F8** select, arm, mute, and solo tracks, launch clips, and switch steps.
-- **The 4-D encoder** works as the MPC's data wheel and cursor keys, and runs the mixer and Clip Launch.
+- **The 4-D encoder** works as the MPC's data wheel and cursor keys, and runs the mixer, the effects, and Clip Launch.
 - **The touch strip** rolls drums, acts as a fader, and moves through the sequence.
 - **The key lights** show the scale and the notes that sound on the current track.
 - **The button lights** follow the MPC.
@@ -47,18 +47,43 @@ Switch pages with the **Page** buttons.
 | --- | --- | --- | --- |
 | 1 | Q-Links | Bank 1, top to bottom | Bank 2, top to bottom |
 | 2 | Q-Links | Bank 3, top to bottom | Bank 4, top to bottom |
-| 3 | Mixer | Volume, Pan, or Send 1–4 of tracks 1–4 | The same for tracks 5–8 |
-| 4 | Perform | Track, Preset, Volume, Pan | Send 1, Send 2, Swing, Bar |
+| 3 | Track | Preset, Volume, Pan, Monitor | Send 1–4 |
+| 4 | Effects | Effects 1 and 2: preset, on or off | Effects 3 and 4: preset, on or off |
+| 5 | Perform | Track, Preset, Volume, Pan | Send 1, Send 2, Swing, Bar |
+
+The Track page shows the current track, with a live meter while the MPC shows its Main page or its Track Mixer.
 
 In Clip Launch the knobs work as on the Mixer page. In the Step Sequencer they set the velocities of eight steps. Hold **Shift** to move a value in small steps.
 
+### Effects
+
+Page 4 shows the four effects of the current track. That can be a return, a submix, or an output, too. The first knob of each pair picks a preset, which loads when you stop turning. The second knob switches the effect on or off.
+
+While the MPC shows its Main page or its Track Mixer, turn the encoder to pick a slot, and push it to open the list of effects:
+
+| Control | Action |
+| --- | --- |
+| F1–F6 | The MPC's types of effects |
+| F7 | Your own VST effects |
+| F8 | Racks: ready-made sets of four effects |
+| Turn | Move through the list. Tilt up or down to move faster |
+| Push | Load the marked effect or rack, or open a folder of racks |
+| Tilt right | Pick a preset before you load the effect |
+| Tilt left | Go back, or close the list |
+
+**None**, at the top of each type, empties the slot. A rack replaces all four effects. Press **Undo** to bring the old ones back. If slot 1 was empty, the MPC's Undo loses or moves the others, so load them again from the list.
+
+The MPC loads all four effects of the track again for each change, so make big changes while the track is quiet. It shows a Progress window for a moment when the page reads or loads effects.
+
 ### Mixer
 
-The Mixer page shows the group of eight tracks that holds the current track. Tilt the encoder up or down to choose what the knobs move: Volume, Pan, or Send 1–4. The Send rows show all four sends of each track.
+Press **Mixer** to open the MPC's Track Mixer and the Mixer page together. Press it again to go back. A **Page** button leaves the Mixer page while the Track Mixer stays open.
+
+The Mixer page shows the group of eight tracks that holds the current track. Tilt the encoder up or down to choose what the knobs move: Volume, Pan, Monitor, or Send 1–4. The Send rows show all four sends of each track. Monitor goes through Off, In, Auto, and Merge. Set it on the MPC for audio tracks, where scripts have no access to it.
 
 After the last tracks come two more groups: Returns 1–4 with the first four outputs, and the submixes. Go there with the encoder, or with **Shift** + **Page**. F1–F8 select them, and mute and record arm work as on tracks.
 
-Tracks have live meters while the MPC shows the Volume tab of its Track Mixer or its Main page.
+Tracks have live meters while the MPC shows the Volume tab of its Track Mixer.
 
 ### F1–F8
 
@@ -114,9 +139,10 @@ Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous s
 | Mixer page | Select a track | Knobs back to Volume | Up and down pick what the knobs move, left and right go to the 8 tracks before or after |
 | Clip Launch | Pick a row | Launch the row | Up and down pick what the knobs move, left and right select a track |
 | Step Sequencer | Pick a pad | Data wheel push | Left and right pick the bar |
+| Effects page | Pick a slot | Open the list of effects | Cursor keys |
 | Setup | Pick an option | Change it | |
 
-The encoder runs the Mixer page while the MPC shows its Track Mixer or Main page. Hold **Shift** to use it as the data wheel there. In Clip Launch, **Shift** and a push stop all clips.
+On the Mixer and Effects pages, hold **Shift** to use the encoder as the data wheel. In Clip Launch, **Shift** and a push stop all clips.
 
 ### Touch strip
 
@@ -146,7 +172,7 @@ Press **Setup**. F1–F7 pick a tab, and the encoder picks and changes an option
 | Knobs | Speed, and the page that comes up first |
 | Strip | Roll, Fader, or Off, for drum tracks and for other tracks |
 | Lights | What the keys show, and how bright the keys and buttons are |
-| Screens | When the idle screen comes up, and whether the Mixer page follows the MPC |
+| Screens | When the idle screen comes up, and whether the Mixer page opens with the Track Mixer |
 
 ## How it works
 
@@ -160,6 +186,7 @@ The S61 talks over USB in several ways. Its MIDI port carries the keys, wheels, 
 | `helper/screens.c` | Draws the pages. `screens.h` lists every text they use. |
 | `helper/display.c` | Sends the pages to the S61's screens, only the parts that changed. |
 | `helper/meters.c`, `levels.c` | Read the levels from the meters the MPC draws on its own display. |
+| `helper/effects.c` | Reads and changes the files that the MPC saves a track's effects to, and lists effects, presets, and racks. |
 | `helper/s61launch.c` | A tiny shared library that starts the helper as a separate process. |
 
 The helper comes in two builds: `libs61launch.so` and `s61helper` for 32-bit MPCs, and `libs61launch64.so` and `s61helper64` for 64-bit MPCs. The MPC loads whichever matches it.

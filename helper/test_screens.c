@@ -94,18 +94,20 @@ static int expect(const char *name, int ok) {
 
 static void random_text(int slot) {
     static const char *const samples[] = {"", "Écho: Mute on", "Å: Solo", "0", "1", "2", "5", "7", "128.00", "1 2 03", "12 4 95", "cmsaq", "c", "500", "b250",
-        "1000", "-50", "50", "On", "A name that is much too long for its place", "ff0000", "00aaff", "\xE9t\xE9", "9", "1/16T",
+        "1000", "-50", "50", "On", "A name that is much too long for its place", "ff0000", "00aaff", "\xE9t\xE9", "9", "1/16T", "Audio",
         "40 96", "96 1", "r00aaffClip", "pff0000Beat", "q5200ffStabs", "off4400Take", "ff00ff 3 Rhodes", "-999999", "x"};
     static const char *const words[] = {"IN", "AUTO", "OFF", "RECORD ARM", "Monitor", "Always on: you hear what you play or sing."};
     static const char *const states[] = {"---", "R--", "ow-", "--t", "rwtGRID VIEW", "Owt", "-w-BROWSER", "", "R"};
-    static const char *const rows[] = {"0", "1", "2", "3", "4", "5", ""}, *const sends[] = {"", "0 -INF dB", "501 -6.00dB", "1000 0.00dB", "9999 x"};
+    static const char *const rows[] = {"0", "1", "2", "3", "4", "5", "6", ""}, *const sends[] = {"", "0 -INF dB", "501 -6.00dB", "1000 0.00dB", "9999 x"};
+    static const char *const lists[] = {"", "0", "1", "2", "3", "7", "-1", "presets", "rack", "folder", "none", "AIR Non-Lin Reverb", "44 PRESETS", "10 60"};
     static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
     if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
     else if (slot == S_POSITION) set(slot, positions[(size_t)rand() % (sizeof positions / sizeof positions[0])]);
     else if (within(slot, S_LEGEND, 36) && rand() % 4) set(slot, rand() % 2 ? "QUANTIZE|Timing Correct" : "|");
-    else if (slot == S_KNOB_ROW) set(slot, rows[rand() % 7]);
+    else if (slot == S_KNOB_ROW) set(slot, rows[rand() % 8]);
     else if (within(slot, S_SEND, 4 * COLUMNS)) set(slot, sends[rand() % 5]);
     else if (slot == S_FIRST_TRACK && rand() % 2) set(slot, rand() % 2 ? "0" : "9");
+    else if (slot >= S_FX_NAME && rand() % 2) set(slot, lists[(size_t)rand() % (sizeof lists / sizeof lists[0])]);
     else if (slot >= S_MONITOR && rand() % 2) set(slot, words[(size_t)rand() % (sizeof words / sizeof words[0])]);
     else set(slot, samples[(size_t)rand() % (sizeof samples / sizeof samples[0])]);
 }
@@ -164,11 +166,12 @@ int main(int argc, char **argv) {
     bad += expect("only the first empty track offers to add one", hint > 60 && other == 0);
 
     // The rows of the Mixer page: a send that is not marked does not show in the big value, a track
-    // without sends or pan shows none, and returns have no solo.
+    // without sends, pan or Monitor shows none, and returns have no solo.
     set(S_TRACK_COLOR, "00aaff");
     set(S_TRACK_NAME + 1, "MIDI");
     set(S_FIRST_TRACK, "1");
     set(S_TRACK_PAN, "-20");
+    set(S_MONITOR, "AUTO");
     for (int send = 0; send < 4; send++) set(S_SEND + send * COLUMNS, send == 1 ? "501 -6.00dB" : "0 -INF dB");
     static uint16_t rows[KNOB_ROWS][SCREEN_H][CANVAS_W];
     int differ = 1, bare = 1;
@@ -180,14 +183,86 @@ int main(int argc, char **argv) {
         memcpy(rows[row], picture, sizeof picture);
         for (int before = 0; before < row; before++) differ = differ && memcmp(rows[row], rows[before], sizeof picture) != 0;
         for (int y = 79; row > 0 && y < SCREEN_H; y++)
-            for (int x = COLUMN + 4; x < 2 * COLUMN - 4; x++) bare = bare && (row == 1 && y > 104 && y < 214 ? 1 : picture[y][x] == to_565(PAGE));
+            for (int x = COLUMN + 4; x < 2 * COLUMN - 4; x++) bare = bare && (row < FIRST_SEND_ROW && y > 104 && y < 214 ? 1 : picture[y][x] == to_565(PAGE));
     }
     bad += expect("every row of the Mixer page looks different", differ);
-    bad += expect("a track without pan and sends shows none", bare);
+    bad += expect("a track without pan, Monitor and sends shows none", bare);
+    // Each state of Monitor, on both rows that show it, drawn alone.
+    static const char *const states[] = {"OFF", "AUTO", "IN", "MERGE", "", "MERGE"};
+    int alone = 1, lit = 1;
+    for (int row = 0; row <= MONITOR_ROW; row += MONITOR_ROW) {
+        set(S_KNOB_ROW, row ? "2" : "0");
+        screens_draw(picture);
+        for (size_t k = 0; k < sizeof states / sizeof states[0]; k++) {
+            set(S_MONITOR, states[k]);
+            screens_draw(picture);
+            screens_redraw_all();
+            screens_draw(whole);
+            alone = alone && memcmp(whole, picture, sizeof whole) == 0;
+            int y = row ? 243 : MONITOR_Y + 1, heard = strcmp(states[k], "IN") == 0 || strcmp(states[k], "MERGE") == 0;
+            lit = lit && (picture[y][28] == to_565(SELECT)) == heard;
+        }
+    }
+    bad += expect("a change of Monitor alone is drawn whole", alone);
+    bad += expect("In and Merge are lit, the other states are not", lit);
     int solo_before = picture[65][48] != to_565(PAGE);
     set(S_FIRST_TRACK, "0");
     good = good && update();
     bad += expect("returns have no solo button", good && solo_before && picture[65][48] == to_565(PAGE));
+
+    // The Track page: every knob's value shows, moving one draws only its column, and the meter is that of
+    // the current track.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "track");
+    for (int i = 0; i < COLUMNS; i++) set(S_TRACK_NAME + i, "Track");
+    set(S_TRACK_FLAGS + 5, "c");
+    set(S_COLOR, "00aaff");
+    set(S_PRESET_NUMBER, "3");
+    static const char *const names[] = {"PRESET", "VOLUME", "PAN", "MONITOR", "SEND 1", "SEND 2", "SEND 3", "SEND 4"};
+    static const char *const values[2][8] = {{"003", "0.00dB", "C", "OFF", "0.00dB", "0.00dB", "0.00dB", "0.00dB"},
+                                             {"004", "+6.00dB", "+50", "AUTO", "-INF dB", "-INF dB", "-INF dB", "-INF dB"}};
+    static const char *const bars[2][8] = {{"", "708", "b500", "", "1000", "1000", "1000", "1000"}, {"", "1000", "b1000", "", "0", "0", "0", "0"}};
+    for (int i = 0; i < COLUMNS; i++) set(S_KNOB_NAME + i, names[i]), set(S_KNOB_VALUE + i, values[0][i]), set(S_KNOB_BAR + i, bars[0][i]);
+    good = good && update();
+    int columns = 1, pictures = 1, complete = 1;
+    for (int i = 0; i < COLUMNS; i++) {
+        memcpy(whole, picture, sizeof whole);
+        set(S_KNOB_VALUE + i, values[1][i]);
+        set(S_KNOB_BAR + i, bars[1][i]);
+        good = good && update();
+        int graphic = 0;
+        for (int y = 0; y < SCREEN_H; y++)
+            for (int x = 0; x < CANVAS_W; x++)
+                if (whole[y][x] != picture[y][x]) {
+                    columns = columns && x / COLUMN == i && y >= TRACK_Y;
+                    graphic += y < 212;
+                }
+        pictures = pictures && (graphic > 60 || i == PRESET_KNOB);
+        for (int back = 1; back >= 0; back--) {
+            memcpy(whole, picture, sizeof whole);
+            screens_redraw_all();
+            screens_draw(picture);
+            complete = complete && memcmp(whole, picture, sizeof whole) == 0;
+            set(S_KNOB_BAR + i, bars[!back][i]);
+            good = good && update();
+        }
+    }
+    bad += expect("moving it draws all that changes", complete);
+    int before_list = picture[111 + 2 * 19 + 2][8] == to_565(SELECT);
+    memcpy(whole, picture, sizeof whole);
+    set(S_PRESET_LIST + 1, "Glass Bells");
+    good = good && update();
+    bad += expect("the presets are listed there, the current one marked", before_list && memcmp(whole, picture, sizeof whole) != 0);
+    bad += expect("a knob on the Track page changes its own column", columns);
+    bad += expect("and the picture there, not only the text", pictures);
+    int bar = 0, others = 0;
+    for (int i = 0; i < COLUMNS; i++) {
+        set(S_LEVEL + i, "90 90");
+        good = good && update();
+        *(i == 5 ? &bar : &others) += picture[FADER_BOTTOM - 30][COLUMN + 42] == to_565(0x00AAFF);
+        set(S_LEVEL + i, "");
+    }
+    bad += expect("the meter there is the current track's", good && bar == 1 && others == 0);
 
     // The status line: recording is never pushed out by a message.
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");

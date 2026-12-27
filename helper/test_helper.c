@@ -476,7 +476,7 @@ static int check_screens(void) {
     read_seq(-1);
     usleep(80000);
     bad += expect("a length no text can have is ignored", transfers == before);
-    // Meters: only on the Mixer page, and never on tracks they were not read for.
+    // Meters: only on the Mixer and Track pages, and never on tracks they were not read for.
     struct mixer_view view, other;
     int levels[9][2] = {{10, 20}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {5, 6}};
     bad += expect("no meters on another page", !display_mixer(&view));
@@ -497,6 +497,10 @@ static int check_screens(void) {
     bad += expect("levels read for other tracks are dropped", !texts[S_LEVEL][0]);
     display_mixer(&other);
     display_levels(&other, (const int (*)[2])levels);
+    display_set(S_PAGE, "track", 5);
+    bad += expect("the Track page has meters too, and starts without any", display_mixer(&other) && other.current == 2 && !texts[S_LEVEL][0]);
+    display_levels(&other, (const int (*)[2])levels);
+    bad += expect("they are shown there", strcmp(texts[S_LEVEL], "10 20") == 0);
     display_set(S_METERS, "", 0);
     bad += expect("the MPC shows another page: no meters", !texts[S_LEVEL][0] && !display_mixer(&other));
     set_text(S_LEVEL, "9 9", 3);
@@ -505,6 +509,20 @@ static int check_screens(void) {
     bad += expect("plugged in again: no levels from before", !texts[S_LEVEL][0]);
     display_set(S_LEVEL, "1 1", 3);
     bad += expect("the script cannot set levels", !texts[S_LEVEL][0]);
+    int reached = 1;
+    for (unsigned slot = 1; slot < SLOT_COUNT + 9; slot++) {
+        display_set(slot, "7", 1);
+        if (slot < SLOT_COUNT) reached = reached && (strcmp(texts[slot], "7") == 0) == (slot < S_LEVEL || slot > S_OUT_LEVEL);
+        if (slot != S_PAGE && slot != S_METERS) display_set(slot, "", 0);
+    }
+    display_set(S_METERS, "", 0);
+    bad += expect("every other text reaches the screens", reached);
+    unlink("/tmp/s61fx/now.xfx");
+    int started = effects_start(), answer = 0;
+    queue_sysex("\xF0\x7D" "S61\x07N@@\xF7", 10);
+    read_seq(-1);
+    for (int i = 0; i < 100 && !answer; i++) { usleep(20000); answer = effects_answer(); }
+    bad += expect("the Effects page's commands are carried out and its texts are there", started && answer == EFFECTS_UNREAD && strcmp(texts[S_FX_NAME], " ") == 0);
     display_set(S_PAGE, "qlinks", 6);
     usleep(100000);
     before = transfers;

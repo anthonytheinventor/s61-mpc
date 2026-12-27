@@ -229,7 +229,8 @@ static void forget_levels(void) {
 }
 
 void display_set(unsigned slot, const char *text, unsigned length) {
-    if (slot >= S_LEVEL) return;             // the levels do not come from the script
+    // The levels do not come from the script.
+    if (slot >= SLOT_COUNT || (slot >= S_LEVEL && slot <= S_OUT_LEVEL)) return;
     if (length >= SLOT_SIZE) length = SLOT_SIZE - 1;
     pthread_mutex_lock(&lock);
     // Levels that belong to other tracks go away at once.
@@ -241,7 +242,8 @@ void display_set(unsigned slot, const char *text, unsigned length) {
 // With the lock held.
 static int look_at_mixer(struct mixer_view *view) {
     memset(view, 0, sizeof *view);
-    if (!connected || gave_up || strcmp(texts[S_PAGE], "mixer") != 0 || !texts[S_METERS][0]) return 0;
+    int with_meters = strcmp(texts[S_PAGE], "mixer") == 0 || strcmp(texts[S_PAGE], "track") == 0;
+    if (!connected || gave_up || !with_meters || !texts[S_METERS][0]) return 0;
     snprintf(view->source, sizeof view->source, "%.7s", texts[S_METERS]);
     view->first = atoi(texts[S_FIRST_TRACK]);
     view->current = -1;

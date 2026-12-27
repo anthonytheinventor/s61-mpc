@@ -8,13 +8,16 @@
 -- into MIDI on a port called "S61 Controls". kompleteKontrolS61Controls.lua handles that port and
 -- calls the functions here for the knobs and the page buttons.
 --
--- The knobs have 4 pages, switched with the two page buttons:
+-- The knobs have 5 pages, switched with the two page buttons:
 --   page 1: Q-Link banks 1 and 2 (knobs 1-4 and 5-8)
 --   page 2: Q-Link banks 3 and 4
---   page 3: Mixer: the 8 tracks in the group of 8 that holds the current track (tracks 1-8, 9-16, ...).
---           After the last tracks come two more groups: returns 1-4 with the first 4 outputs, and
---           the submixes. The knobs move one row at a time: Volume, Pan or Send 1-4.
---   page 4: Perform: Track, Preset, Volume, Pan, Send 1, Send 2, Swing, Bar
+--   page 3: Track: Preset, Volume, Pan, Monitor and Send 1-4 of the current track
+--   page 4: Effects: the current track's four effects, two knobs each: preset, and on or off
+--   page 5: Perform: Track, Preset, Volume, Pan, Send 1, Send 2, Swing, Bar
+-- While the MPC shows its Track Mixer they work the Mixer page: the 8 tracks in the group of 8 that
+-- holds the current track (tracks 1-8, 9-16, ...). After the last tracks come two more groups: returns
+-- 1-4 with the first 4 outputs, and the submixes. The knobs move one row at a time: Volume, Pan,
+-- Monitor or Send 1-4. A page button goes back to the page that was there before.
 -- In Clip Launch they move the same row for the 8 tracks shown, and in the Step Sequencer the
 -- velocities of 8 steps. With Shift held they move values in small steps. Their speed and the page that comes up
 -- first are options (Setup, see kompleteKontrolS61Controls.lua).
@@ -35,37 +38,42 @@ local qlinkOrder = { 12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3 };
 local pageNames = {
     { "Page 1: Q-Links", "Banks 1 and 2" },
     { "Page 2: Q-Links", "Banks 3 and 4" },
-    { "Page 3: Mixer", "Volume, pan, sends" },
-    { "Page 4: Perform", "Current track" },
+    { "Page 3: Track", "Current track" },
+    { "Page 4: Effects", "Current track" },
+    { "Page 5: Perform", "Track, preset, swing, bar" },
 };
 
 -- A slot is a knob on a page: page 1 has slots 0-7, page 2 has 8-15, and so on.
-local mixerFirstSlot = 16;
+local trackPageFirstSlot = 16;             -- Preset, then the rows of the mixer in their order
 local groupSize = 8;
-local trackSlot = 24;
-local presetSlot = 25;
-local volumeSlot = 26;
-local panSlot = 27;
-local send1Slot = 28;
-local send2Slot = 29;
-local swingSlot = 30;
-local barSlot = 31;
-local stepFirstSlot = 32;                  -- 16 steps
-local mixerPage = 3;
+local effectsFirstSlot = 24;
+local trackSlot = 32;
+local presetSlot = 33;
+local volumeSlot = 34;
+local panSlot = 35;
+local send1Slot = 36;
+local send2Slot = 37;
+local swingSlot = 38;
+local barSlot = 39;
+local mixerFirstSlot = 40;
+local stepFirstSlot = 48;                  -- 16 steps
+local trackPage, mixerPage = 3, 6;         -- the Mixer page is not one of those that the page buttons switch
 
--- What the knobs move on the Mixer page and in Clip Launch, one row at a time.
+-- What the knobs move on the Mixer page and in Clip Launch, one row at a time. On the Track page each has
+-- a knob.
 local mixerRows = {
     { name = "Volume", property = "Volume" }, { name = "Pan", property = "Pan" },
+    { name = "Monitor" },                  -- no property: kompleteKontrolS61Controls.lua has it
     { name = "Send 1", property = "Send1" }, { name = "Send 2", property = "Send2" },
     { name = "Send 3", property = "Send3" }, { name = "Send 4", property = "Send4" },
 };
-local volumeRow, panRow, firstSendRow = 1, 2, 3;
+local volumeRow, panRow, monitorRow, firstSendRow = 1, 2, 3, 4;
 local rowOfSlot = { [volumeSlot] = volumeRow, [panSlot] = panRow, [send1Slot] = firstSendRow, [send2Slot] = firstSendRow + 1 };
 local withoutSends = { MIDI = true, CV = true, Send = true, Output = true };        -- "Send" is a return
 
 local faderStep = 1 / 127;                 -- volume, pan, send and swing change per click
 local fineSteps = 8;                       -- small steps in one normal step
-local clicksPerItem = 6;                   -- clicks to the next track, preset or bar
+local clicksPerItem = 6;                   -- clicks to the next track, preset, bar or Monitor state
 
 -- Q-Link targets that move in whole units, with their whole range.
 local qlinkRanges = {
@@ -103,8 +111,8 @@ end
 
 local loaded = false;
 local takenOver = false;                   -- the helper has the knobs
-local currentPage = 1;                     -- 1-4
-local pageBeforeMixer = nil;               -- while the Mixer page is there because of the Track Mixer
+local currentPage = 1;                     -- 1-5
+local mixerShown = false;                  -- the Mixer page is there instead, because of the Track Mixer
 local view = nil;                          -- "clips" or "steps" while such a screen has the knobs
 local stepPage = 0;                        -- 0 = steps 1-8, 1 = steps 9-16
 local fine = false;                        -- Shift is held
@@ -117,7 +125,7 @@ local followed = {};                       -- slot, or track and row on the Mixe
                                            -- has reached (see reachedValue)
 local settleFrom = nil;                    -- when a knob last moved a value, until it has settled
 local timerRunning = false;
-local clicksLeft = {};                     -- slot -> clicks not yet turned into a track, preset or bar
+local clicksLeft = {};                     -- slot, or track and name for Monitor -> clicks not yet used (see itemsFrom)
 local speed = 1;                           -- clicks that one click of a knob counts for
 local partsLeft = {};                      -- knob -> the part of a click not used yet, at half speed
 
@@ -126,7 +134,7 @@ local partsLeft = {};                      -- knob -> the part of a click not us
 local function resetState()
     takenOver = false;
     currentPage = 1;
-    pageBeforeMixer = nil;
+    mixerShown = false;
     view = nil;
     stepPage = 0;
     fine = false;
@@ -268,10 +276,11 @@ local function panText(pan)
     return amount == 0 and "C" or string.format("%+d", amount);
 end
 
--- The setting of a track that a row stands for, or nil if tracks of its type have none.
+-- The setting of a track that a row stands for, or nil if tracks of its type have none. Monitor is a
+-- list, not a setting like the others.
 local function settingOf(track, row)
     local kind = track.Type.value;
-    if row == panRow and kind == "CV" or row >= firstSendRow and withoutSends[kind] then
+    if row == monitorRow or row == panRow and kind == "CV" or row >= firstSendRow and withoutSends[kind] then
         return nil;
     end
     return track[mixerRows[row].property];
@@ -361,18 +370,7 @@ local function trackAt(index)
     return nil;
 end
 
-local function turnMixer(slot, clicks)
-    local column = slot - mixerFirstSlot;
-    local track, index = kompleteKontrolS61.GetStrip(column);
-    if track == nil then
-        announce("Mixer", kompleteKontrolS61.MastersShown() and "nothing here" or
-            "no track " .. kompleteKontrolS61.GetTrackGroup() + column + 1);
-        return;
-    end
-    moveSetting(index .. " " .. mixerRow, clicks, track, mixerRow);
-end
-
--- Whole tracks, presets or bars from clicks. A knob turned the other way starts again.
+-- Whole tracks, presets, bars or Monitor states from clicks. A knob turned the other way starts again.
 local function itemsFrom(slot, clicks)
     local left = clicksLeft[slot] or 0;
     if left * clicks < 0 then
@@ -384,12 +382,74 @@ local function itemsFrom(slot, clicks)
     return items;
 end
 
+local function turnMonitor(track, index, clicks)
+    local items = itemsFrom(index .. " " .. track.Name.value, clicks);
+    if items ~= 0 or not kompleteKontrolS61Controls.HasMonitor(track) then
+        kompleteKontrolS61Controls.StepMonitor(track, items);
+    end
+end
+
+local function turnPreset(clicks)
+    local current = mpc.tracks.currentTrack;
+    local items = itemsFrom("preset " .. current.Index.value, clicks);
+    if items == 0 then
+        return;
+    elseif current.Type.value ~= "Plugin" then
+        announce("Preset", "not a plugin track");
+        return;
+    end
+    for _ = 1, math.abs(items) do
+        if items > 0 then current.NextPluginPreset() else current.PrevPluginPreset() end
+    end
+    show(current.Name.value, current.PluginPresetName.value);
+end
+
+local function turnMixer(slot, clicks)
+    local column = slot - mixerFirstSlot;
+    local track, index = kompleteKontrolS61.GetStrip(column);
+    if track == nil then
+        announce("Mixer", kompleteKontrolS61.MastersShown() and "nothing here" or
+            "no track " .. kompleteKontrolS61.GetTrackGroup() + column + 1);
+        return;
+    end
+    if mixerRow == monitorRow then
+        turnMonitor(track, index, clicks);
+    else
+        moveSetting(index .. " " .. mixerRow, clicks, track, mixerRow);
+    end
+end
+
+local function turnTrackPage(slot, clicks)
+    local row = slot - trackPageFirstSlot;               -- 0 = Preset
+    local track = kompleteKontrolS61.CurrentTrack();
+    if row == 0 then
+        turnPreset(clicks);
+    elseif track == nil then
+        return;
+    elseif row == monitorRow then
+        turnMonitor(track, mpc.tracks.currentTrack.Index.value, clicks);
+    else
+        moveSetting(mpc.tracks.currentTrack.Index.value .. " " .. row, clicks, track, row);
+    end
+end
+
+-- Two knobs for each of the four effects. kompleteKontrolS61Controls.lua changes them.
+local function turnEffects(slot, clicks)
+    local items = itemsFrom("effects " .. mpc.tracks.currentTrack.Index.value .. " " .. slot, clicks);
+    if items ~= 0 then
+        local knob = slot - effectsFirstSlot;
+        kompleteKontrolS61Controls.TurnEffect(knob // 2, knob % 2 == 0, items);
+    end
+end
+
 local function turnPerform(slot, clicks)
     local current = mpc.tracks.currentTrack;
 
-    if slot == trackSlot or slot == presetSlot or slot == barSlot then
+    if slot == presetSlot then
+        turnPreset(clicks);
+    elseif slot == trackSlot or slot == barSlot then
         local items = itemsFrom(slot, clicks);
-        if items == 0 then
+        if items == 0 or slot == trackSlot and kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.IsLoadingEffects() then
             return;
         end
         if slot == trackSlot then
@@ -397,16 +457,9 @@ local function turnPerform(slot, clicks)
                 if items > 0 then current.Next() else current.Previous() end
             end
             show("Track", current.Name.value);
-        elseif slot == barSlot then
+        else
             mpc.sequencer.JumpByBar(items);
             show("Playhead", string.format("%+d %s", items, math.abs(items) == 1 and "bar" or "bars"));
-        elseif current.Type.value ~= "Plugin" then
-            announce("Preset", "not a plugin track");
-        else
-            for _ = 1, math.abs(items) do
-                if items > 0 then current.NextPluginPreset() else current.PrevPluginPreset() end
-            end
-            show(current.Name.value, current.PluginPresetName.value);
         end
 
     elseif slot == swingSlot then
@@ -418,7 +471,8 @@ local function turnPerform(slot, clicks)
         -- Also when the value is sent once more later and another track is selected, it is for this one.
         local track = kompleteKontrolS61.CurrentTrack();
         if track ~= nil then
-            moveSetting(slot, clicks, track, rowOfSlot[slot]);
+            local row = rowOfSlot[slot];
+            moveSetting(current.Index.value .. " " .. row, clicks, track, row);
         end
     end
 end
@@ -428,7 +482,7 @@ local function slotOf(knob)
     if view == "steps" then
         return stepFirstSlot + stepPage * knobsPerPage + knob;
     end
-    return ((view == "clips" and mixerPage or currentPage) - 1) * knobsPerPage + knob;
+    return ((view == "clips" and mixerPage or kompleteKontrolS61.GetPage()) - 1) * knobsPerPage + knob;
 end
 
 -- Finish the values that knobs have moved, once no knob has moved one for a while.
@@ -494,11 +548,7 @@ end
 
 -- The page to begin with. Only for a script that has just loaded.
 function kompleteKontrolS61.SetFirstPage(page)
-    if pageBeforeMixer ~= nil then
-        pageBeforeMixer = page;            -- the Mixer page is there because of the Track Mixer
-    else
-        currentPage = page;
-    end
+    currentPage = page;
 end
 
 function kompleteKontrolS61.SetFine(on)
@@ -514,14 +564,11 @@ function kompleteKontrolS61.SetView(name)
     end
 end
 
--- The MPC's Track Mixer opened or closed. The Mixer page comes with it.
-function kompleteKontrolS61.TrackMixerShown(on)
-    if on and currentPage ~= mixerPage then
-        pageBeforeMixer = currentPage;
-        currentPage = mixerPage;
-    elseif not on and pageBeforeMixer ~= nil then
-        currentPage = pageBeforeMixer;
-        pageBeforeMixer = nil;
+-- Show the Mixer page, or the page that was there before it.
+function kompleteKontrolS61.ShowMixer(on)
+    if mixerShown ~= on then
+        mixerShown = on;
+        clicksLeft = {};
     end
 end
 
@@ -537,8 +584,9 @@ function kompleteKontrolS61.SwingText(swing)
     return tostring(wholeNumber(50 + swing * 25));
 end
 
+-- The page, and how many the page buttons switch between. The Mixer page comes after those.
 function kompleteKontrolS61.GetPage()
-    return currentPage, #pageNames;
+    return mixerShown and mixerPage or currentPage, #pageNames;
 end
 
 -- The number of the group of 8 shown, and how many there are.
@@ -585,6 +633,9 @@ end
 
 -- Select a track by the index that currentTrack gives.
 function kompleteKontrolS61.SelectTrack(index)
+    if kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.IsLoadingEffects() then
+        return;
+    end
     local count = mpc.tracks.normalTracks.Count.value;
     if index < count then
         mpc.clipMatrix.SelectTrack(index);
@@ -632,7 +683,12 @@ function kompleteKontrolS61.StepTrack(places)
     end
 end
 
--- The row that the knobs move on the Mixer page and in Clip Launch, 0-5.
+-- Whether the knobs move Monitor in Clip Launch.
+function kompleteKontrolS61.MovesMonitorOfClips()
+    return mixerRow == monitorRow and view == "clips";
+end
+
+-- The row that the knobs move on the Mixer page and in Clip Launch, 0-6.
 function kompleteKontrolS61.GetRow()
     return mixerRow - 1;
 end
@@ -641,6 +697,7 @@ end
 function kompleteKontrolS61.StepRow(rows)
     mixerRow = rows == nil and volumeRow or clamp(mixerRow + rows, 1, #mixerRows);
     partsLeft = {};
+    clicksLeft = {};
     announce("Knobs", mixerRows[mixerRow].name);
 end
 
@@ -666,8 +723,11 @@ function kompleteKontrolS61.PageStepped(direction)
         kompleteKontrolS61.StepTrackGroup(direction);
         return;
     end
-    pageBeforeMixer = nil;
-    currentPage = clamp(currentPage + direction, 1, #pageNames);
+    if mixerShown then
+        mixerShown = false;                              -- back to the page before it
+    else
+        currentPage = clamp(currentPage + direction, 1, #pageNames);
+    end
     clicksLeft = {};
     announce(pageNames[currentPage][1], pageNames[currentPage][2]);
 end
@@ -688,12 +748,14 @@ end
 -- the same setting of another track or pad. The knobs that pick the track stay the same.
 function kompleteKontrolS61.GetTarget(knob)
     local slot = slotOf(knob);
-    if slot >= mixerFirstSlot and slot < trackSlot then
+    if slot >= mixerFirstSlot and slot < stepFirstSlot then
         local _, index = kompleteKontrolS61.GetStrip(slot - mixerFirstSlot);
         return mixerRows[mixerRow].name .. " of " .. tostring(index);
     end
     local owner = " of " .. mpc.tracks.currentTrack.Index.value;
-    if slot >= trackSlot and slot < stepFirstSlot then
+    if slot >= trackPageFirstSlot and slot < trackSlot then
+        return "page " .. slot .. owner;
+    elseif slot >= trackSlot and slot < mixerFirstSlot then
         return "perform " .. slot .. (slot >= presetSlot and slot <= send2Slot and owner or "");
     end
     local qlink = qlinkOf(slot);
@@ -717,10 +779,14 @@ function kompleteKontrolS61.KnobTurned(knob, clicks, exact)
         end
     end
     local slot = slotOf(knob);
-    if slot < mixerFirstSlot or slot >= stepFirstSlot then
+    if slot < trackPageFirstSlot or slot >= stepFirstSlot then
         turnQLink(slot, clicks);
-    elseif slot < trackSlot then
+    elseif slot >= mixerFirstSlot then
         turnMixer(slot, clicks);
+    elseif slot < effectsFirstSlot then
+        turnTrackPage(slot, clicks);
+    elseif slot < trackSlot then
+        turnEffects(slot, clicks);
     else
         turnPerform(slot, clicks);
     end
@@ -734,7 +800,7 @@ function kompleteKontrolS61.GetKnob(knob, other)
     if other then
         slot = slot ~ knobsPerPage;
     end
-    if slot < mixerFirstSlot or slot >= stepFirstSlot then
+    if slot < trackPageFirstSlot or slot >= stepFirstSlot then
         local qlink = qlinkOf(slot);
         if qlink == nil then
             return "", "", nil;
@@ -742,20 +808,26 @@ function kompleteKontrolS61.GetKnob(knob, other)
         return qlink.TargetName.value, qlink.ValueString.value, qlink;
     end
     local function setting(track, row)
+        if track ~= nil and row == monitorRow then
+            local state = kompleteKontrolS61Controls.MonitorText(track);
+            return state ~= "" and "MONITOR" or "", state, nil;
+        end
         local value = track ~= nil and settingOf(track, row) or nil;
         if value == nil then
             return "", "", nil;
         end
         return string.upper(mixerRows[row].name), settingText(track, row), value.value, row == panRow and "center" or nil;
     end
-    if slot < trackSlot then
+    if slot >= mixerFirstSlot then
         return setting(kompleteKontrolS61.GetStrip(slot - mixerFirstSlot), mixerRow);
     end
 
     local current = mpc.tracks.currentTrack;
-    if slot == trackSlot then
+    if slot >= effectsFirstSlot and slot < trackSlot then
+        return "", "", nil;                             -- the helper knows them
+    elseif slot == trackSlot then
         return "TRACK", current.Name.value, nil;
-    elseif slot == presetSlot then
+    elseif slot == presetSlot or slot == trackPageFirstSlot then
         if current.Type.value ~= "Plugin" then
             return "", "", nil;
         end
@@ -765,7 +837,7 @@ function kompleteKontrolS61.GetKnob(knob, other)
     elseif slot == barSlot then
         return "BAR", "", nil;                          -- so is this
     end
-    return setting(kompleteKontrolS61.CurrentTrack(), rowOfSlot[slot]);
+    return setting(kompleteKontrolS61.CurrentTrack(), rowOfSlot[slot] or slot - trackPageFirstSlot);
 end
 
 --------------------------- REQUIRED FUNCTIONS -------------------------

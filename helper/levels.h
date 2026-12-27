@@ -1,4 +1,4 @@
-// Shows the MPC's level meters on the S61's Mixer page, on a thread of its own.
+// Shows the MPC's level meters on the S61's Mixer and Track pages, on a thread of its own.
 
 #ifndef LEVELS_H
 #define LEVELS_H

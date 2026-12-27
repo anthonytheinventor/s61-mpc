@@ -1,0 +1,281 @@
+// Tests effects.c on a PC with a folder that looks like an MPC's drives. Run helper/test.sh.
+#define EFFECTS_FOLDER "fx"
+#define EFFECTS_ROOT "root"
+#include "effects.c"
+#include <stdarg.h>
+#include <poll.h>
+
+static char shown[SLOT_COUNT][SLOT_SIZE];
+void display_set(unsigned slot, const char *text, unsigned length) {
+    if (slot >= SLOT_COUNT) abort();
+    copy(shown[slot], SLOT_SIZE, text, length);
+}
+static int logged;
+void logf_(const char *fmt, ...) { (void)fmt; logged++; }
+
+static int expect(const char *name, int ok) {
+    printf("%s  %s\n", ok ? "ok  " : "FAIL", name);
+    return !ok;
+}
+static int is(int slot, const char *t) {
+    if (strcmp(shown[slot], t) == 0) return 1;
+    printf("      slot %d shows \"%s\" instead of \"%s\"\n", slot, shown[slot], t);
+    return 0;
+}
+
+static void write_file(const char *path, const char *content, int packed) {
+    char folder[PATH_MAX];
+    copy(folder, sizeof folder, path, strlen(path));
+    for (char *p = strchr(folder, '/'); p; p = strchr(p + 1, '/')) { *p = 0; mkdir(folder, 0700); *p = '/'; }
+    void *f = gz_open(path, packed ? "wb" : "wbT");
+    gz_write(f, content, (unsigned)strlen(content));
+    gz_close(f);
+}
+static void preset(const char *folder, const char *file, const char *plugin, const char *state) {
+    char path[PATH_MAX], text[2000];
+    snprintf(path, sizeof path, "root/%s/Presets/%s.xpl", folder, file);
+    snprintf(text, sizeof text, "<?xml version=\"1.0\"?>\n<pluginstate>\n  <version file=\"1\"/>\n  <PLUGIN %s\n          numInputs=\"2\"/>\n  <state>%s</state>\n</pluginstate>\n", plugin, state);
+    write_file(path, text, 0);
+}
+#define ONE(index, name, uid, preset, on) "{\"index\": " index ", \"plugin\": {\"version\": 2, \"description\": {\"name\": \"" name "\", \"pluginFormatName\": \"MPC\", \"uid\": " uid \
+    "}, \"state\": \"5.OLD\", \"programNumber\": 0, \"presetName\": \"" preset "\", \"presetEdited\": false}, \"enable\": " on "}"
+#define FILE_OF(all) "ACVS\n3.11.0.12\nSerialisableInsertStripData\njson\nLinux\n{\"data\": {\"version\": 2, \"note\": \"a \\\"}] b\", \"inserts\": {\"insertsEnabled\": true, \"effects\": [" all "]}, \"more\": [1, {\"effects\": []}]}}"
+
+// The MPC saves the effects anew for each N and G. Without a new file here, G gets the last one again.
+static int send(char letter, int a, int b) {
+    if (access(NOW, F_OK) == 0) {
+        unlink("kept");
+        if (link(NOW, "kept") != 0) return -1;
+    } else if (letter == 'G' && link("kept", NOW) != 0 && errno != ENOENT) return -1;
+    int answer = carry_out(letter, a, b);
+    show_slots();
+    if (list.open) show_list();
+    return answer;
+}
+static int next_has(const char *part) {
+    char *data = read_file(NEXT);
+    int found = data && strstr(data, part) != NULL;
+    if (!found) printf("      no \"%s\" in %s\n", part, data ? data : "nothing");
+    free(data);
+    return found;
+}
+static int next_lacks(const char *part) {
+    char *data = read_file(NEXT);
+    int lacks = data && !strstr(data, part);
+    free(data);
+    return lacks;
+}
+// next.xfx as the MPC would load it and save it again.
+static void take_next(void) {
+    char *data = read_file(NEXT);
+    write_file(NOW, data, 1);
+    free(data);
+    send('N', 0, 0);
+}
+
+int main(void) {
+    char folder[] = "/tmp/s61effectsXXXXXX";
+    int bad = 0;
+    if (!mkdtemp(folder) || chdir(folder) != 0 || !load_zlib()) return 1;
+    const char *synths = "usr/share/Akai/Content/Synths";
+    char at[PATH_MAX];
+#define SYNTH(name) (snprintf(at, sizeof at, "%s/%s", synths, name), at)
+    preset(SYNTH("AIR - MPC - AIR Reverb"), "000-Init", "name=\"AIR Reverb\" format=\"MPC\" category=\"\" manufacturer=\"AIR &amp; Co\"\n          file=\"MPC:AIR Reverb\" uid=\"61465276\" isInstrument=\"0\"", "3.RV0");
+    preset(at, "001-Room-Tight", "name=\"x\"", "3.RV1");
+    preset(at, "002-Caf\xC3\xA9", "name=\"x\"", "3.RV2");
+    preset(SYNTH("Akai - MPC - PEQ"), "000-Init", "name=\"PEQ 4-Band\" format=\"MPC\" manufacturer=\"Akai\" file=\"PEQ 4-Band\" uid=\"41435666\" isInstrument=\"0\"", "2.PQ");
+    preset(SYNTH("AIR - MPC - AIR Compressor"), "000-Init", "name=\"AIR Compressor\" format=\"MPC\" manufacturer=\"AIR\" file=\"MPC:AIR Compressor\" uid=\"61464370\" isInstrument=\"1\"", "2.CP");
+    preset(SYNTH("AIR - MPC - TubeSynth"), "000-Init", "name=\"TubeSynth\" format=\"MPC\" manufacturer=\"AIR\" file=\"MPC:TubeSynth\" uid=\"1\" isInstrument=\"1\"", "2.TS");
+    mkdir("root/usr/share/Akai/Content/Synths/Generic", 0700);
+    write_file("root/media/My Card/VST2 Plugins/me - VST - Wob/plugin.json", "{\n  \"name\": \"Wob \\\"X\\\"\", \"manufacturer\": \"me\", \"kind\": \"effect\", \"uid\": \"AcWb\"\n}", 0);
+    write_file("root/storage/VST2 Plugins/me - VST - Wob/plugin.json", "{\"name\": \"Wob \\\"X\\\"\", \"manufacturer\": \"me\", \"kind\": \"effect\", \"uid\": \"AcWb\"}", 0);
+    write_file("root/storage/VST2 Plugins/me - VST - Keys/plugin.json", "{\"name\": \"Keys\", \"manufacturer\": \"me\", \"kind\": \"instrument\", \"uid\": \"AcKy\"}", 0);
+    write_file("root/storage/VST2 Plugins/broken/plugin.json", "{\"name\": \"Broken", 0);
+    write_file("root/usr/share/Akai/SME0/FX Racks/001-Drums/Buss.xfx", FILE_OF(ONE("0", "AIR Compressor", "1", "Init", "true") "," ONE("2", "AIR Reverb", "2", "Init", "true")), 1);
+    write_file("root/usr/share/Akai/SME0/FX Racks/001-Drums/Old.xfx", "<?xml version=\"1.0\"?><MPCVObject/>", 0);
+    write_file("root/usr/share/Akai/SME0/FX Racks/002-Voice/Air.xfx", FILE_OF(""), 1);
+    mkdir(EFFECTS_FOLDER, 0700);
+    list.folder = -1;
+    send('X', 0, 0);
+
+    // What a track has.
+#define REVERB ONE("2", "AIR Reverb", "1631998582", "Room-Tight", "false")
+#define UNKNOWN ONE("0", "Mystery", "77", "Mine", "true")
+    write_file(NOW, FILE_OF(UNKNOWN ",\n " REVERB), 1);
+    bad += expect("reading tells which slots are used", send('N', 0, 0) == EFFECTS_SHOWN + 1 + 4 && access(NOW, F_OK) != 0);
+    bad += expect("the slots show their effects", is(S_FX_NAME, "Mystery") & is(S_FX_NAME + 1, "") & is(S_FX_NAME + 2, "AIR Reverb") & is(S_FX_NAME + 3, ""));
+    bad += expect("a known preset shows with its neighbors", is(S_FX_PRESET + 6, "Init") & is(S_FX_PRESET + 7, "Room-Tight") & is(S_FX_PRESET + 8, "Caf\xE9") & is(S_FX_NUMBER + 2, "001") & is(S_FX_COUNT + 2, "3"));
+    bad += expect("an unknown effect shows its preset's name", is(S_FX_PRESET + 1, "Mine") & is(S_FX_COUNT, "") & is(S_FX_NUMBER, ""));
+
+    // Knobs.
+    send('K', 2, 5);
+    bad += expect("a knob stops at the last preset", is(S_FX_NUMBER + 2, "002") & is(S_FX_PRESET + 8, ""));
+    send('K', 0, 1);
+    bad += expect("a preset is changed", send('G', 0, 0) == EFFECTS_LOAD);
+    bad += expect("with its settings and its name", next_has("\"state\": \"3.RV2\"") & next_has("Caf\xC3\xA9") & next_has("AIR & Co") & next_has("\"uid\": 1631998582"));
+    bad += expect("still switched off, the rest as it was", next_has("\"enable\": false") & next_has(UNKNOWN) & next_has("\"note\": \"a \\\"}] b\"") & next_has("\"more\": [1, {\"effects\": []}]}}"));
+    take_next();
+    bad += expect("and shows after it is read again", is(S_FX_NUMBER + 2, "002"));
+    send('K', 2, -1);
+    send('K', 2, 1);
+    bad += expect("a knob turned back changes nothing", send('G', 0, 0) == EFFECTS_CHANGED);
+    send('K', 2, -1);
+    write_file(NOW, FILE_OF(ONE("2", "PEQ 4-Band", "1094932070", "Init", "true")), 1);
+    bad += expect("nor does one whose effect has gone", send('G', 0, 0) == EFFECTS_CHANGED);
+    write_file(NOW, FILE_OF(ONE("2", "PEQ 4-Band", "1094932070", "Init", "true")), 1);
+    send('N', 0, 0);
+    bad += expect("the new effect shows", is(S_FX_NAME + 2, "PEQ 4-Band") & is(S_FX_NAME, ""));
+
+    // The list.
+    send('O', 2, 0);
+    bad += expect("the list opens on the slot's effect", is(S_FX_GROUP, "2") & is(S_FX_LIST, "None") & is(S_FX_LIST + 1, "PEQ 4-Band") & is(S_FX_ROW, "1") & is(S_FX_LIST_SLOT, "3") & is(S_FX_KIND, "presets") & is(S_FX_ITEM, "Init"));
+    send('F', 0, 0);
+    bad += expect("another type", is(S_FX_LIST + 1, "AIR Reverb") & is(S_FX_LIST + 2, "") & is(S_FX_NOTE, "3 PRESETS"));
+    send('F', 1, 0);
+    bad += expect("a preset that calls itself an instrument does not hide its effect", is(S_FX_LIST + 1, "AIR Compressor"));
+    send('F', 6, 0);
+    bad += expect("effects of the user's own, each once, no instruments", is(S_FX_LIST + 1, "Wob \"X\"") & is(S_FX_LIST + 2, ""));
+    send('R', 0, 0);
+    bad += expect("without presets there is nothing to go into", is(S_FX_SIDE, "0"));
+    bad += expect("choosing asks for the newest file", send('P', 0, 0) == EFFECTS_SAVE);
+    bad += expect("then the effect is there", send('G', 1, 0) == EFFECTS_LOAD && next_has("\"name\": \"Wob \\\"X\\\"\"") && next_has("\"VST:Wob") && next_has("\"uid\": 1097029474") && next_has("\"state\": \"\"") && next_lacks("PEQ"));
+    send('C', 0, 0);
+    take_next();
+    bad += expect("and shows", is(S_FX_NAME + 2, "Wob \"X\""));
+    send('O', 3, 0);
+    send('F', 0, 0);
+    send('R', 0, 0);
+    send('T', 1, 0);
+    bad += expect("a preset is marked", is(S_FX_SIDE, "1") & is(S_FX_PICK, "1"));
+    send('P', 0, 0);
+    bad += expect("and loaded into an empty slot, with its number", next_lacks("\"programNumber\": 1") && send('G', 1, 0) == EFFECTS_LOAD && next_has("\"index\": 3") && next_has("3.RV1") && next_has("\"programNumber\": 1") && next_has("Wob"));
+    take_next();
+    send('O', 2, 0);
+    send('T', -20, 0);
+    bad += expect("\"None\" says so", is(S_FX_ROW, "0") & is(S_FX_KIND, "none"));
+    send('P', 0, 0);
+    bad += expect("and empties the slot", send('G', 1, 0) == EFFECTS_LOAD && next_lacks("Wob") && next_has("AIR Reverb"));
+    take_next();
+    send('O', 3, 0);
+    send('P', 0, 0);
+    send('T', -20, 0);
+    bad += expect("back leaves the list", send('L', 0, 0) == EFFECTS_CLOSED);
+    send('K', 3, 1);
+    send('P', 0, 0);
+    send('C', 0, 0);
+    bad += expect("a choice that was dropped is not made later", send('G', 1, 0) == EFFECTS_FAILED && send('G', 0, 0) == EFFECTS_LOAD && next_has("3.RV2") && next_has("\"index\": 3"));
+
+    // Presets of the user's own effects: two with the same name, and a name as JSON may spell it.
+    write_file("root/storage/VST2 Plugins/me - VST - Dub/plugin.json", "{\"name\": \"D\\u00fcb\", \"manufacturer\": \"me\", \"kind\": \"effect\", \"uid\": \"AcDb\"}", 0);
+    preset("storage/VST2 Plugins/me - VST - Dub", "Bank1/Default", "name=\"D\xC3\xBC" "b\" format=\"VST\" manufacturer=\"me\" file=\"x\" uid=\"41634462\" isInstrument=\"0\"", "1.A");
+    preset("storage/VST2 Plugins/me - VST - Dub", "Bank2/Default", "name=\"x\"", "1.B");
+    preset("storage/VST2 Plugins/me - VST - Dub", "Bank3/Wet \xE2\x80\x93 Dry", "name=\"x\"", "1.C");
+    write_file(NOW, FILE_OF(ONE("1", "D\\u00fcb", "1097024610", "Default", "true")), 1);
+    send('O', 1, 0);
+    send('N', 0, 0);
+    bad += expect("a name spelled as \\u00fc is known", is(S_FX_NAME + 1, "D\xFC" "b") & is(S_FX_NUMBER + 1, "000"));
+    send('K', 1, 1);
+    bad += expect("the second preset of a name", send('G', 0, 0) == EFFECTS_LOAD && next_has("1.B"));
+    take_next();
+    bad += expect("stays the second one", is(S_FX_NUMBER + 1, "001"));
+
+    write_file(NOW, FILE_OF(ONE("1", "D\\u00fcb", "1097024610", "Wet \\u2013 Dry", "true")), 1);
+    send('N', 0, 0);
+    bad += expect("a name with a longer character is known too", is(S_FX_NUMBER + 1, "002") & is(S_FX_PRESET + 4, "Wet ? Dry"));
+
+    // A drive goes while a knob waits.
+    send('K', 1, -1);
+    if (system("rm -r 'root/storage/VST2 Plugins/me - VST - Dub'") != 0) return 1;
+    send('O', 1, 0);
+    bad += expect("without its drive an effect has no presets", is(S_FX_COUNT + 1, "") & is(S_FX_NUMBER + 1, "") && send('G', 0, 0) == EFFECTS_CHANGED);
+    if (system("rm -r root/storage/VST2* root/media") != 0) return 1;
+    send('O', 1, 0);
+    send('F', 6, 0);
+    bad += expect("without effects of the user's own there is nothing to choose", is(S_FX_KIND, "empty") & is(S_FX_LIST, "") & is(S_FX_ROW, "-1") && send('P', 0, 0) == EFFECTS_OPENED);
+
+    // Racks.
+    send('F', 7, 0);
+    bad += expect("folders of racks", is(S_FX_LIST, "Drums") & is(S_FX_LIST + 1, "Voice") & is(S_FX_KIND, "folder") & is(S_FX_ROW, "0"));
+    bad += expect("push opens one", send('P', 0, 0) == EFFECTS_OPENED && is(S_FX_LIST, "Buss") && is(S_FX_KIND, "rack") && is(S_FX_ITEM, "AIR Compressor") && is(S_FX_ITEM + 1, "") && is(S_FX_ITEM + 2, "AIR Reverb") && is(S_FX_NOTE, "Drums"));
+    bad += expect("a rack is loaded whole", send('P', 0, 0) == EFFECTS_LOAD && next_has("AIR Compressor"));
+    send('T', 9, 0);
+    bad += expect("one in an old form shows no effects but loads", is(S_FX_LIST + 1, "Old") && is(S_FX_ROW, "1") && is(S_FX_ITEM, "") && send('P', 0, 0) == EFFECTS_LOAD && next_has("<MPCVObject/>"));
+    bad += expect("back goes to the folders", send('L', 0, 0) == 0 && is(S_FX_LIST, "Drums") && send('L', 0, 0) == EFFECTS_CLOSED);
+
+    // Files that are not what they should be.
+    static const char *const broken[] = {"", "ACVS\n", "ACVS\n\n{", "ACVS\n\n{\"data\": {\"inserts\": {\"effects\": [{\"index\": 0, \"plugin\": {\"desc", "ACVS\n\n{\"data\": {\"inserts\": {\"effects\": 5}}}",
+        "ACVS\n\n{\"data\": [\"\\", "ACVS\n\n{\"data\": {\"inserts\": {\"effects\": [{\"index\": 9}, {\"index\": -1}, {}, 7]}}}"};
+    int fine = 1;
+    for (size_t i = 0; i < sizeof broken / sizeof broken[0]; i++) {
+        write_file(NOW, broken[i], (int)i % 2);
+        int read = send('N', 0, 0);
+        fine = fine && read == EFFECTS_UNREAD;
+        for (int k = 0; k < SLOTS; k++) fine = fine && is(S_FX_NAME + k, " ");
+        send('O', 0, 0);
+        send('F', 0, 0);
+        send('P', 0, 0);
+        fine = fine && send('G', 1, 0) == EFFECTS_FAILED && send('G', 0, 0) == EFFECTS_FAILED;
+    }
+    unlink("kept");
+    bad += expect("broken files and missing ones are told and not changed", fine && send('N', 0, 0) == EFFECTS_UNREAD && is(S_FX_NAME, " ") && send('G', 0, 0) == EFFECTS_FAILED);
+    // Every beginning of a real file.
+    char *good = strdup(FILE_OF(UNKNOWN "," REVERB));
+    Chain c;
+    for (size_t n = strlen(good); n > 0; n--) {
+        char *part = strndup(good, n - 1);
+        fine = fine && !find_chain(part, &c);
+        free(part);
+    }
+    free(good);
+    srand(1);
+    for (int i = 0; i < 4000; i++) {
+        static const char letters[] = "XNKKKOOTTTTTFFRRLLPPGC";
+        if (i % 50 == 0) write_file(NOW, i % 100 ? FILE_OF(UNKNOWN "," REVERB) : FILE_OF(""), 1);
+        send(letters[(size_t)rand() % (sizeof letters - 1)], rand() % 12 - 3, rand() % 12 - 6);
+    }
+    bad += expect("any order of commands", fine);
+
+    // Settings in the usual base 64, turned into the MPC's own. The same bytes twice: see the SDK's presets.py.
+    static const char *const same[][2] = {
+        {"AQ==", "1.A."},
+        {"/wA=", "2.+C."},
+        {"YWJj", "3.gI1X"},
+        {"AAcOF\n RwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71", "36..bfCUvwHpDCN+XTSTskXoA2c9UHiSpYnn9ps8R7xRmM3m6d8"},
+        {"AAAAAAA=", "5........"},
+        {"Q2NuS/+A", "6.CMlaK8Of"}};
+    int alike = 1;
+    for (size_t i = 0; i < sizeof same / sizeof same[0]; i++) {
+        Text t = {0};
+        char xml[400];
+        snprintf(xml, sizeof xml, "<a><state64>%s</state64></a>", same[i][0]);
+        alike = alike && put_state(&t, xml) && t.data && strcmp(t.data, same[i][1]) == 0;
+        free(t.data);
+    }
+    Text none = {0};
+    alike = alike && !put_state(&none, "<state64>AB?D</state64>") && !put_state(&none, "<state>3.\n</state>") && !put_state(&none, "<a/>");
+    bad += expect("settings in base 64", alike);
+
+    // The thread and its answers.
+    bad += expect("it starts", effects_start());
+    static const unsigned char commands[][3] = {{'N', 64, 64}, {'O', 65, 64}, {'F', 64, 64}, {'P', 64, 64}, {'G', 65, 64}};
+    int answers_[5] = {0};
+    for (int i = 0; i < 5; i++) {
+        if (i == 0 || i == 4) write_file(NOW, FILE_OF(REVERB), 1);
+        effects_command(commands[i], 3);
+        struct pollfd p = {.fd = effects_fd(), .events = POLLIN};
+        poll(&p, 1, 5000);
+        answers_[i] = effects_answer();
+    }
+    bad += expect("commands are answered in order", answers_[0] == EFFECTS_SHOWN + 4 && answers_[1] >= EFFECTS_GROUP && answers_[2] == EFFECTS_GROUP && answers_[3] == EFFECTS_SAVE && answers_[4] == EFFECTS_LOAD && effects_answer() == 0);
+    static const unsigned char odd[8] = {0};
+    effects_command(odd, 0);
+    effects_command(odd, 8);
+
+    if (chdir("/") == 0) {
+        char command[80];
+        snprintf(command, sizeof command, "rm -r '%s'", folder);
+        if (system(command) != 0) return 1;
+    }
+    printf(bad ? "%d failed\n" : "all passed\n", bad);
+    return bad != 0;
+}

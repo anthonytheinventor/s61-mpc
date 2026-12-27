@@ -1,6 +1,6 @@
-// Reads the MPC's level meters off its screen and gives them to the S61's Mixer page.
+// Reads the MPC's level meters off its screen and gives them to the S61's Mixer and Track pages.
 //
-// A script cannot read levels. While the S61 shows its Mixer page and the MPC its Track Mixer or
+// A script cannot read levels. While the S61 shows one of those and the MPC its Track Mixer or
 // Main page, this borrows the MPC app's display buffers, maps them read-only and looks at the bars
 // 20 times a second (see meters.c). It changes nothing in the app. Where the buffers cannot be had,
 // or the picture is not one it knows, the S61 shows no meters.

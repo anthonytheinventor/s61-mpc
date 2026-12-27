@@ -10,6 +10,7 @@
 --   CC 109       127 = the helper has the controls, 0 = it does not
 --   CC 110       the note of a key that was just pressed (the MPC gets the key itself directly)
 --   CC 111       a finger on the touch strip: 1 (left) to 127 (right), 0 = it let go
+--   CC 112       an answer of the helper for the Effects page (see helper/effects.h)
 --   CC 70-89     the options that the helper saved
 -- and sets the lights from CCs sent back on the same port (CC = light 0-68). The screens are drawn
 -- by the helper from short texts that this script sends as sysex (see helper/screens.h).
@@ -52,11 +53,14 @@
 --   track's arrangement
 --   Step Sequencer: switch steps 1-8 or 9-16 on and off
 --   a popup: its buttons
+--   the list of effects: the type of effects, or racks
 -- In Clip Launch the encoder picks the row and its push launches it; up and down pick what the knobs
--- move: Volume, Pan or Send 1-4; Shift + push stops all clips. On the Mixer page, while the MPC shows
--- its Track Mixer or Main page, it picks the track; up and down pick what the knobs move, push goes
--- back to Volume, left and right go to the 8 tracks before or after. In the Step Sequencer it picks the
--- pad, and left and right the bar. With Shift held it stays the data wheel.
+-- move: Volume, Pan, Monitor or Send 1-4; Shift + push stops all clips. On the Mixer page, which comes
+-- up with the MPC's Track Mixer, it picks the track; up and down pick what the knobs move, push goes
+-- back to Volume, left and right go to the 8 tracks before or after. On the Effects page it picks one of
+-- the track's four effects, while the MPC shows its Main page or Track Mixer; push opens the list of
+-- effects. In the Step Sequencer it picks the pad, and left and right the bar. With Shift held it stays
+-- the data wheel.
 --
 -- The lights above the keys show what the MPC's pads show, on the keys that play the same notes: the
 -- scale dim, with its root in red, and the notes that sound on the current track in green. That takes
@@ -83,6 +87,7 @@ local lastKnobCC = 108;
 local takenOverCC = 109;
 local keyCC = 110;
 local stripCC = 111;
+local effectsCC = 112;
 local firstOptionCC = 70;
 local lastOptionCC = 89;
 local optionsSentCC = 90;                  -- after the options: how many there were
@@ -190,9 +195,10 @@ local slots = {
     strength = 198, monitor = 199, tab = 207, title = 208, titleColor = 209, option = 210,
     optionValue = 215, optionRow = 220, choice = 221, choiceNow = 233, choicePick = 234, hint = 235,
     meters = 237, status = 238, message = 239, legend = 240, knobRow = 276, send = 277,
+    effectOn = 342, effectSlot = 346, effectsOn = 347,
 };
 
-local knobPages = { "qlinks", "qlinks", "mixer", "perform" };
+local knobPages = { "qlinks", "qlinks", "track", "effects", "perform", "mixer" };
 local messagesPerTick = 4;                 -- the MPC drops messages when a long burst comes at once
 
 local playheadColor = "{00ff00}";          -- of the MPC's step buttons
@@ -253,7 +259,9 @@ local lastMode = nil;
 
 -- What the user has set, as the number of the choice, and the Setup page itself: see SETUP below.
 local options = {};
+local masterTypes = { Send = true, Submix = true, Output = true };                  -- "Send" is a return
 local setup = {};
+local effects = {};                        -- the Effects page and its list, see EFFECTS below
 
 local strip = nil;                         -- what the finger on the touch strip does, see startStrip
 local sentStrip = nil;                     -- the strip's lights last sent
@@ -285,7 +293,7 @@ end
 
 -- The window that is open on the MPC, or ours, or "No Popup".
 local function currentPopup()
-    local popup = mpc.engineMode.CurrentPopup.value;
+    local popup = effects.mpcPopup();
     return popup == "No Popup" and addingTrack and addTrackWindow or popup;
 end
 
@@ -360,22 +368,22 @@ local function firstTrack()
     return kompleteKontrolS61 ~= nil and kompleteKontrolS61.GetTrackGroup() or 0;
 end
 
--- "clips", "steps", "popup", "setup" or nil: what F1-F8 do instead of selecting tracks.
+-- "clips", "steps", "popup", "setup", "fxlist" (the list of effects) or nil: what F1-F8 do instead of selecting tracks.
 local function buttonView()
     if currentPopup() ~= "No Popup" then
         return "popup";
     elseif setup.open then
         return "setup";
+    elseif effects.open then
+        return "fxlist";
     end
     local mode = mpc.engineMode.CurrentMode.value;
     return mode == "Clip Matrix" and "clips" or mode == "Step Sequencer" and "steps" or nil;
 end
 
--- Whether the encoder works the Mixer page. On the MPC's other screens, and without tracks, it stays the
--- data wheel.
-local mixerScreens = { ["Track Mixer"] = true, ["Main Mode"] = true };
+-- Whether the encoder works the Mixer page. Without tracks it stays the data wheel.
 local function onMixerPage()
-    return kompleteKontrolS61 ~= nil and buttonView() == nil and mixerScreens[mpc.engineMode.CurrentMode.value] ~= nil and
+    return kompleteKontrolS61 ~= nil and buttonView() == nil and mpc.engineMode.CurrentMode.value == "Track Mixer" and
         knobPages[(kompleteKontrolS61.GetPage())] == "mixer" and mpc.tracks.normalTracks.Count.value > 0;
 end
 
@@ -427,6 +435,8 @@ local function buttonLight(position, currentView, currentIndex)
         return popupPresses[position + 1] ~= nil and colorLight(white, false) or off;
     elseif currentView == "setup" then
         return setup.tabs[position + 1] ~= nil and colorLight(white, position + 1 == setup.tab) or off;
+    elseif currentView == "fxlist" then
+        return colorLight(white, position == effects.group);
     elseif currentView == "clips" then
         return clipLight(position);
     elseif currentView == "steps" then
@@ -459,9 +469,9 @@ end
 
 --------------------------------------- KEY LIGHTS --------------------------------------------
 
--- In a block of its own, because Lua allows 200 local names in one place.
+-- In a function of its own, because Lua allows 200 local names in each.
 local keyLights = {};
-do
+(function()
 
 -- What the MPC colors its pads on a track that plays notes, in Pad Perform.
 local padRoot, padScale, padSounding, padEcho = 0xFF0000, 0xFFFF00, 0x00FF00, 0x005522;
@@ -699,13 +709,13 @@ function keyLights.reset()
     keyLights.sendAgain();
 end
 
-end
+end)();
 
 ---------------------------------------- TOUCH STRIP -------------------------------------------
 
--- In a block of its own, because Lua allows 200 local names in one place.
+-- In a function of its own, because Lua allows 200 local names in each.
 local touchStrip = {};
-do
+(function()
 
 -- The touch strip sends 1-127 from left to right.
 local stripSteps = 127;
@@ -955,7 +965,7 @@ function touchStrip.updateLights()
     return true;
 end
 
-end
+end)();
 
 ----------------------------------------- LIGHTS -----------------------------------------------
 
@@ -1018,7 +1028,7 @@ local function updateLights()
             page, pages = kompleteKontrolS61.GetStepPage() + 1, 2;
         end
         setLight(pageLeftLight, page > 1 and lightFor(false) or off);
-        setLight(pageRightLight, page < pages and lightFor(false) or off);
+        setLight(pageRightLight, page ~= pages and lightFor(false) or off);   -- the Mixer page comes after them
     end
 
     updateTrackLights();
@@ -1034,18 +1044,18 @@ local function hexColor(argb)
     return string.format("%06x", argb & 0xFFFFFF);
 end
 
--- In a block of its own, because Lua allows 200 local names in one place.
+-- In a function of its own, because Lua allows 200 local names in each.
 local display = {};
-do
+(function()
 
-local lastSlot = 308;                      -- the helper fills in the ones after it itself
+local lastSlot = 347;                      -- the helper fills in the ones after it itself, and 309-341
 local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
 local callsPerTick = 2;                    -- function calls into the MPC take about 3 ms each
 local pulsesPerTick = 10;                  -- as the MPC shows it
 
--- The MPC's pages with level meters. The helper reads them off the MPC's screen for the Mixer page.
+-- The MPC's pages with level meters. The helper reads them off the MPC's screen.
 local meterPages = { ["Track Mixer"] = "mixer", ["Main Mode"] = "main" };
 
 -- Popups whose names on the MPC's screen differ from the names it gives scripts.
@@ -1287,7 +1297,7 @@ function display.readSlowValues()
         slowReads[slowRead]();
         calls = calls + 1;
     end
-    while calls < callsPerTick and (readBar() or readPresetName() or setup.readMonitor(true)) do
+    while calls < callsPerTick and (readBar() or setup.readMonitor(true) or readPresetName()) do
         calls = calls + 1;
     end
     if calls == 0 then
@@ -1368,7 +1378,7 @@ local function updateTracks()
             setText(slots.trackLevel + i, math.floor(track.Volume.value * 1000 + 0.5));
             setText(slots.trackVolume + i, kompleteKontrolS61.VolumeText(track));
             setText(slots.trackPan + i, kompleteKontrolS61.PanText(track));
-            setText(slots.monitor + i, isMaster and "" or setup.monitorText(track.Name.value));
+            setText(slots.monitor + i, kompleteKontrolS61Controls.MonitorText(track));
         else
             setText(slots.trackName + i, "");
         end
@@ -1397,6 +1407,9 @@ local function updateTrackList(currentIndex)
             string.format("%s %d %s", hexColor(track.Colour.value), first + row + 1, track.Name.value) or "");
     end
     setText(slots.trackListRow, currentIndex ~= nil and currentIndex - first or -1);
+end
+
+local function updatePresets()
     for row = 1, 5 do
         setText(slots.presetList + row - 1, presetNames[row] or "");
     end
@@ -1440,7 +1453,7 @@ readPopup = function(popup)
         for i, trackType in ipairs(trackTypes) do
             popupButtons[i] = string.upper(trackType);
             popupPresses[i] = function()
-                if addTrackWait > 0 then
+                if addTrackWait > 0 or effects.loading then
                     return;
                 end
                 addingTrack = false;
@@ -1491,7 +1504,7 @@ function display.followMode()
     local mode = mpc.engineMode.CurrentMode.value;
     if mode ~= lastMode then
         kompleteKontrolS61.SetView(mode == "Clip Matrix" and "clips" or mode == "Step Sequencer" and "steps" or nil);
-        kompleteKontrolS61.TrackMixerShown(mode == "Track Mixer" and options.mixerPage == setup.mixerFollows);
+        kompleteKontrolS61.ShowMixer(mode == "Track Mixer" and options.mixerPage == setup.mixerFollows);
         local aperture = kompleteKontrolS61Controls.clipMatrixAperture;
         if mode == "Clip Matrix" then
             aperture.MoveTo(firstTrack(), rowsBefore);
@@ -1508,7 +1521,7 @@ function display.followMode()
     if mode == "Clip Matrix" and kompleteKontrolS61Controls.clipMatrixAperture.OriginX.value ~= firstTrack() then
         kompleteKontrolS61Controls.clipMatrixAperture.MoveToColumn(firstTrack());
     end
-    if mpc.engineMode.CurrentPopup.value ~= "No Popup" then
+    if effects.mpcPopup() ~= "No Popup" then
         addingTrack = false;
     end
     local popup = currentPopup();
@@ -1538,7 +1551,7 @@ local function updateLegend(view)
             caption = "STEP " .. kompleteKontrolS61.GetStepPage() * 8 + i + 1;
         elseif isMaster then
             caption = setup.forMasters(options.shiftKeys) and job or "";
-        elseif track ~= nil then
+        elseif track ~= nil and (view == "clips" or options.shiftKeys ~= setup.shiftMonitor or setup.hasMonitor(track)) then
             caption = job .. " " .. index + 1;
         end
         setText(slots.button + i, caption);
@@ -1552,7 +1565,7 @@ local function updateLegend(view)
         { "BROWSER|Save the project", "PLUG-IN|Q-Links", "MIXER|" .. setup.titleOf(modeButtons[32]),
             "INSTANCE|" .. setup.titleOf(modeButtons[36]), "MIDI|" .. setup.titleOf(modeButtons[37]), "SETUP|MPC Menu" },
         { "KNOBS|Small steps", "STRIP|Song position", "FIXED VEL|Half Level",
-            (view ~= nil or onMixerPage()) and "ENCODER|Data wheel" or "", view == "clips" and "PUSH|Stop all clips" or nil },
+            (view ~= nil or onMixerPage() or effects.hasEncoder()) and "ENCODER|Data wheel" or "", view == "clips" and "PUSH|Stop all clips" or nil },
     };
     for column = 1, 4 do
         for row = 1, 9 do
@@ -1574,7 +1587,7 @@ function display.update()
 
     local view = buttonView();
     local currentPage = isIdle() and "idle" or view or knobPages[(kompleteKontrolS61.GetPage())];
-    if legendWait ~= nil and currentPage ~= "idle" and view ~= "popup" and view ~= "setup" then
+    if legendWait ~= nil and currentPage ~= "idle" and view ~= "popup" and view ~= "setup" and view ~= "fxlist" then
         updateLegend(view);                              -- before it is shown, so that it is there at once
         currentPage = legendWait == 0 and "legend" or currentPage;
     end
@@ -1604,6 +1617,11 @@ function display.update()
         updateMixer(strips);
     elseif currentPage == "perform" then
         updateTrackList(currentIndex);
+        updatePresets();
+    elseif currentPage == "track" then
+        updatePresets();
+    elseif currentPage == "effects" or currentPage == "fxlist" then
+        effects.update();
     elseif currentPage == "clips" then
         updateClips();
     elseif currentPage == "steps" then
@@ -1615,13 +1633,13 @@ function display.update()
     end
 end
 
-end
+end)();
 
 ------------------------------------------ SETUP ----------------------------------------------
 
--- The Setup page: a tab holds up to 5 options, an option up to 12 choices. In a block of its own,
--- because Lua allows 200 local names in one place.
-do
+-- The Setup page: a tab holds up to 5 options, an option up to 12 choices. In a function of its
+-- own, because Lua allows 200 local names in each.
+(function()
 
 setup.note, setup.light = 35, 40;
 
@@ -1663,7 +1681,7 @@ local screenNames, moreScreenNames = namesOf(screens), namesOf(moreScreens);
 local levels = { "Low", "Medium", "High" };
 local stripJobs = { "Roll", "Fader", "Off" };
 local stripHints = { "Roll: Note Repeat, from 1/8 to 1/64.", "Fader: moves the knob touched last." };
-local monitorStates = { "Off", "In", "Auto" };         -- the MPC numbers them from 0
+local monitorStates = { "Off", "In", "Auto", "Merge" };          -- the MPC numbers them from 0
 local automationTypes = { "Read", "Write", "Off" };
 
 local function indexOf(list, value)
@@ -1673,6 +1691,12 @@ local function indexOf(list, value)
         end
     end
     return nil;
+end
+
+-- An audio track monitors its audio input, but scripts reach only the MIDI monitor, which does nothing
+-- there (3.11).
+function setup.hasMonitor(track)
+    return track.Type.value ~= "Audio" and not masterTypes[track.Type.value];
 end
 
 local function setMonitor(name, state)
@@ -1685,8 +1709,11 @@ end
 setup.tabs = {
     { title = "Track",
         { name = "Monitor", choices = monitorStates,
-            hints = { "In: you always hear what you play.", "Auto: only while the track is record armed." },
-            get = function(track) return mpc.tracks.GetTrackMonitorState(track.Name.value) + 1; end,
+            hints = { "In: only what you play. Merge: the track, too.", "Auto: what you play while the track is armed." },
+            missing = function(track) return not setup.hasMonitor(track); end,
+            get = function(track)
+                return setup.hasMonitor(track) and mpc.tracks.GetTrackMonitorState(track.Name.value) + 1 or nil;
+            end,
             set = function(track, choice) setMonitor(track.Name.value, choice); end },
         { name = "Record arm", choices = { "Off", "On" },
             hints = { "Armed tracks record when the MPC does." },
@@ -1711,7 +1738,7 @@ setup.tabs = {
     },
     { title = "Buttons with Shift",
         { name = "Shift + F1-F8", key = "shiftKeys", choices = { "Record arm", "Monitor", "Mute", "Solo" },
-            hints = { "What Shift + F1-F8 does to a track.", "Monitor: each press goes Off, In, Auto." } },
+            hints = { "What Shift + F1-F8 does to a track.", "Monitor: Off, In, Auto, Merge." } },
         { name = "Shift + Scene", key = "shiftScene", choices = moreScreenNames, screens = moreScreens },
         { name = "Shift + Pattern", key = "shiftPattern", choices = moreScreenNames, screens = moreScreens, start = 2 },
         { name = "Shift + Instance", key = "shiftInstance", choices = moreScreenNames, screens = moreScreens, start = 3 },
@@ -1720,7 +1747,7 @@ setup.tabs = {
     { title = "Knobs",
         { name = "Speed", key = "speed", choices = { "Slow", "Normal", "Fast" }, start = 2,
             hints = { "How far a turn moves a value.", "Shift + turn still makes small steps." } },
-        { name = "First page", key = "firstPage", choices = { "Q-Links 1", "Q-Links 2", "Mixer", "Perform" },
+        { name = "First page", key = "firstPage", choices = { "Q-Links 1", "Q-Links 2", "Track", "Perform", "Effects" },
             hints = { "The page that is there after a restart." } },
     },
     { title = "Touch strip",
@@ -1738,8 +1765,8 @@ setup.tabs = {
     { title = "Screens",
         { name = "Idle screen after", key = "idle", choices = { "1 min", "3 min", "10 min", "Never" }, start = 2,
             hints = { "Shows a large tempo and position when", "nobody has touched the S61 for this long." } },
-        { name = "Mixer page", key = "mixerPage", choices = { "Follow MPC", "Stay" },
-            hints = { "Follow: it comes up with the Track Mixer", "on the MPC." } },
+        { name = "In the Track Mixer", key = "mixerPage", choices = { "Mixer page", "Knob page" },
+            hints = { "What the screens and knobs show while the", "MPC shows its Track Mixer." } },
     },
 };
 
@@ -1766,6 +1793,7 @@ local changed = {};                                      -- options changed here
 local loaded = false;                                    -- before that, saving would replace them with defaults
 local received, requests = 0, 0;
 local monitorTurn = 0;
+local monitorsFrom = nil;                                -- the first track of those that setup.monitors has
 local shown, shownFor, showTurn = {}, nil, 0;            -- option of the current track -> its choice
 
 function setup.reset()
@@ -1870,7 +1898,7 @@ function setup.load(number, value)
         apply(key);
     end
     if key == "firstPage" and kompleteKontrolS61 ~= nil then
-        kompleteKontrolS61.SetFirstPage(options.firstPage);
+        kompleteKontrolS61.SetFirstPage(({ 1, 2, 3, 5, 4 })[options.firstPage]);     -- Effects is the newest choice
     end
 end
 
@@ -1886,18 +1914,27 @@ function setup.allSent(count)
     received = 0;
 end
 
--- Monitor of one track on the Mixer page, a different one each time. onlyNew: of one that was not read
--- yet; returns false if there is none.
+-- Read Monitor of one track shown on the Mixer or Track page or moved in Clip Launch, a different one
+-- each time.
+-- onlyNew: of one that was not read yet; returns false if there is none.
 function setup.readMonitor(onlyNew)
-    if buttonView() ~= nil or knobPages[(kompleteKontrolS61.GetPage())] ~= "mixer" or kompleteKontrolS61.MastersShown() then
+    local page = buttonView() == nil and knobPages[(kompleteKontrolS61.GetPage())] or "";
+    local shown = page == "mixer" or page == "track" or kompleteKontrolS61.MovesMonitorOfClips();
+    if not shown or kompleteKontrolS61.MastersShown() then
+        setup.monitors = {};                             -- the MPC can change them until they are shown again
         return false;
     end
     local first = firstTrack();
+    if first ~= monitorsFrom then
+        setup.monitors, monitorsFrom = {}, first;
+    end
     local count = math.min(tracksPerGroup, mpc.tracks.normalTracks.Count.value - first);
     for _ = 1, count do
         monitorTurn = (monitorTurn + 1) % count;
-        local name = mpc.tracks.normalTracks[first + monitorTurn].Name.value;
-        if not onlyNew or setup.monitors[name] == nil then
+        local track = mpc.tracks.normalTracks[first + monitorTurn];
+        local name = track.Name.value;
+        if (page ~= "track" or first + monitorTurn == mpc.tracks.currentTrack.Index.value) and
+            setup.hasMonitor(track) and (not onlyNew or setup.monitors[name] == nil) then
             setup.monitors[name] = mpc.tracks.GetTrackMonitorState(name) + 1;
             return true;
         end
@@ -1905,16 +1942,43 @@ function setup.readMonitor(onlyNew)
     return false;
 end
 
-function setup.monitorText(name)
-    return string.upper(monitorStates[setup.monitors[name]] or "");
-end
-
--- Off, In, Auto, Off...
+-- Off, In, Auto, Merge, Off...
 function setup.stepMonitor(track)
+    if not setup.hasMonitor(track) then
+        kompleteKontrolS61Controls.StepMonitor(track, 0);
+        return;
+    end
     local name = track.Name.value;
     local state = (mpc.tracks.GetTrackMonitorState(name) + 1) % #monitorStates + 1;
     setMonitor(name, state);
     show(name, "Monitor " .. monitorStates[state]);
+end
+
+-- Monitor of a track for the screens, or "" if it is not known or cannot be set from here.
+function kompleteKontrolS61Controls.MonitorText(track)
+    return setup.hasMonitor(track) and string.upper(monitorStates[setup.monitors[track.Name.value]] or "") or "";
+end
+
+function kompleteKontrolS61Controls.HasMonitor(track)
+    return setup.hasMonitor(track);
+end
+
+-- A knob turned: a number of states on, no further than the first or last one.
+function kompleteKontrolS61Controls.StepMonitor(track, places)
+    local name = track.Name.value;
+    if masterTypes[track.Type.value] then
+        show(name, "no monitor");
+    elseif not setup.hasMonitor(track) then
+        show(name, "set it on the MPC");
+    else
+        local now = mpc.tracks.GetTrackMonitorState(name) + 1;
+        local state = math.max(1, math.min(#monitorStates, now + places));
+        if state ~= now then
+            setMonitor(name, state);
+        end
+        setup.monitors[name] = state;                    -- the MPC may have changed it since
+        show(name, "Monitor " .. monitorStates[state]);
+    end
 end
 
 local function markedOption()
@@ -1961,6 +2025,8 @@ function setup.push()
     local track, index = currentNormalTrack();
     if option.key == nil and track == nil then
         show(option.name, "select a normal track");
+    elseif option.missing ~= nil and option.missing(track) then
+        show(option.name, "only on the MPC");
     elseif setup.pick == nil then
         setup.pick = limit(choiceOf(option) or 1, #option.choices);
         setup.pickFor = trackId(track, index);
@@ -1996,7 +2062,7 @@ function setup.pressed()
         withoutShift(mpc.controlSurface.menu.Press);
     elseif kompleteKontrolS61 == nil or mpc.tracks.normalTracks.Count.value == 0 then
         show("Setup", "add a track first");              -- the screens stand still
-    elseif mpc.engineMode.CurrentPopup.value ~= "No Popup" then
+    elseif effects.mpcPopup() ~= "No Popup" then
         show("Setup", "close the MPC's window first");
     else
         setup.open = not setup.open;
@@ -2034,7 +2100,9 @@ function setup.update()
     end
     for i = 1, 5 do
         setText(slots.option + i - 1, tab[i] ~= nil and tab[i].name or "");
-        setText(slots.optionValue + i - 1, tab[i] ~= nil and tab[i].choices[shownChoice(tab[i])] or "");
+        local missing = tab[i] ~= nil and tab[i].missing ~= nil and track ~= nil and tab[i].missing(track);
+        setText(slots.optionValue + i - 1, missing and "On the MPC" or
+            tab[i] ~= nil and tab[i].choices[shownChoice(tab[i])] or "");
     end
     setText(slots.optionRow, (setup.rows[setup.tab] or 1) - 1);
     for i = 1, 12 do
@@ -2048,14 +2116,404 @@ function setup.update()
     end
 end
 
+end)();
+
+------------------------------------------ EFFECTS --------------------------------------------
+
+-- Page 4 of the knobs. A script cannot see which effects a track has. It can save them to a file, though,
+-- and load them from one. The helper reads that file, knows every effect, preset and rack, and writes the
+-- file with a change (see helper/effects.h). In a function of its own, because Lua allows 200 local
+-- names in each.
+(function()
+
+local savedFile, changedFile = "/tmp/s61fx/now.xfx", "/tmp/s61fx/next.xfx";
+local effectSlots = 4;
+local rowsPerPush = 6;                                   -- the encoder pushed up or down in the list
+local withoutEffects = { MIDI = true, CV = true };       -- track types
+local encoderModes = { ["Main Mode"] = true, ["Track Mixer"] = true };   -- where the encoder picks a slot
+local noSlot = 9;                                        -- none is marked
+local trackTicks = 6;                                    -- a new track's effects are read after this rest
+local knobTicks = 8;                                     -- a preset is loaded once its knob has rested this long
+local answerTicks = 60;                                  -- a step that takes longer has failed
+local maxMisses = 2;                                     -- then wait for a touch: each read shows a window on the MPC
+local quietTicks = 10;
+local stateTicks = 4;                                    -- how often one of the on and off states is read
+local recentMs = 1000;
+-- Answers of the helper.
+local load, save, closed, changed, failed, opened, unread, shown, group = 1, 2, 3, 4, 5, 6, 7, 16, 32;
+
+local busy, quiet;                                       -- the MPC saves or loads for us, or just did
+local track;                                             -- whose effects the page shows
+-- What is being done, one at a time, or nil. kind: "read", "knobs" (load the presets that the knobs were
+-- turned to) or "choice" (load what was chosen in the list). step: "file" (let the MPC save the effects),
+-- "saved", "asked" (the helper is at work), "answered", "load", "loaded". Another track, a window of the MPC or no
+-- answer drops all of it.
+local job;
+local owed;                                              -- ticks to wait for the answer to a job that was dropped, or
+                                                         -- nil. Nothing starts before: it would pass for its own
+local readIn, knobIn;                                    -- ticks until a read, or until a knob has rested, or nil
+local misses;                                            -- reads in a row that failed
+local slot;                                              -- 0-3: the one marked
+local used;                                              -- 1, 2, 4 and 8 for the slots with an effect, or nil
+local on, allOn, stateTurn;                              -- on[0-3]
+local placeBefore;                                       -- the MPC's screen and window at the last tick
+
+function effects.reset()
+    effects.open = false;                                -- the list is there
+    effects.group = nil;                                 -- the type of effects it shows, 0-7
+    effects.connected = false;                           -- the helper has the S61's controls
+    effects.stale = false;                               -- something may have changed them: read them again
+    effects.loading = false;                             -- the MPC loads effects into the current track
+    busy, quiet = false, 0;
+    owed = job ~= nil and job.step == "asked" and answerTicks or nil;
+    track, job, readIn, knobIn, misses = nil, nil, nil, nil, 0;
+    slot, used = 0, nil;
+    on, allOn, stateTurn = {}, true, 0;
+    placeBefore = nil;
 end
+
+-- The MPC's window, without the one that it shows for a moment while it saves or loads for us.
+function effects.mpcPopup()
+    local popup = mpc.engineMode.CurrentPopup.value;
+    return popup == "Progress" and quiet > 0 and "No Popup" or popup;
+end
+
+local function tell(command, a, b)
+    a, b = math.max(-32, math.min(63, a or 0)), math.max(-32, math.min(63, b or 0));
+    kompleteKontrolS61Controls.midiOut.SendMIDISysex(helperId .. "\7" .. command .. string.char(64 + a, 64 + b),
+        helperPortIndex);
+end
+
+local function hasEffects()
+    return not withoutEffects[mpc.tracks.currentTrack.Type.value];
+end
+
+local function isPage()
+    local mode = mpc.engineMode.CurrentMode.value;
+    return effects.connected and kompleteKontrolS61 ~= nil and knobPages[(kompleteKontrolS61.GetPage())] == "effects" and
+        mode ~= "Clip Matrix" and mode ~= "Step Sequencer" and mpc.tracks.normalTracks.Count.value > 0;
+end
+
+-- Whether the encoder picks a slot. It stays the data wheel on a track without effects, and while the MPC
+-- shows a screen that needs one.
+function effects.hasEncoder()
+    return isPage() and hasEffects() and encoderModes[mpc.engineMode.CurrentMode.value] and
+        (buttonView() == nil or effects.open);
+end
+
+local function isChoosing()
+    return job ~= nil and job.kind == "choice";
+end
+
+-- The effects that were switched on or off while the MPC loaded: it loads them as they were before.
+local function switchAgain()
+    for which, state in pairs(job.switches) do
+        mpc.tracks.SetInsertEnabled(track, which, state);
+    end
+end
+
+local function drop()
+    if job ~= nil and job.step == "asked" then
+        owed = answerTicks;
+    elseif job ~= nil and job.step == "loaded" then
+        switchAgain();
+    end
+    job = nil;
+end
+
+-- Close the list. The helper takes the choice from it, so that ends too, unless its file is there already.
+local function close()
+    if isChoosing() and job.step ~= "load" and job.step ~= "loaded" then
+        drop();
+    end
+    if effects.open then
+        effects.open = false;
+        tell("C");
+    end
+end
+
+local function goTo(step)
+    job.step, job.ticks = step, answerTicks;
+end
+
+local function start(kind, step)
+    job = { kind = kind, switches = {} };
+    goTo(step);
+end
+
+-- Show nothing until the effects have been read again.
+local function forget()
+    drop();
+    knobIn, used = nil, nil;
+    on, allOn, effects.stale = {}, true, false;
+    tell("X");
+    readIn = trackTicks;
+end
+
+-- The MPC did not save, a message was lost, or the helper has gone.
+local function fail()
+    local kind = job.kind;
+    misses = misses + 1;
+    close();
+    forget();
+    if kind ~= "read" then
+        show("Effects", "cannot be changed");
+    elseif misses == maxMisses then
+        show("Effects", "cannot be read");
+    end
+end
+
+-- The MPC runs our timer while it saves or loads, and nothing else may start then.
+local function run(call, ...)
+    busy, quiet = true, quietTicks;
+    local ok, result = pcall(call, ...);
+    busy = false;
+    return ok and result ~= false;
+end
+
+local function readState(which)
+    if which == effectSlots then
+        allOn = mpc.tracks.GetGlobalInsertEnabled(track);
+    else
+        on[which] = mpc.tracks.GetInsertEnabled(track, which);
+    end
+end
+
+-- The next step of the job. The current track is the job's, and no window is up.
+local function advance()
+    local this = job;
+    if job.step == "file" then
+        local saved = run(mpc.project.SaveTrackFXRack, track, savedFile);
+        if job ~= this then
+            return;
+        elseif saved then
+            goTo("saved");
+        else
+            fail();
+        end
+    elseif job.step == "saved" and job.kind == "read" and knobIn ~= nil then
+        job, readIn = nil, 1;                            -- a knob was turned meanwhile: its change first
+    elseif job.step == "saved" then
+        goTo("asked");
+        tell(job.kind == "read" and "N" or "G", job.kind == "choice" and 1 or 0);
+    elseif job.step == "load" then
+        effects.loading = true;
+        run(mpc.project.Load, changedFile);              -- it always returns true, so read them again
+        effects.loading = false;
+        if job == this then
+            goTo("loaded");
+        end
+    elseif job.step == "loaded" then
+        switchAgain();
+        if isChoosing() then
+            close();
+        end
+        job, readIn = nil, 1;
+    end
+end
+
+local function countDown(ticks)
+    return ticks ~= nil and math.max(0, ticks - 1) or nil;
+end
+
+-- Whose effects the page shows, and whether to read them again.
+local function follow(name)
+    local mode, window = mpc.engineMode.CurrentMode.value, effects.mpcPopup();
+    local place = mode .. "/" .. window;
+    if placeBefore ~= nil and place ~= placeBefore then
+        -- After the MPC's own pages of effects at once, else with the next touch: the MPC shows a window for
+        -- a moment each time.
+        effects.stale = true;
+        if string.find(placeBefore, "[Ff][Xx]") or string.find(placeBefore, "Effect") then
+            readIn = readIn or trackTicks;
+        end
+    end
+    placeBefore = place;
+    if track ~= nil and track ~= name or (job ~= nil or knobIn ~= nil) and window ~= "No Popup" then
+        close();                                         -- the MPC loads into the current track only, and in a
+        drop();                                          -- window the effects can become other ones
+        track, knobIn = nil, nil;
+    end
+    if not isPage() or idle then
+        close();
+        if job == nil and knobIn == nil then             -- a change is still finished
+            track, readIn = nil, nil;
+        end
+    elseif track == nil then
+        track, misses = name, 0;
+        forget();
+    elseif effects.stale and readIn == nil and (kompleteKontrolS61Controls.timer.Now() - lastTouch) & 0xFFFFFFFF < recentMs then
+        readIn = trackTicks;
+    end
+    if not hasEffects() then
+        readIn = nil;
+    end
+    if effects.open and (buttonView() ~= "fxlist" or not encoderModes[mode]) then
+        close();                                         -- a window, the Setup page or another screen came up
+    end
+end
+
+function effects.tick()
+    if busy or kompleteKontrolS61 == nil or mpc.tracks.normalTracks.Count.value == 0 then
+        return;
+    end
+    local popup = mpc.engineMode.CurrentPopup.value;
+    quiet = popup == "Progress" and quiet or math.max(0, quiet - 1);
+    follow(mpc.tracks.currentTrack.Name.value);
+    readIn, knobIn, owed = countDown(readIn), countDown(knobIn), countDown(owed);
+    if owed == 0 then
+        owed = nil;
+    end
+    if job ~= nil then
+        job.ticks = job.ticks - 1;
+        if job.ticks <= 0 then
+            fail();
+        end
+    end
+    if popup ~= "No Popup" or owed ~= nil then
+        return;
+    elseif job ~= nil then
+        advance();
+    elseif knobIn == 0 then
+        knobIn = nil;
+        start("knobs", "file");
+    elseif readIn == 0 and knobIn == nil and misses < maxMisses then
+        start("read", "file");
+        job.outdated = effects.stale;
+        readIn, effects.stale = nil, false;
+    elseif track ~= nil and hasEffects() then
+        stateTurn = (stateTurn + 1) % ((effectSlots + 1) * stateTicks);
+        if stateTurn % stateTicks == 0 then
+            readState(stateTurn // stateTicks);
+        end
+    end
+end
+
+-- An answer of the helper.
+function effects.answered(answer)
+    if answer >= group then
+        effects.group = answer - group;
+    elseif answer == closed then
+        close();
+    elseif owed ~= nil then
+        owed = nil;                                      -- its job was dropped meanwhile
+    elseif job == nil or job.step ~= "asked" then
+        return;
+    elseif job.kind == "read" then
+        if answer >= shown then
+            job, used, misses = nil, answer - shown, 0;
+            for which = 0, effectSlots do
+                readState(which);
+            end
+        else
+            goTo("answered");
+            fail();
+        end
+    elseif answer == opened then
+        job = nil;
+    elseif answer == load then
+        kompleteKontrolS61Controls.ShowMessage("Effects", "loading");
+        goTo("load");
+    elseif answer == save then
+        goTo("file");
+    elseif answer == changed or answer == failed then
+        goTo("answered");
+        close();
+        job, readIn = nil, 1;
+        if answer == failed then
+            show("Effects", "cannot be changed");
+        end
+    end
+end
+
+-- The encoder turned: another slot, or another line of the list.
+function effects.turn(count)
+    if not effects.open then
+        slot = math.max(0, math.min(effectSlots - 1, slot + count));
+    elseif not isChoosing() then
+        tell("T", count);
+    end
+end
+
+-- The encoder pushed: open the list, or take the line marked in it.
+function effects.push()
+    misses = 0;                                          -- if they could not be read, try again
+    if not effects.open then
+        if used ~= nil then
+            effects.open = true;
+            tell("O", slot);
+        end
+    elseif knobIn == nil and owed == nil and (job == nil or job.kind == "read" and job.step ~= "asked") then
+        start("choice", "asked");
+        tell("P");
+    end
+end
+
+-- The encoder pushed to a side in the list.
+function effects.step(note)
+    if isChoosing() then
+        return;
+    elseif note == cursorUpNote or note == cursorDownNote then
+        tell("T", note == cursorUpNote and -rowsPerPush or rowsPerPush);
+    else
+        tell(note == cursorLeftNote and "L" or "R");
+    end
+end
+
+-- F1-F8 in the list.
+function effects.showGroup(number)
+    if not isChoosing() then
+        tell("F", number);
+    end
+end
+
+-- A knob turned: another preset, or on and off.
+function kompleteKontrolS61Controls.TurnEffect(which, isPreset, places)
+    misses = 0;
+    if effects.open or not hasEffects() or used == nil or track ~= mpc.tracks.currentTrack.Name.value then
+        return;
+    end
+    slot = which;
+    if used >> which & 1 == 0 then
+        show("Effect " .. which + 1, "none yet");
+    elseif not isPreset then
+        on[which] = places > 0;
+        if job ~= nil and job.kind ~= "read" then
+            job.switches[which] = on[which];             -- the MPC loads what it saved before: once more after it
+        end
+        if not effects.loading then
+            mpc.tracks.SetInsertEnabled(track, which, on[which]);
+        end
+        show("Effect " .. which + 1, on[which] and "on" or "off");
+    elseif knobIn == nil and (job == nil and effects.stale or job ~= nil and job.outdated) then
+        readIn = job == nil and 1 or readIn;             -- the preset may be another one by now: read it first
+    else
+        tell("K", which, places);
+        knobIn = knobTicks;
+    end
+end
+
+-- Another track must not be selected then: the MPC loads into the current one.
+function kompleteKontrolS61Controls.IsLoadingEffects()
+    return effects.loading;
+end
+
+function effects.update()
+    for which = 0, effectSlots - 1 do
+        setText(slots.effectOn + which, on[which] == false and "0" or "1");
+    end
+    setText(slots.effectSlot, hasEffects() and (encoderModes[mpc.engineMode.CurrentMode.value] and slot or noSlot) or "");
+    setText(slots.effectsOn, allOn and "1" or "0");
+end
+
+end)();
 
 ----------------------------------------- BUTTONS ---------------------------------------------
 
 -- Ask the MPC for a screen or window. It can refuse without a word: checkAsked tells.
 local askedTicks = 10;
 local function askFor(mode)
-    asked = { mode = mode, popup = mpc.engineMode.CurrentPopup.value, ticks = askedTicks };
+    asked = { mode = mode, popup = effects.mpcPopup(), ticks = askedTicks };
     mpc.engineMode.RequestModeChange(mode);
 end
 
@@ -2063,7 +2521,7 @@ local function checkAsked()
     if asked == nil then
         return;
     end
-    local popup = mpc.engineMode.CurrentPopup.value;
+    local popup = effects.mpcPopup();
     if mpc.engineMode.CurrentMode.value == asked.mode or popup == asked.mode or popup ~= asked.popup then
         asked = nil;                                     -- it is there, or the MPC tells something itself
         return;
@@ -2091,7 +2549,6 @@ local function toggleMode(mode)
 end
 
 -- Switch Mute or Solo of a track on or off.
-local masterTypes = { Send = true, Submix = true, Output = true };                  -- "Send" is a return
 local function toggleTrack(track, what, label)
     if track == nil then
         show(label or what, "select a track");
@@ -2123,6 +2580,9 @@ local function pressTrack(position)
     elseif currentView == "setup" then
         setup.showTab(position + 1);
         return;
+    elseif currentView == "fxlist" then
+        effects.showGroup(position);
+        return;
     elseif currentView == "steps" and muteOrSolo == nil then
         mpc.controlSurface.stepSequencer.Tap(kompleteKontrolS61.GetStepPage() * 8 + position + 1);
         return;
@@ -2151,9 +2611,7 @@ local function pressTrack(position)
             kompleteKontrolS61Controls.clipMatrixAperture.TriggerClip(position, clipRow);
         end
     elseif held[shiftNote] then
-        if options.shiftKeys == setup.shiftMonitor and isMaster then
-            show(track.Name.value, "no monitor");
-        elseif options.shiftKeys == setup.shiftMonitor then
+        if options.shiftKeys == setup.shiftMonitor then
             setup.stepMonitor(track);
         else
             toggleTrack(track, table.unpack(setup.shiftJobs[options.shiftKeys]));
@@ -2176,13 +2634,17 @@ local function stepClipRow(count)
     clipRow = row - rowsBefore;
 end
 
--- The encoder on the Setup and Mixer pages, in Clip Launch and the Step Sequencer. Returns false where it is the
+-- The encoder on the Setup, Mixer and Effects pages, in the list of effects, in Clip Launch and the Step
+-- Sequencer. Returns false where it is the
 -- data wheel.
 local function turnEncoder(count)
     if addingTrack then
         return true;
     elseif buttonView() == "setup" then
         setup.turn(count);
+        return true;
+    elseif buttonView() == "fxlist" then
+        effects.turn(count);
         return true;
     end
     local currentView = not held[shiftNote] and buttonView() or nil;
@@ -2195,6 +2657,8 @@ local function turnEncoder(count)
     elseif onMixerPage() and not held[shiftNote] then
         usedHeld[muteNote], usedHeld[soloNote] = true, true;           -- letting go must not mute the new track
         kompleteKontrolS61.StepTrack(count);
+    elseif effects.hasEncoder() and not held[shiftNote] then
+        effects.turn(count);
     else
         return false;
     end
@@ -2205,6 +2669,9 @@ local function pushEncoderSideways(note)
     if buttonView() == "setup" then
         setup.step(note);
         return;
+    elseif buttonView() == "fxlist" then
+        effects.step(note);
+        return;
     end
     local currentView = not held[shiftNote] and (onMixerPage() and "mixer" or buttonView()) or nil;
     if (currentView == "clips" or currentView == "mixer") and (note == cursorUpNote or note == cursorDownNote) then
@@ -2212,6 +2679,8 @@ local function pushEncoderSideways(note)
     elseif currentView == "mixer" then
         usedHeld[muteNote], usedHeld[soloNote] = true, true;
         kompleteKontrolS61.StepTrackGroup(note == cursorLeftNote and -1 or 1);
+    elseif currentView == "clips" and effects.loading then
+        return;                                          -- the MPC loads into the current track
     elseif currentView == "clips" and note == cursorLeftNote then
         mpc.tracks.currentTrack.Previous();
     elseif currentView == "clips" then
@@ -2310,7 +2779,7 @@ local shiftPresses = {
     [keyModeNote] = function()
         if mpc.tracks.normalTracks.Count.value == 0 then
             show("Add Track", "add the first one on the MPC");       -- the screens stand still
-        elseif mpc.engineMode.CurrentPopup.value ~= "No Popup" then
+        elseif effects.mpcPopup() ~= "No Popup" then
             show("Add Track", "close the MPC's window first");
         else
             addingTrack = not addingTrack;
@@ -2364,7 +2833,7 @@ end
 ---------------------------- Called from MPC ---------------------------
 
 function kompleteKontrolS61Controls.HandleMIDINoteOn(channel, note, velocity)
-    local onlyWakes = idle and buttonView() == "setup";  -- the encoder must not change what is not on screen
+    local onlyWakes = idle and (buttonView() == "setup" or effects.hasEncoder());    -- the encoder must not change what is not on screen
     display.wake();
     legendWait = note == shiftNote and next(held) == nil and next(touched) == nil and strip == nil and legendTicks or nil;
     if note >= firstTouchNote and note <= lastTouchNote then
@@ -2393,6 +2862,8 @@ function kompleteKontrolS61Controls.HandleMIDINoteOn(channel, note, velocity)
     elseif note == pushNote then
         if buttonView() == "setup" then
             setup.push();
+        elseif buttonView() == "fxlist" or effects.hasEncoder() and not held[shiftNote] then
+            effects.push();
         elseif buttonView() == "clips" and held[shiftNote] then
             -- StopAllClips() starts the third row if it has clips (3.11). An empty row stops every track.
             mpc.clipMatrix.TriggerRow(mpc.clipMatrix.GetRows());
@@ -2413,6 +2884,7 @@ function kompleteKontrolS61Controls.HandleMIDINoteOn(channel, note, velocity)
         fullLevel[which] = not fullLevel[which];
         mpc.controlSurface.fullLevel.Press();
     elseif mpcButtons[note] ~= nil then
+        effects.stale = effects.stale or note == undoNote;
         setup.open = setup.open and not screenButtons[note];
         asked = not screenButtons[note] and asked or nil;
         if note ~= shiftNote or shiftWait == 0 or not shiftByTimer then
@@ -2425,7 +2897,11 @@ function kompleteKontrolS61Controls.HandleMIDINoteOn(channel, note, velocity)
         end                                              -- else the timer presses it soon
     elseif modeButtons[note] ~= nil then
         local screen = setup.screenOf(modeButtons[note], held[shiftNote]);
-        if not setup.open or mpc.engineMode.CurrentMode.value ~= screen then
+        local there = mpc.engineMode.CurrentMode.value == screen;
+        if there and screen == "Track Mixer" and options.mixerPage == setup.mixerFollows and
+            kompleteKontrolS61 ~= nil and knobPages[(kompleteKontrolS61.GetPage())] ~= "mixer" then
+            kompleteKontrolS61.ShowMixer(true);          -- a page button had left it
+        elseif not setup.open or not there then
             toggleMode(screen);
         end
         setup.open = false;
@@ -2499,8 +2975,11 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
     elseif cc == optionsSentCC then
         setup.allSent(value);
         return;
+    elseif cc == effectsCC then
+        effects.answered(value);
+        return;
     end
-    local onlyWakes = idle and buttonView() == "setup";
+    local onlyWakes = idle and (buttonView() == "setup" or effects.hasEncoder());
     display.wake();
     legendWait = nil;
     if cc == encoderCC and onlyWakes then
@@ -2513,6 +2992,8 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
         return;
     elseif cc == takenOverCC then
         kompleteKontrolS61.SetTakenOver(value > 0);
+        effects.reset();
+        effects.connected = value > 0;
         kompleteKontrolS61.SetSpeed(setup.speed());
         addingTrack = false;
         sentTexts = {};                                  -- a helper that just started has none
@@ -2555,6 +3036,7 @@ function kompleteKontrolS61Controls.HandleTimer()
         addingTrack = false;
     end
     holdShiftAgain();
+    effects.tick();
     addTrackWait = math.max(0, addTrackWait - 1);
     readRecording();
     setup.saveAgain();
@@ -2590,6 +3072,7 @@ function kompleteKontrolS61Controls.OnLoad()
     strip = nil;
     sentStrip = nil;
     setup.reset();
+    effects.reset();
     display.wake();
 
     local aperture = kompleteKontrolS61Controls.clipMatrixAperture;
@@ -2599,7 +3082,7 @@ function kompleteKontrolS61Controls.OnLoad()
     aperture.SetRows(clipRows);
     aperture.SetLabel("S61");
 
-    for cc = encoderCC, stripCC do
+    for cc = encoderCC, effectsCC do
         kompleteKontrolS61Controls.mappings.script.AddCCToScript(channel, cc);
     end
     for cc = firstOptionCC, optionsSentCC do
@@ -2628,7 +3111,7 @@ function kompleteKontrolS61Controls.OnUnload()
     for note = firstNote, lastNote do
         kompleteKontrolS61Controls.mappings.script.RemoveNoteToScript(channel, note);
     end
-    for cc = encoderCC, stripCC do
+    for cc = encoderCC, effectsCC do
         kompleteKontrolS61Controls.mappings.script.RemoveCCToScript(channel, cc);
     end
     for cc = firstOptionCC, optionsSentCC do

@@ -15,6 +15,7 @@
 //   CC 110          the note of a key that was just pressed. The keys themselves reach the MPC
 //                   directly; the helper only listens, so the script can tell which pad is which note.
 //   CC 111          a finger on the touch strip: 1 (left) to 127 (right), 0 = it let go
+//   CC 112          an answer for the Effects page, see effects.h
 //   CC 70-89        the options saved for the script, in order, when it asks for the controls
 //
 // MIDI it accepts on the same port:
@@ -35,6 +36,7 @@
 //   F0 7D 53 36 31 06 ... F7   save the script's options: up to 20 values, each 32 + 0-94. A script cannot
 //                   write files. The helper keeps them in options.txt, in its own folder, and does not know
 //                   what they mean.
+//   F0 7D 53 36 31 07 ... F7   a command for the Effects page: a letter and up to two values, see effects.h
 //
 // Taking over (HID output report 0xA0) holds in the keyboard's RAM only: the knobs, buttons and
 // ribbon stop sending their own MIDI. Keys and wheels are not affected. The keyboard forgets it when
@@ -62,6 +64,7 @@
 #include <unistd.h>
 
 #include "display.h"
+#include "effects.h"
 #include "levels.h"
 
 #define PORT_NAME "S61 Controls"
@@ -81,6 +84,7 @@
 #define TAKEN_CC 109
 #define KEY_CC 110
 #define STRIP_CC 111
+#define EFFECTS_CC 112
 #define FIRST_OPTION_CC 70
 #define OPTIONS_SENT_CC 90
 #define OPTION_COUNT 20
@@ -481,6 +485,8 @@ static void handle_sysex(int fd) {
         }
     } else if (command == 6) {
         save_options(sysex + sizeof id + 1, sysex_length - (unsigned)sizeof id - 2);
+    } else if (command == 7) {
+        effects_command(sysex + sizeof id + 1, sysex_length - (unsigned)sizeof id - 2);
     } else if (command == 1) {
         send_options();
         want_takeover = 1;
@@ -634,21 +640,23 @@ static void run(int fd, unsigned char *flags) {
 
     long long until = now_ms_() + 1000;
     int nseq = snd_seq_poll_descriptors_count(seq, POLLIN);
-    if (nseq < 0 || nseq > 7) nseq = 0;
+    if (nseq < 0 || nseq > 6) nseq = 0;
     for (;;) {
         struct pollfd pfd[8];
         int n = 0;
         if (fd >= 0) pfd[n++] = (struct pollfd){.fd = fd, .events = POLLIN};
         int seq_first = n;
         n += snd_seq_poll_descriptors(seq, pfd + n, (unsigned)nseq, POLLIN);
+        pfd[n] = (struct pollfd){.fd = effects_fd(), .events = POLLIN};    // -1 is skipped
 
         if (fd >= 0 && keys_client < 0) listen_to_keys();
         long long left = until - now_ms_();
         if (fd < 0 && left <= 0) return;   // time to look for the keyboard again
-        int ready = poll(pfd, (nfds_t)n, fd < 0 ? (int)left : keys_client < 0 ? 1000 : -1);
+        int ready = poll(pfd, (nfds_t)n + 1, fd < 0 ? (int)left : keys_client < 0 ? 1000 : -1);
         if (ready < 0 && errno != EINTR) return;
         if (ready <= 0) continue;
 
+        for (int answer; (answer = effects_answer()) != 0;) send_cc(EFFECTS_CC, answer);
         for (int i = seq_first; i < n; i++)
             if (pfd[i].revents & POLLIN) { read_seq(fd); break; }
         if (fd >= 0 && (pfd[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
@@ -693,6 +701,7 @@ int main(int argc, char **argv) {
     find_options();
     if (!display_start()) logf_("the screens stay off: no thread");
     else if (!levels_start()) logf_("no meters: no thread");
+    if (!effects_start()) logf_("no Effects page: %s", strerror(errno));
     logf_("sequencer port \"%s\" open", PORT_NAME);
 
     for (;;) {

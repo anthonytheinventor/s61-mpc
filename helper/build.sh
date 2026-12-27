@@ -20,8 +20,8 @@ build() {
     shift 3
     local cflags="-O2 -Wall -Wextra $* -isystem $INC"
     libdir=$(cd "$libdir" && pwd)
-    $cc-gcc $cflags -o "$OUT/s61helper$suffix" "$HERE/s61helper.c" "$HERE/display.c" "$HERE/screens.c" "$HERE/levels.c" "$HERE/meters.c" -pthread \
-        "$libdir/libasound.so.2" -Wl,-rpath-link,"$libdir" -Wl,--allow-shlib-undefined -lm
+    $cc-gcc $cflags -o "$OUT/s61helper$suffix" "$HERE/s61helper.c" "$HERE/display.c" "$HERE/screens.c" "$HERE/levels.c" "$HERE/meters.c" "$HERE/effects.c" -pthread \
+        "$libdir/libasound.so.2" -Wl,-rpath-link,"$libdir" -Wl,--allow-shlib-undefined -lm -ldl
     $cc-gcc $cflags -shared -fPIC -o "$OUT/libs61launch$suffix.so" "$HERE/s61launch.c"
     $cc-strip "$OUT/s61helper$suffix" "$OUT/libs61launch$suffix.so"
     for f in "$OUT/s61helper$suffix" "$OUT/libs61launch$suffix.so"; do

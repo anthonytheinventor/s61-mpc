@@ -14,7 +14,8 @@
 
 // Slots. Those with "8 *" or a similar note hold one text per column, left to right.
 enum {
-    S_PAGE = 0,                              /* qlinks mixer perform clips steps popup idle setup legend */
+    S_PAGE = 0,                              /* qlinks track mixer perform clips steps popup idle setup legend
+                                                effects fxlist */
     S_TRACK_NAME = 1,                        /* 8 * name, empty = no track */
     S_TRACK_COLOR = 9,                       /* 8 * rrggbb */
     S_TRACK_FLAGS = 17,                      /* 8 * letters: c current, m muted, s soloed, a armed,
@@ -46,7 +47,8 @@ enum {
     S_BARS = 103,
     S_KNOB_PAGE = 104,                       /* 1 or 2, on the Q-Links page */
     S_PRESET_NUMBER = 105,
-    S_PRESET_LIST = 106,                     /* 5 * preset names, the current one in the middle */
+    S_PRESET_LIST = 106,                     /* 5 * preset names, the current one in the middle, on
+                                                the Track and Perform pages */
     S_TRACK_LIST = 111,                      /* 5 * "rrggbb number name" */
     S_TRACK_LIST_ROW = 116,                  /* 0-4 = the current track */
     S_FIRST_ROW = 117,                       /* number of the first clip row shown, 0 = the arrangement */
@@ -62,7 +64,7 @@ enum {
     S_POPUP = 196,                           /* the popup's title */
     S_CORRECT = 197,                         /* Timing Correct: 1 = on, 0 = off, empty = other popup */
     S_STRENGTH = 198,
-    S_MONITOR = 199,                         /* 8 * OFF, IN or AUTO, on the Mixer page */
+    S_MONITOR = 199,                         /* 8 * OFF, IN, AUTO or MERGE, on the Mixer page, empty = none */
     S_TAB = 207,                             /* Setup: 0-6 = the tab shown */
     S_TITLE = 208,                           /* the list's title, and its color or empty */
     S_TITLE_COLOR = 209,
@@ -82,16 +84,34 @@ enum {
     S_MESSAGE = 239,                         /* what a button just did, for two seconds */
     S_LEGEND = 240,                          /* 36 * "BUTTON|what it does with Shift", 4 columns of 9 */
     S_KNOB_ROW = 276,                        /* what the knobs move on the Mixer page: 0 = volume, 1 = pan,
-                                                2-5 = sends 1-4 */
+                                                2 = monitor, 3-6 = sends 1-4 */
     S_SEND = 277,                            /* 32 * "level text", level 0-1000, empty = the track has no
                                                 sends; 4 rows of 8, on the Mixer page */
     S_LEVEL = 309,                           /* 8 * "left right", 0-METER_H, empty = no meter. The
                                                 helper sets these itself, see levels.c */
     S_OUT_LEVEL = 317,                       /* the same for the main output */
-    SLOT_COUNT = 318
+    S_FX_NAME = 318,                         /* Effects: 4 * the effect in a slot, empty = none, a space = not known yet */
+    S_FX_PRESET = 322,                       /* 4 * 3 presets, the one in use in the middle */
+    S_FX_NUMBER = 334,                       /* 4 * its number, empty = settings that are no preset */
+    S_FX_COUNT = 338,                        /* 4 * how many presets there are, empty = none */
+    S_FX_ON = 342,                           /* 4 * 1 = on, 0 = off */
+    S_FX_SLOT = 346,                         /* 0-3 = the slot marked, empty = the track cannot have any */
+    S_FX_ALL = 347,                          /* 0 = all effects of the track are switched off */
+    S_FX_GROUP = 348,                        /* the list of effects: 0-7 = the type shown */
+    S_FX_LIST_SLOT = 349,                    /* 1-4 = the slot it is for */
+    S_FX_LIST = 350,                         /* 7 * a line on the left screen */
+    S_FX_ROW = 357,                          /* 0-6 = the one marked */
+    S_FX_BAR = 358,                          /* "top height" of the scroll bar, 0-194, empty = none */
+    S_FX_SIDE = 359,                         /* 1 = the encoder moves in the presets, or in a folder */
+    S_FX_KIND = 360,                         /* what the right screen shows: presets, rack, folder, none, empty */
+    S_FX_TITLE = 361,
+    S_FX_NOTE = 362,
+    S_FX_ITEM = 363,                         /* 6 * a line on it */
+    S_FX_PICK = 369,                         /* 0-5 = the one marked, or -1 */
+    SLOT_COUNT = 370
 };
 #define SLOT_SIZE 48
-#define METER_H 96                           /* the height of the Mixer page's faders and meters */
+#define METER_H 96                           /* the height of the faders and meters */
 
 // Store a text. Returns 1 if it changed, and marks what has to be drawn again.
 int screens_set(unsigned slot, const char *text, unsigned length);
