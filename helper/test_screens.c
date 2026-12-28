@@ -139,7 +139,7 @@ static void random_text(int slot) {
     static const char *const rows[] = {"0", "1", "2", "3", "4", "5", "6", ""}, *const sends[] = {"", "0 -INF dB", "501 -6.00dB", "1000 0.00dB", "9999 x"};
     static const char *const lists[] = {"", "0", "1", "2", "3", "7", "-1", "presets", "rack", "folder", "none", "AIR Non-Lin Reverb", "44 PRESETS", "10 60"};
     static const char *const shapes[] = {"", "s 0 20 10 40 50 30 37 37 37 3", "a 0 0 0 100 0 0 89 66 0 -1", "e 0 10 0 5 0 0 50 50 50 1",
-        "s 999 -5 100 100 1000 100 0 100 999 9", "points 0 3", "choose 151 156", "choose 9999 7", "x", "wave", "list", "none", "slots"};
+        "s 999 -5 100 100 1000 100 0 100 999 9", "points 0 3", "choose 151 156", "choose 9999 7", "x", "wave", "list", "drive", "none", "slots", "inserts", "inserts"};
     static const char *const sounds[] = {"wave 5 1", "wave 5 1 250", "wave 5 1 99999", "curve 5 1", "", "2 |AMP|FILTER|PITCH", "so-s----2", "--------1", "SAMPLE|A name that is much too long for its place", "=Remove?", "-TYPE|AHDS", "=SAMPLE PLAYS|One Shot", "A01  Kick", "150 151"};
     static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
     static const char *const songs[] = {"", "1 16 16", "1 32 8", "33 64 200", "1 9999 3", "5 1 9", "0 480", "120 121", "-5 2000", "959", "-3", "5000", "0", "aLead", "cBeat 1", "qBeat 2", "-",
@@ -148,7 +148,10 @@ static void random_text(int slot) {
     static const char *const rolls[] = {"", "000>0B17000@0@o", "100>5O0000>00", "0000_1000001", "zz~~~~~~", "300", "448 56", "12"};
     static const char *const places[] = {"", "1 ucfp 8 92.0", "7 x - -", "12 ucprf 128 119.95", "3 un 1 92.0", "128 xcf - -", "0 u 1 1", "5", "-3 u - -",
         "1 2 4 p 2", "2 128 1 f 0", "3 5 0 - 0", "4 1 9999 pf 9999", "9 0 0 ef 0", "16 300 -5 p 1", "*Rec goes to \x01""02 on track 1", "\x01""22\x01""00\x01zz", "\x01", "400", "-1"};
-    if (slot >= S_SEQ_CARD && rand() % 8) set(slot, places[(size_t)rand() % (sizeof places / sizeof places[0])]);
+    static const char *const files[] = {"", "/Drum Loops|", "Kick 01|0.51 s", "A long name of a sa...he end 120 bpm|12345:59", "=No samples in this folder", "0", "3", "9", "-1", "0 7", "40 3000", "2990 3000", "x",
+        "Internal storage / .. / Drum Loops"};
+    if (within(slot, S_DRIVE, 11)) set(slot, files[(size_t)rand() % (sizeof files / sizeof files[0])]);
+    else if (slot >= S_SEQ_CARD && rand() % 8) set(slot, places[(size_t)rand() % (sizeof places / sizeof places[0])]);
     else if (within(slot, S_ROLL_VIEW, ROLL_ALL) && rand() % 4)
         set(slot, slot == S_ROLL_VIEW ? views[(size_t)rand() % (sizeof views / sizeof views[0])] : rolls[(size_t)rand() % (sizeof rolls / sizeof rolls[0])]);
     else if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
@@ -576,6 +579,19 @@ int main(int argc, char **argv) {
         rows_right = rows_right && (dot > 20) == (i == 0) && (clips > 10) == (i == 0);
     }
     bad += expect("the list of tracks tells mute, solo, arm and clip", rows_right);
+    // The encoder to the right names the marked track. The lines after the tracks have no sound to tell of.
+    int right_names = 1;
+    set(S_BUTTON, "SELECT");
+    for (int track = 1; track >= 0; track--) {
+        set(S_OPTION, track ? "SOUND" : "");
+        screens_draw(picture);
+        int ink = 0;
+        for (int y = 250; y < 262; y++)
+            for (int x = 496 + 3 * 113; x < 496 + 4 * 113; x++) ink += picture[y][x] == to_565(DISABLED);
+        right_names = right_names && (ink > 20) == track;
+    }
+    set(S_BUTTON, "");
+    bad += expect("and that right names a track, on the lines of tracks only", right_names);
 
     // A name by letters: one letter has the frame, and moves with its row and place.
     int spelled = 1;
@@ -779,6 +795,22 @@ int main(int argc, char **argv) {
     set(S_STATUS, "");
     good = good && update();
     bad += expect("what a button did and recording show over it, and go away again", told && memcmp(whole, picture, sizeof whole) == 0);
+
+    // One of the MPC's own pages: the same, but a button of the MPC's page can have its place above F1-F6.
+    set(S_BUTTON + 3, "");
+    set(S_PAGES, "2");
+    good = good && update();
+    int alike_first = memcmp(whole, picture, sizeof whole) == 0;
+    set(S_BUTTON + 5, "ARM");
+    good = good && update();
+    int own = 0, not_there = 0;
+    for (int y = 0; y < SCREEN_H; y++) for (int x = 0; x < CANVAS_W; x++) {
+        int differs = picture[y][x] != whole[y][x];
+        if (y < WINDOW_Y && x / COLUMN == 5) own += differs; else not_there += differs;
+    }
+    bad += expect("a page of the MPC's looks like a plugin's, with a button of its own if there is one", alike_first && own > 500 && not_there == 0);
+    set(S_BUTTON + 5, "");
+    set(S_PAGES, "");
 
     {
     // The clip page: where a take goes, what waits and what records can be told apart, and the meters.

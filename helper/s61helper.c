@@ -65,6 +65,7 @@
 
 #include "display.h"
 #include "effects.h"
+#include "instruments.h"
 #include "levels.h"
 
 #define PORT_NAME "S61 Controls"
@@ -531,6 +532,8 @@ static void find_options(void) {
         options_path[0] = 0;
         return;
     }
+    strcpy(slash + 1, "samples.txt");
+    samples_remember(options_path);
     strcpy(slash + 1, "options.txt");
     load_options();
 }

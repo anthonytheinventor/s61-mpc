@@ -126,6 +126,11 @@ static int page_there(struct picture *p) {
     return pixel(p, LIST_W + 3, 1) != PAGE_BACK && (low == TITLE_BACK || low == EDGE) ? WINDOW_LIST : 0;
 }
 
+// The keys to type a name with fill the screen under such a header.
+static int letters_there(struct picture *p) {
+    return pixel(p, 3, 1) == PAGE_BACK && pixel(p, WIDTH - 3, PAGE_HEADER_H - 2) == PAGE_BACK && pixel(p, 3, PAGE_BOTTOM - 3) == TITLE_BACK && pixel(p, WIDTH - 3, HEIGHT - 3) == TITLE_BACK;
+}
+
 static int zero_row(struct picture *p, int y) {
     int zero = 0;
     for (int i = 0; i <= 16; i++) zero += pixel(p, 3 + 1273 * i / 16, y) == 0;
@@ -149,12 +154,38 @@ static int find_plugin(struct picture *p, struct window *w) {
     return 1;
 }
 
+#define HANDLE 0x2F2F34u                     /* the tab that pulls down the MPC's menu, on every page */
+// The script says which page is open. This only has to tell which picture has it.
+static int find_page(struct picture *p, struct window *w) {
+    w->covered = letters_there(p);
+    if (!w->covered && (pixel(p, WIDTH / 2, 4) != HANDLE || pixel(p, WIDTH / 2 - 100, 4) == HANDLE || zero_row(p, HEIGHT - 2) < 16)) return 0;
+    w->full_screen = WINDOW_PAGE;
+    w->left = w->top = w->header = 0;
+    w->right = WIDTH - 1;
+    w->bottom = HEIGHT;
+    return 1;
+}
+
+// It shows itself, and not a list or number pad that opened over it.
+static int on_page(const struct window *w) { return w->page && !w->header; }
+
+// How many of 34 points on the lines over and under a window have their color.
+static int lines_there(struct picture *p, int left, int right, int top, int bottom) {
+    int there = 0;
+    for (int i = 0; i <= 16; i++) {
+        int at = left + (right - left) * i / 16;
+        there += (pixel(p, at, top) == EDGE) + (pixel(p, at, bottom) == EDGE);
+    }
+    return there;
+}
+
 // The MPC now and then paints something of the page behind over a window's edge for a moment. So one good
 // row will do, and the longer of the two sides counts.
 static int find(struct picture *p, struct window *w) {
     static uint32_t line[WIDTH];
     if (w->plugin) return find_plugin(p, w);
-    for (int go = 0; go < 3; go++) {
+    if (w->page && !page_there(p)) return find_page(p, w);
+    for (int go = w->page ? 3 : 0; go < 3; go++) {
         int row = MIDDLE_ROW + (go == 1 ? 30 : go == 2 ? -30 : 0);
         if (p->turned) for (int x = 0; x < WIDTH; x++) line[x] = pixel(p, x, row);
         else memcpy(line, (const uint32_t *)(uintptr_t)p->pixels + row * WIDTH, sizeof line);
@@ -167,12 +198,7 @@ static int find(struct picture *p, struct window *w) {
             int top = smaller(line_end(p, x, row, -1), line_end(p, right, row, -1));
             int bottom = larger(line_end(p, x, row, 1), line_end(p, right, row, 1));
             if (bottom - top < SMALLEST) continue;
-            int on_line = 0;
-            for (int i = 0; i <= 16; i++) {
-                int at = x + (right - x) * i / 16;
-                on_line += (pixel(p, at, top) == EDGE) + (pixel(p, at, bottom) == EDGE);
-            }
-            if (on_line < 30) continue;                      // of 34
+            if (lines_there(p, x, right, top, bottom) < 30) continue;
             w->left = x;
             w->right = right;
             w->top = top;
@@ -465,6 +491,172 @@ static void plan(struct window *w) {
     w->magnified = magnify;
 }
 
+// ---------------------------------------------------------------- the MPC's own pages
+// Where things are on the MPC's screen, and how large they get. Letters are about 3/4 of the MPC's where there is
+// room, and never less than half of them. The captions of F1-F6 are taken one by one, each with what is around it, because all six buttons
+// at once would have to be smaller.
+#define PAGE_SCALE 750
+#define SMALL_SCALE 600
+#define BUTTON_W (WIDTH / 6)
+#define CAPTION_FROM 756                     /* the rows of its letters */
+#define CAPTION_TO 784
+#define CAPTION_W 160
+#define KEY_W (CANVAS_W / 8)                 /* above one of F1-F8 */
+#define LIST_LINE 0xC7CDE1u                  /* the marked line of a list, */
+#define EVENT_LINE 0x343336u                 /* and that of List Edit */
+
+// A part of the page, its size on the S61 in thousandths.
+static void put(struct window *w, int x, int y, int width, int height, int to_x, int to_y, int scale) {
+    if (w->pieces < PIECES) w->piece[w->pieces++] = (struct piece){x, y, width, height, to_x, to_y, width * scale / 1000, height * scale / 1000};
+}
+
+static int bright(uint32_t c) { return (int)((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)); }
+
+// Whether a column of the buttons has a part of a letter in it: something else than the button's own color.
+static int has_ink(const struct window *w, int x) {
+    int back = bright(w->copy[CAPTION_FROM - 2][x]);
+    for (int y = CAPTION_FROM; y < CAPTION_TO; y++) if (abs(bright(w->copy[y][x]) - back) > 90) return 1;
+    return 0;
+}
+
+static void put_captions(struct window *w) {
+    for (int i = 0; i < 6; i++) {
+        int columns = 1, from = i * BUTTON_W + 8, to = (i + 1) * BUTTON_W - 8;
+        // One button with two ends, like - ZOOM +, has letters where two others meet.
+        if (i < 5) for (int x = to - 4; x < to + 20 && columns == 1; x++) columns += has_ink(w, x);
+        if (columns == 2) to += BUTTON_W;
+        int middle = (from + to) / 2;
+        while (from < to && !has_ink(w, from)) from++;
+        while (to > from && !has_ink(w, to)) to--;
+        if (from < to) {
+            int width = larger(columns == 2 ? 2 * CAPTION_W : CAPTION_W, to - from + 9), height = width * (WINDOW_Y - 1) / (columns * KEY_W);
+            if (width > CAPTION_W) middle = (from + to) / 2;
+            int x = clamp_to(middle - width / 2, 0, WIDTH - width), y = smaller(CAPTION_FROM + 14 - height * 9 / 14, HEIGHT - 2 - height);
+            w->piece[w->pieces++] = (struct piece){x, larger(y, PAGE_BOTTOM + 1), width, height, i * KEY_W + 1, WINDOW_ROWS, columns * KEY_W - 2, WINDOW_Y - 1};
+        }
+        i += columns - 1;
+    }
+}
+
+// The marked line of a list: the first and last row of this color at column x.
+static int marked_rows(const struct window *w, int x, int top, int bottom, uint32_t color, int rows[2]) {
+    for (int y = top; y < bottom; y++) {
+        if (!alike(w->copy[y][x], color)) continue;
+        rows[0] = y;
+        while (y < bottom && alike(w->copy[y][x], color)) y++;
+        rows[1] = y - 1;
+        if (y - rows[0] >= 20) return 1;
+    }
+    return 0;
+}
+
+// Which rows of a list to show: `height` of those from top to bottom, with the marked line, or at least row `other`. They stay while that is
+// among them.
+static int list_from(struct window *w, int x, int top, int bottom, int height, uint32_t color, int other) {
+    int rows[2] = {other, other}, y = w->view[0];
+    marked_rows(w, x, top, bottom, color, rows);
+    if (rows[0] < y + 8 || rows[1] > y + height - 8) y = (rows[0] + rows[1] - height) / 2;
+    return w->view[0] = clamp_to(y, top, larger(top, bottom - height));
+}
+
+#define BROWSER_LIST 301                     /* its first row */
+static void plan_browser(struct window *w) {
+    int height = WINDOW_ROWS * 1000 / PAGE_SCALE;
+    if ((w->copy[TAB_ROW][120] >> 16 & 255) > 150) {     // Sample Assign: the samples, and the pads they go to
+        put(w, 14, 30, 566, 66, 4, 0, SMALL_SCALE);
+        put(w, 826, 30, 230, 66, 342, 0, SMALL_SCALE);
+        int rows = (WINDOW_ROWS - 42) * 1000 / PAGE_SCALE;
+        put(w, 16, list_from(w, 200, 170, 722, rows, LIST_LINE, 170), 404, rows, 4, 42, PAGE_SCALE);
+        for (int i = 0; i < 4; i++) put(w, 434, 122 + i * 151, 836, 102, SCREEN_W + 4, i * 59, 565);
+        return;
+    }
+    put(w, 14, 20, 696, 86, 2, 0, 685);                                                        // the folder
+    put(w, 0, 112, 420, (WINDOW_ROWS - 62) * 1000 / SMALL_SCALE, 0, 62, SMALL_SCALE);           // Places
+    put(w, 438, 122, 378, 60, 253, 62, SMALL_SCALE);                                           // Search,
+    for (int i = 0; i < 2; i++) put(w, 437 + i * 381, 192, 378, 53, 253, 103 + i * 35, SMALL_SCALE);  // the filters,
+    put(w, 484, 252, 378, 48, 253, 180, SMALL_SCALE);                                          // and how many there are
+    put(w, 436, list_from(w, 430, BROWSER_LIST, PAGE_BOTTOM, height, LIST_LINE, BROWSER_LIST), 640, height, SCREEN_W, 0, PAGE_SCALE);
+}
+
+// The inputs on the left are the same for the Sampler and the Looper.
+static void plan_input(struct window *w) {
+    put(w, 4, 4, 418, 132, 2, 0, 760);
+    put(w, 4, 138, 212, 170, 2, 104, SMALL_SCALE);               // insert effects
+    put(w, 4, 654, 212, 80, 180, 188, 560);                      // monitor
+    put(w, 220, 278, 204, 418, 340, 0, 564);                     // threshold and level
+}
+
+static void plan_sampler(struct window *w) {
+    plan_input(w);
+    put(w, 640, 104, 426, 202, SCREEN_W + 4, 4, PAGE_SCALE);                                   // how long,
+    put(w, 780, 374, 158, 154, SCREEN_W + 342, 2, PAGE_SCALE);                                 // record,
+    put(w, 754, 534, 200, 196, SCREEN_W + 341, 119, SMALL_SCALE);                               // at most how long,
+    put(w, 620, 412, 66, 74, SCREEN_W + 80, 170, PAGE_SCALE);                                  // tuner and Auto Sampler
+    put(w, 1016, 412, 74, 74, SCREEN_W + 200, 170, PAGE_SCALE);
+}
+
+static void plan_looper(struct window *w) {
+    plan_input(w);
+    put(w, 440, 8, 800, 118, SCREEN_W, 0, SMALL_SCALE);
+    w->piece[w->pieces++] = (struct piece){426, 142, WIDTH - 426, 470, SCREEN_W, 72, SCREEN_W, 102};
+    put(w, 456, 620, 800, 98, SCREEN_W, 176, SMALL_SCALE);
+}
+
+#define FIELDS_FROM 553
+#define FIELDS_H 178                         /* rows of the two lines of fields */
+#define FIELDS_TO 1258                       /* the last column with one */
+static void plan_sample_edit(struct window *w) {
+    // Chop has its fields further to the left, Start at the very edge, and Cue where the first screen would end.
+    int chop = 0;
+    for (int y = FIELDS_FROM + 6; y < FIELDS_FROM + 26 && !chop; y++)
+        for (int x = 31; x < 76; x++) chop |= abs(bright(w->copy[y][x]) - bright(w->copy[y][x - 1])) > 40;
+    int cut = chop ? 556 : 616, scale = SCREEN_W * 1000 / (FIELDS_TO - cut), fields = FIELDS_H * scale / 1000, wave = WINDOW_ROWS - fields - 4;
+    put(w, 12, 8, 542, 78, 2, 0, SMALL_SCALE);
+    put(w, 880, 8, 176, 78, 366, 0, SMALL_SCALE);
+    w->piece[w->pieces++] = (struct piece){0, 136, WIDTH, 402, 0, 48, CANVAS_W, wave - 48};
+    put(w, 20, FIELDS_FROM, cut - 22, FIELDS_H, 0, WINDOW_ROWS - fields, scale);
+    put(w, cut, FIELDS_FROM, FIELDS_TO - cut, FIELDS_H, SCREEN_W, WINDOW_ROWS - fields, scale);
+}
+
+#define EVENTS_FROM 168
+static void plan_list_edit(struct window *w) {
+    int scale = 730, y = 0, arrow = EVENTS_FROM;
+    // The fields at the top only while the cursor is there.
+    if (w->cursor[0] >= 0 && w->cursor[3] < 110) {
+        put(w, 430, 2, 390, 100, 40, 0, SMALL_SCALE);
+        put(w, 990, 2, 214, 100, SCREEN_W + 40, 0, SMALL_SCALE);
+        y = 62;
+    }
+    // Without a marked line, the arrow at the left end tells where it plays.
+    for (int row = EVENTS_FROM; row < PAGE_BOTTOM; row++) if (alike(w->copy[row][1], CURSOR)) { arrow = row; break; }
+    int head = 28 * scale / 1000, height = (WINDOW_ROWS - y - head) * 1000 / scale, from = list_from(w, 40, EVENTS_FROM, PAGE_BOTTOM, height, EVENT_LINE, arrow);
+    for (int i = 0; i < 2; i++) {
+        put(w, i ? 600 : 0, 126, i ? 657 : 598, 28, i * SCREEN_W, y, scale);
+        put(w, i ? 600 : 0, from, i ? 657 : 598, height, i * SCREEN_W, y + head, scale);
+    }
+}
+
+// While the encoder is a finger, all of the page on the left, and on the right what is around the finger. So with
+// letters to pick: only a finger can.
+static void plan_touch(struct window *w) {
+    int width = SCREEN_W * 1000 / PAGE_SCALE, height = WINDOW_ROWS * 1000 / PAGE_SCALE;
+    int x = w->pointer[0] < 0 ? WIDTH / 2 : w->pointer[0], y = w->pointer[0] < 0 ? HEIGHT / 2 : w->pointer[1];
+    put(w, 0, 1, WIDTH, HEIGHT - 2, (SCREEN_W - 378) / 2, 0, 295);
+    if (abs(x - w->view[0] - width / 2) > width / 2 - 60) w->view[0] = x - width / 2;
+    if (abs(y - w->view[1] - height / 2) > height / 2 - 60) w->view[1] = y - height / 2;
+    w->view[0] = clamp_to(w->view[0], 0, WIDTH - width);
+    w->view[1] = clamp_to(w->view[1], 1, HEIGHT - 1 - height);
+    put(w, w->view[0], w->view[1], width, height, SCREEN_W, 0, PAGE_SCALE);
+}
+
+static void plan_page(struct window *w) {
+    static void (*const plans[])(struct window *) = {NULL, plan_browser, plan_sampler, plan_sample_edit, plan_list_edit, plan_looper};
+    w->pieces = 0;
+    if (w->pointer[0] >= 0 || w->covered) plan_touch(w);
+    else plans[w->page](w);
+    if (!w->covered) put_captions(w);
+}
+
 // ---------------------------------------------------------------- one look
 // Each tab has a line on top, gray or in color; an arrow has a gray box instead.
 int window_tabs(const struct window *w) {
@@ -479,6 +671,15 @@ int window_tabs(const struct window *w) {
         if ((int)(line >> 16 & 255) > 150) open = i;
     }
     return open == 7 ? open + arrows : open + (first < open ? 8 : 0) + (last > open ? 16 : 0);
+}
+
+// The round button of the Sampler has a white square while it records.
+static int records(const struct window *w) {
+    return w->page == MPC_SAMPLER && alike(w->copy[440][846], 0xFFFFFF) && alike(w->copy[464][870], 0xFFFFFF) && alike(w->copy[387][858], 0xCF1F3E);
+}
+
+int window_over(const struct window *w) {
+    return !on_page(w) ? PAGE_LIST : w->covered ? PAGE_LETTERS : records(w) ? PAGE_RECORDS : PAGE_ITSELF;
 }
 
 // Clears the byte that holds no color. Returns 0 if the row is as before.
@@ -501,7 +702,8 @@ int window_look(struct picture *p, struct window *w) {
         memset(w->changed, 0, sizeof w->changed);
         memset(w->picture, 0, sizeof w->picture);
         w->new_from = 0;
-        w->new_to = w->plugin ? COPY_ROWS : WINDOW_ROWS;
+        w->new_to = w->plugin || w->page ? COPY_ROWS : WINDOW_ROWS;
+        w->view[0] = w->view[1] = -HEIGHT;
         w->pieces = w->plugin ? 0 : w->pieces;
         w->cursor[0] = -1;
         w->target[0] = w->target[2] = WIDTH / 2;
@@ -537,8 +739,11 @@ int window_look(struct picture *p, struct window *w) {
     if (is_new) {
         if (torn * 16 > seen) return WINDOW_NONE;        // the next look starts again
         w->found = 1;
-    } else if (w->full_screen && !w->plugin && page_there(p) != w->full_screen) {
+    } else if (w->full_screen && !w->plugin && (page_there(p) != (on_page(w) ? 0 : w->full_screen) || (on_page(w) && letters_there(p) != w->covered))) {
         w->found = 0;
+        return WINDOW_NONE;
+    } else if (!w->full_screen && !w->plugin && lines_there(p, w->left, w->right, w->top, w->bottom) < 17) {
+        w->found = 0;                                    // it has grown or shrunk between the same sides
         return WINDOW_NONE;
     } else if (torn) {
         // Gone, or in another size?
@@ -685,7 +890,7 @@ void window_taken(struct window *w) {
 }
 
 int window_draw(struct window *w) {
-    struct piece old[3];
+    struct piece old[PIECES];
     int pieces = w->pieces, any = 0;
     if (!root[4095]) make_table();
     if (!w->found) return 0;
@@ -694,7 +899,7 @@ int window_draw(struct window *w) {
         if (!w->plugin) look_through(w, y);
         any = 1;
     }
-    int moved = w->plugin && memcmp(w->pointer, w->drawn, sizeof w->drawn) != 0;
+    int moved = (w->plugin || w->page) && memcmp(w->pointer, w->drawn, sizeof w->drawn) != 0;
     for (int y = w->top + 1; y < w->bottom; y++) {
         // The first of the equal rows above it, or itself.
         if ((w->changed[y] || w->changed[y - 1]) && any) w->same[y] = y > w->top + 1 && memcmp(w->copy[y] + w->left, w->copy[y - 1] + w->left, (size_t)(w->right - w->left + 1) * 4) == 0;
@@ -712,16 +917,19 @@ int window_draw(struct window *w) {
         w->moved[0] = w->moved[1] = WIDTH, w->moved[2] = w->moved[3] = -1, w->moved_pixels = 0;
     } else {
         find_cursor(w);
-        plan(w);
+        if (on_page(w)) plan_page(w);
+        else plan(w);
+        memcpy(w->drawn, w->pointer, sizeof w->drawn);
     }
-    int height = w->plugin ? COPY_ROWS : WINDOW_ROWS;
+    int height = w->plugin || w->page ? COPY_ROWS : WINDOW_ROWS;
     int all = moved || pieces != w->pieces || memcmp(old, w->piece, sizeof(struct piece) * (size_t)pieces) != 0 || w->new_to == height;
     if (all) {
         memset(w->picture, 0, sizeof w->picture);
         w->new_from = 0;
         w->new_to = height;
     }
-    if (all && !w->plugin) {
+    if (all && on_page(w)) paint(w, 0, 0, CANVAS_W, WINDOW_ROWS, w->copy[PAGE_HEADER_H - 3][WIDTH - 3]);
+    else if (all && !w->plugin) {
         uint32_t back = w->full_screen == WINDOW_LIST ? TITLE_BACK : w->copy[w->top + 1 + w->header][w->full_screen ? w->right - 2 : w->left + 2];
         for (int screen = 0; screen < 2; screen++) paint(w, screen * SCREEN_W + 1, WINDOW_TITLE_H, SCREEN_W - 2, WINDOW_ROWS - WINDOW_TITLE_H - 1, back);
         paint(w, 0, 0, CANVAS_W, WINDOW_TITLE_H, w->header ? w->copy[w->top + 2][w->right - 2] : back);
@@ -729,8 +937,8 @@ int window_draw(struct window *w) {
     for (int i = 0; i < w->pieces; i++) draw_piece(w, &w->piece[i], all);
     if (w->cursor[0] >= 0)
         for (int i = (w->header || w->plugin) && w->pieces > 1 ? 1 : 0; i < w->pieces; i++) draw_cursor(w, &w->piece[i]);
-    if (w->plugin && w->pointer[0] >= 0)
-        for (int i = 1; i < 3; i++) draw_pointer(w, &w->piece[i], i == 1 ? 9 : 15);
+    if ((w->plugin || on_page(w)) && w->pointer[0] >= 0)
+        for (int i = 0; i < 2; i++) draw_pointer(w, &w->piece[i + (w->plugin != 0)], i == 0 ? 9 : 15);
     memset(w->changed, 0, sizeof w->changed);
     return w->new_to > w->new_from;
 }

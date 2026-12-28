@@ -13,6 +13,7 @@
 #include "screens.c"
 int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) { (void)strips; return 0; }
 int levels_drum_layer(int *switches) { return *switches = 0; }
+int levels_pad_effects(void) { return 0; }
 int levels_start(void) { return 1; }           // tested by test_levels.c
 void levels_fault(void) { _exit(42); }        // as if it had been the meters
 #include <sys/stat.h>
@@ -648,6 +649,20 @@ static int check_screens(void) {
     number = next;
     next = display_window();
     bad += expect("plugged in again: a new copy", next && next != number && !texts[S_COPY][0]);
+    // What the copy is of: a window, a plugin's page, or one of the MPC's own.
+    int at[2], of[4];
+    of[0] = display_plugin(at);
+    display_set(S_PAGE, "plugin", 6);
+    of[1] = display_plugin(at);
+    display_set(S_PAGES, "4", 1);
+    display_set(S_POINTER, "88 147", 6);
+    of[2] = display_plugin(at);
+    display_set(S_PAGE, "popup", 5);
+    int finger = at[0] == 88 && at[1] == 147;
+    of[3] = display_plugin(at);
+    bad += expect("the MPC's own pages are told from a plugin's", of[0] == 0 && of[1] == 1 && of[2] == -4 && finger && of[3] == 0 && at[0] == -1);
+    display_set(S_PAGES, "", 0);
+    display_set(S_POINTER, "", 0);
     display_copies(0);
     bad += expect("if the meters end, so do the copies", strcmp(texts[S_COPY], "0") == 0);
     display_set(S_WINDOW, "", 0);

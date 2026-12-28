@@ -68,10 +68,10 @@ static int tells(const char *path) {
 }
 
 // projects.lua with its numbers as letters again.
-static char *projects_text(void) {
-    char *text = read_file(PROJECTS_FILE), *to = text;
+static char *lua_text(const char *file) {
+    char *text = read_file(file), *to = text;
     if (!text) return strdup("");
-    unlink(PROJECTS_FILE);
+    unlink(file);
     for (const char *p = text; *p;) {
         unsigned c;
         if (*p == '\\' && sscanf(p + 1, "%3u", &c) == 1) { *to++ = (char)c; p += 4; }
@@ -79,6 +79,186 @@ static char *projects_text(void) {
     }
     *to = 0;
     return text;
+}
+static char *projects_text(void) { return lua_text(PROJECTS_FILE); }
+
+// The number of a folder in folder.lua, or -1.
+static int folder_number(const char *text, const char *name) {
+    char row[PATH_MAX];
+    int number = -1;
+    snprintf(row, sizeof row, "{ \"%s\", ", name);
+    const char *p = strstr(text, row);
+    return p && sscanf(p + strlen(row), "%d }", &number) == 1 ? number : -1;
+}
+
+// And of a project, in either file: the last thing in its line.
+static int project_in(const char *text, const char *name) {
+    char row[PATH_MAX];
+    snprintf(row, sizeof row, "{ \"%s\", \"/", name);
+    const char *p = strstr(text, row), *end = p ? strstr(p, " },") : NULL;
+    while (end && end > p && end[-1] != ' ') end--;
+    return end ? atoi(end) : -1;
+}
+
+// The files that a pad can have, from any drive.
+static void put_bytes(const char *path, const void *data, size_t size, int more) {
+    put_file(path, "", 0);
+    FILE *f = fopen(path, "wb");
+    if (!f || fwrite(data, 1, size, f) != size) abort();
+    for (; more > 0; more--) fputc(0, f);
+    fclose(f);
+}
+static long long told_frames;
+static const char *told_sample(void) {       // "path name", as sample.lua tells them
+    static char text[2 * PATH_MAX];
+    char *lua = read_file(SAMPLE_FILE);
+    size_t n = 0;
+    int number = -1;
+    const char *p = lua ? lua : "";
+    for (unsigned c; *p && strncmp(p, "\", ", 3) != 0; p++)
+        if (sscanf(p, "\\%3u", &c) == 1) { text[n++] = (char)c; p += 3; }
+    text[n++] = ' ';
+    for (unsigned c; *p; p++) {
+        if (sscanf(p, "\\%3u", &c) == 1) { text[n++] = (char)c; p += 3; }
+        else if (p[0] == '"' && p[1] == ',' && text[n - 1] != ' ') break;
+    }
+    text[n] = 0;
+    if (*p) sscanf(p, "\", %lld, %d", &told_frames, &number);
+    told_number = number;
+    free(lua);
+    unlink(SAMPLE_FILE);
+    return text;
+}
+static int tells_sample(const char *want, long long frames, int number) {
+    const char *t = told_sample();
+    if (strcmp(t, want) == 0 && told_frames == frames && told_number == number) return 1;
+    printf("      told \"%s\" %lld %d instead of \"%s\" %lld %d\n", t, told_frames, told_number, want, frames, number);
+    return 0;
+}
+#define PLACE "root/sdcard/Sounds/"
+static int test_samples(void) {
+    static const unsigned char wav[] = "RIFF\0\0\0\0WAVELIST\3\0\0\0abc\0fmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0data\0\0\1\0";
+    static const unsigned char aif[] = "FORM\0\0\0\0AIFFCOMM\0\0\0\x12\0\1\0\0\x56\x22\0\x10\x40\x0E\xAC\x44\0\0\0\0\0\0";
+    static const unsigned char flac[] = "fLaC\0\0\0\x22\x10\0\x10\0\0\0\0\0\0\0\x0B\xB8\x02\xF0\0\0\x2E\xE0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    int bad = 0;
+    put_bytes(PLACE "Kick.WAV", wav, sizeof wav - 1, 65536);
+    put_bytes(PLACE "Cut off.wav", wav, sizeof wav - 1, 4000);
+    put_bytes(PLACE "Bass.aiff", aif, sizeof aif - 1, 100);
+    put_bytes(PLACE "Hat.flac", flac, sizeof flac - 1, 100);
+    put_bytes(PLACE "Voice.mp3", "ID3", 3, 2048);
+    put_file(PLACE "Broken.wav", "not a sound", 0);
+    put_file(PLACE "=A|very long name of a sample that ends in its number 01.wav", "x", 0);
+    put_file(PLACE "Gr\xC3\xB6\xC3\x9F" "e \xCE\xB1.wav", "x", 0);
+    put_file(PLACE "readme.txt", "x", 0);
+    put_file(PLACE "._Kick.wav", "x", 0);
+    put_file(PLACE "Deep/er/Snare.wav", "x", 0);
+    put_file(PLACE "Song_[ProjectData]/Clap.wav", "x", 0);
+    put_file(PLACE "[Previews]/Kit.wav", "x", 0);
+
+    send('C', 0);
+    int before = send('I', 3);
+    finish();
+    int drives_there = !before && is(S_DRIVE + 9, "Drives") && is(S_DRIVE + 7, "0") && strncmp(shown[S_DRIVE], "/Internal storage|", 18) == 0;
+    int at = 0;
+    while (at < disks.rows.count && strcmp(disks.rows.entry[at].name, "/SD card") != 0) at++;
+    bad += expect("the drives, with the kit that the MPC brings", drives_there && at < disks.rows.count && strcmp(disks.rows.entry[disks.rows.count - 1].name, "/Factory Tracks") == 0);
+    bad += expect("left of them is out", send('L', 0) == SAMPLES_LEFT);
+    send('T', at);
+    int opened = send('P', 5);
+    finish();
+    bad += expect("a push opens a drive", opened == SAMPLES_NONE && is(S_DRIVE + 9, "SD card"));
+    for (at = 0; at < disks.rows.count && strcmp(disks.rows.entry[at].name, "/Sounds") != 0;) at++;
+    send('T', at);
+    send('R', 0);
+    finish();
+    bad += expect("folders first, then the sounds, and nothing else", is(S_DRIVE + 9, "SD card / Sounds") & is(S_DRIVE, "/Deep|") & is(S_DRIVE + 1, "/Song_[ProjectData]|") & is(S_DRIVE + 3, "Bass|0.50 s") & (disks.rows.count == 10));
+    bad += expect("a long name keeps its end, and signs of ours are not in it", is(S_DRIVE + 2, "-A/very long name... its number 01|0 KB"));
+    bad += expect("a broken one has a size, a cut off one what is left", is(S_DRIVE + 4, "Broken|0 KB") & is(S_DRIVE + 5, "Cut off|0.02 s"));
+    bad += expect("letters that the screens do not have", is(S_DRIVE + 6, "Gr\xF6\xDF" "e ?|0 KB"));
+    send('T', 63);
+    finish();
+    bad += expect("other kinds of files", is(S_DRIVE + 4, "Hat|0.25 s") & is(S_DRIVE + 5, "Kick|0.37 s") & is(S_DRIVE + 6, "Voice|2 KB") & is(S_DRIVE + 7, "6") & is(S_DRIVE + 8, "3 10"));
+    bad += expect("a file that does not tell its length", send('P', 6) == SAMPLES_FILE && tells_sample("/sdcard/Sounds/Voice.mp3 Voice", 0, 6));
+    send('T', -1);
+    bad += expect("the one chosen, as the MPC knows it", send('P', 7) == SAMPLES_FILE && tells_sample("/sdcard/Sounds/Kick.WAV Kick", 16384, 7));
+    send('a', 1);
+    int marked = is(S_DRIVE + 10, "5");
+    send('T', 1);
+    bad += expect("it stays marked while the frame moves on, until it is taken back", marked && is(S_DRIVE + 10, "5") && send('a', 2) == 0 && is(S_DRIVE + 10, ""));
+    send('T', -1);
+
+    // Closed and opened again, also by another list in between.
+    send('a', 0);
+    bad += expect("closed", !instruments_open());
+    put_file(PLACE "Aaa.wav", "x", 0);
+    send('I', 2);
+    bad += expect("closing does not close another list", send('a', 0) == 0 && instruments_open() && list.kind == KITS);
+    send('I', 3);
+    finish();
+    bad += expect("the last folder opens again, on the same file", is(S_DRIVE + 9, "SD card / Sounds") & is(S_DRIVE + 8, "4 11") & (strcmp(disks.rows.entry[disks.row[disks.depth]].name, "Kick") == 0));
+    unlink(PLACE "Kick.WAV");
+    int gone = send('P', 8);
+    finish();
+    bad += expect("a file that is gone is told, and the list is read again", gone == SAMPLES_FILE && tells_sample(" Kick", 0, 8) && is(S_DRIVE + 8, "3 10"));
+    send('T', -63);
+    send('T', 5);
+    bad += expect("a broken one is told", send('P', 9) == SAMPLES_FILE && tells_sample("/sdcard/Sounds/Broken.wav Broken", -1, 9));
+    send('L', 0);
+    finish();
+    bad += expect("out again, on the folder it came from", is(S_DRIVE + 9, "SD card") && strcmp(disks.rows.entry[disks.row[disks.depth]].name, "/Sounds") == 0);
+    send('R', 0);
+    finish();
+
+    // Kept while the MPC is off.
+    samples_remember("fx/samples.txt");
+    send('T', -63);
+    send('T', 7);
+    const char *name = disks.rows.entry[disks.row[disks.depth]].name;
+    char want[NAME];
+    copy(want, sizeof want, name, strlen(name));
+    send('P', 1);
+    send('a', 0);
+    while (disks.depth > 0) free(disks.path[--disks.depth]);
+    while (other_disks.depth > 0) free(other_disks.path[--other_disks.depth]);
+    use_disks(KITS);
+    memset(other_disks.row, 0, sizeof other_disks.row);
+    samples_remember("fx/samples.txt");
+    send('I', 3);
+    finish();
+    bad += expect("the folder is there after a start", is(S_DRIVE + 9, "SD card / Sounds") && strcmp(disks.rows.entry[disks.row[disks.depth]].name, want) == 0);
+
+    // The drive is pulled out.
+    send('a', 0);
+    if (rename("root/sdcard/Sounds", "root/Sounds") != 0) return 1;
+    send('I', 3);
+    finish();
+    bad += expect("a folder that is gone closes", is(S_DRIVE + 9, "SD card"));
+    if (rename("root/Sounds", "root/sdcard/Sounds") != 0) return 1;
+
+    // Thousands of files.
+    for (int i = 0; i < 5000; i++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "root/sdcard/Many/Sound %04d.wav", i);
+        int f = open(path, O_CREAT | O_WRONLY, 0600);
+        if (f < 0 && mkdir("root/sdcard/Many", 0700) == 0) f = open(path, O_CREAT | O_WRONLY, 0600);
+        if (f >= 0) close(f);
+    }
+    send('a', 0);
+    send('I', 3);
+    finish();
+    for (at = 0; at < disks.rows.count && strcmp(disks.rows.entry[at].name, "/Many") != 0;) at++;
+    send('T', at - disks.row[disks.depth]);
+    long long start = now_ms();
+    send('R', 0);
+    long long first = now_ms() - start;
+    finish();
+    printf("      a folder of 5000: first answer after %lld ms, there after %lld ms\n", first, now_ms() - start);
+    for (int i = 0; i < 19; i++) send('A', 1);
+    finish();
+    bad += expect("20 tilts go through 5000 files", is(S_DRIVE + 8, "4747 5000") && send('A', 1) == 0 && is(S_DRIVE + 8, "4993 5000") && is(S_DRIVE + 7, "6"));
+    send('a', 0);
+    clear_list(&other_disks.rows);
+    return bad;
 }
 
 int main(void) {
@@ -373,7 +553,7 @@ int main(void) {
     send('J', 0);
     all = projects_text();
     const char *full = strstr(all, "\"Full 9998\"");
-    bad += expect("no version rather than one that is there", full && strstr(full, "\"\" },"));
+    bad += expect("no version rather than one that is there", full && strstr(full, ", \"\", "));
     unlink("root/sdcard/Songs/Full 9998.xpj");
     unlink("root/sdcard/Songs/Full 9999.xpj");
     free(all);
@@ -383,6 +563,86 @@ int main(void) {
     send('J', 0);
     all = projects_text();
     bad += expect("and that it has no file yet", !strstr(all, "now =") && strstr(all, "unsaved = true"));
+    free(all);
+
+    // The folders of the drives, for the older ones.
+    put_file("root/sdcard/Songs/Old \\ 2024/Early.xpj", "x", 0);
+    put_file("root/sdcard/Songs/.hidden/Not.xpj", "x", 0);
+    put_file("root/sdcard/Songs/Alpha_[AutoSave]/Not.xpj", "x", 0);
+    put_file("root/sdcard/Songs/Loop.wav", "x", 0);
+    if (symlink("Alpha.xpj", "root/sdcard/Songs/Link.xpj") != 0) return 1;
+    bad += expect("no folder before the drives", send('S', 1) == FOLDER_FAILED && send('S', -1) == FOLDER_FAILED);
+    int there = send('S', 0) == FOLDER_THERE;
+    all = lua_text(FOLDER_FILE);
+    int card = folder_number(all, "SD card"), inside = folder_number(all, "Internal storage");
+    bad += expect("the drives, each with a number", there && strstr(all, "number = 0,") && card > 0 && inside > 0 && card != inside);
+    free(all);
+    there = send('S', card) == FOLDER_THERE;
+    all = lua_text(FOLDER_FILE);
+    int songs_number = folder_number(all, "Songs");
+    bad += expect("a folder in a drive", there && songs_number > inside);
+    free(all);
+    there = send('S', songs_number) == FOLDER_THERE;
+    all = lua_text(FOLDER_FILE);
+    const char *old = strstr(all, "\"Old \\ 2024\""), *song = strstr(all, "{ \"808\", \"/sdcard/Songs/808.xpj\", \"");
+    bad += expect("folders first, then the projects with their paths", there && old && song && old < song && strstr(all, "\"Alpha 2\", \"/sdcard/Songs/Alpha 2.xpj\", \"Nov 14 2023, "));
+    bad += expect("and nothing else", !strstr(all, "Not") && !strstr(all, "Link") && !strstr(all, "Loop") && !strstr(all, "Data") && !strstr(all, "AutoSave") && !strstr(all, "hidden"));
+    int old_number = folder_number(all, "Old \\ 2024");
+    free(all);
+    there = send('S', old_number) == FOLDER_THERE;
+    all = lua_text(FOLDER_FILE);
+    bad += expect("a folder in a folder", there && strstr(all, "\"/sdcard/Songs/Old \\ 2024/Early.xpj\""));
+    free(all);
+    there = send('S', songs_number) == FOLDER_THERE;
+    all = lua_text(FOLDER_FILE);
+    bad += expect("a folder keeps its number", there && folder_number(all, "Old \\ 2024") == old_number);
+    free(all);
+    if (unlink("root/sdcard/Songs/Old \\ 2024/Early.xpj") != 0 || rmdir("root/sdcard/Songs/Old \\ 2024") != 0) return 1;
+    bad += expect("one that is gone", send('S', old_number) == FOLDER_FAILED && access(FOLDER_FILE, F_OK) != 0);
+    char long_name[260];
+    for (int i = 0; i < FOLDER_ROWS + 5; i++) {
+        snprintf(long_name, sizeof long_name, "root/sdcard/Many/%0200d.xpj", i);
+        put_file(long_name, "x", 0);
+    }
+    send('S', 0);
+    free(lua_text(FOLDER_FILE));
+    send('S', card);
+    all = lua_text(FOLDER_FILE);
+    int many = folder_number(all, "Many");
+    free(all);
+    there = send('S', many) == FOLDER_THERE;
+    all = lua_text(FOLDER_FILE);
+    int found = 0;
+    for (const char *p = all; (p = strstr(p, "/sdcard/Many/")) != NULL; p++) found++;
+    bad += expect("a very full folder", there && found == FOLDER_ROWS);
+    free(all);
+
+    // Whether a project is all there.
+    char json[30000] = "ACVS\n3.11\nSerialisableProjectData\njson\nLinux\n{\n";
+    for (size_t i = strlen(json); i < sizeof json - 3; i++) json[i] = (char)('a' + i * i % 23);
+    memcpy(json + sizeof json - 4, "\n}\n", 4);
+    mkdir("root/sdcard/Kinds", 0755);
+    write_file("root/sdcard/Kinds/Whole.xpj", json, sizeof json - 1);
+    write_file("root/sdcard/Kinds/Half.xpj", json, sizeof json / 2);
+    if (truncate("root/sdcard/Kinds/Half.xpj", 9000) != 0) return 1;
+    write_file("root/sdcard/Kinds/Unfinished.xpj", json, sizeof json / 2);
+    put_file("root/sdcard/Kinds/Nothing.xpj", "", 0);
+    put_file("root/sdcard/Kinds/Zeros.xpj", "", 0);
+    if (truncate("root/sdcard/Kinds/Zeros.xpj", 5000) != 0) return 1;
+    put_file("root/sdcard/Kinds/Older.xpj", "<?xml version=\"1.0\"?><MPCVObject></MPCVObject>\n", 0);
+    put_file("root/sdcard/Kinds/Gone.xpj", "x", 0);
+    listed = send('J', 0) == PROJECTS_THERE;
+    all = projects_text();
+    int whole = project_in(all, "Whole"), part = project_in(all, "Half");
+    bad += expect("projects have numbers", listed && whole > 0 && part > 0 && whole != part);
+    bad += expect("a whole one", send('s', whole) == FOLDER_THERE);
+    bad += expect("one that was cut off", send('s', part) == FOLDER_FAILED);
+    bad += expect("one that was packed but not finished", send('s', project_in(all, "Unfinished")) == FOLDER_FAILED);
+    bad += expect("one with nothing in it", send('s', project_in(all, "Nothing")) == FOLDER_FAILED && send('s', project_in(all, "Zeros")) == FOLDER_FAILED);
+    bad += expect("one of an older kind is the MPC's to judge", send('s', project_in(all, "Older")) == FOLDER_THERE);
+    int gone = project_in(all, "Gone");
+    if (unlink("root/sdcard/Kinds/Gone.xpj") != 0) return 1;
+    bad += expect("and so is one that is gone", gone > 0 && send('s', gone) == FOLDER_THERE && send('s', 0) == FOLDER_THERE && send('s', 4000) == FOLDER_THERE);
     free(all);
 
     // Many of them.
@@ -397,6 +657,8 @@ int main(void) {
     send('T', 63);
     int rows = line_count();
     bad += expect("a scroll bar for a long list", rows == 40 && is(S_FX_ROW, "6") & is(S_FX_LIST + 6, "/Pack 39") & is(S_FX_BAR, "160 33"));
+
+    bad += test_samples();
 
     for (int i = 0; i < 2 * KINDS; i++) clear_place(&places[i / 2][i % 2]);
     clear_list(&disks.rows);

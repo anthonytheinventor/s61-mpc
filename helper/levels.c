@@ -93,7 +93,7 @@ void levels_fault(void) {
 }
 
 static atomic_int question, answer, switches;          /* another thread asks this one for a look, see ask */
-enum { NO_QUESTION, ASK_STRIPS, ASK_LAYER };
+enum { NO_QUESTION, ASK_STRIPS, ASK_LAYER, ASK_PAD };
 static char strip_names[METER_STRIPS][METER_STRIP_NAME];
 
 static double now_ms(void) {
@@ -311,7 +311,7 @@ static void look_for_answer(void) {
     looking = 1;
     for (int way = 0; way < (upright ? 1 : 2) * buffer_count && !answer; way++) {
         struct picture p = {buffers[way % buffer_count].map, way >= buffer_count, 0};
-        int seen = question == ASK_LAYER ? wave_page(&p) : meters_effects_strips(&p, strip_names);
+        int seen = question == ASK_LAYER ? wave_page(&p) : question == ASK_PAD ? wave_pad_effects(&p) : meters_effects_strips(&p, strip_names);
         if (!seen) continue;
         upright = way < buffer_count;
         if (question == ASK_LAYER) switches = wave_switches(&p);
@@ -333,6 +333,7 @@ int levels_drum_layer(int *on) {
     *on = page ? switches : 0;
     return page;
 }
+int levels_pad_effects(void) { return ask(ASK_PAD); }
 int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) {
     if (!ask(ASK_STRIPS)) return 0;
     memcpy(strips, strip_names, sizeof strip_names);
@@ -357,13 +358,14 @@ static int copy_window(unsigned number, double *wait) {
     static unsigned last;
     static int tabs;                         // the ones the script knows
     static double last_seen, last_new;
-    if (number != last) {
+    int plugin = display_plugin(window.pointer), page = plugin < 0 && plugin >= -MPC_LOOPER ? -plugin : 0;
+    if (number != last || page != window.page) {
         window_forget(&window);
         last_seen = last_new = now_ms();
         last = number;
         tabs = -1;
     }
-    int plugin = display_plugin(window.pointer);
+    window.page = page;
     window.plugin = plugin > 0;
     window.turning = plugin == 2;
     looking = 1;
@@ -384,11 +386,12 @@ static int copy_window(unsigned number, double *wait) {
         last_new = last_seen;
     }
     window_taken(&window);
-    if (window.plugin && window_tabs(&window) != tabs) {
-        tabs = window_tabs(&window);
+    int now = window.page ? window_over(&window) : window.plugin ? window_tabs(&window) : tabs;
+    if (now != tabs) {
+        tabs = now;
         effects_say(PLUGIN_TABS + tabs);
     }
-    if (window.plugin && !window_picture.turned) *wait = window.pointer[0] >= 0 ? POINTER_MS : last_seen - last_new > COPY_IDLE_AFTER_MS ? COPY_IDLE_MS : COPY_MS;
+    if ((window.plugin || window.page) && !window_picture.turned) *wait = window.pointer[0] >= 0 ? POINTER_MS : last_seen - last_new > COPY_IDLE_AFTER_MS ? COPY_IDLE_MS : COPY_MS;
     return 1;
 }
 

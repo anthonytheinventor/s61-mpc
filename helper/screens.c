@@ -1215,6 +1215,7 @@ static void page_plugin(void) {
     if (!copied) return;
     for (int y = clip.y0; y < clip.y1 && y < WINDOW_Y; y++)
         if (clip.x0 < 6 * COLUMN) memcpy(&canvas[y][clip.x0], &window[WINDOW_ROWS + y][clip.x0], (size_t)((clip.x1 < 6 * COLUMN ? clip.x1 : 6 * COLUMN) - clip.x0) * 4);
+    for (int i = 0; i < 6 && is_set(S_PAGES); i++) if (is_set(S_BUTTON + i)) key(i, text_of(S_BUTTON + i));      // one that the MPC has further up
 }
 
 static void page_popup(void) {
@@ -1483,9 +1484,12 @@ static void page_fxlist(void) {
     int group = number_of(S_FX_GROUP), inside = number_of(S_FX_SIDE) == 1, racks = group == RACK_GROUP;
     const char *kind = text_of(S_FX_KIND);
     int slot = number_of(S_FX_LIST_SLOT);
-    char what[SLOT_SIZE + 16] = "All four slots";
+    const char *of_pad = strchr(text_of(S_FX_LIST_SLOT), ' ');
+    char what[2 * SLOT_SIZE + 24], place[SLOT_SIZE + 8] = "";
+    if (of_pad) snprintf(place, sizeof place, "Pad%s  ", of_pad);
+    snprintf(what, sizeof what, "%sAll four slots", place);
     if (!racks && within(slot, 1, FX_SLOTS))
-        snprintf(what, sizeof what, "Slot %d: %s", slot, is_set(S_FX_NAME + slot - 1) ? text_of(S_FX_NAME + slot - 1) : "No effect");
+        snprintf(what, sizeof what, "%sSlot %d: %s", place, slot, is_set(S_FX_NAME + slot - 1) ? text_of(S_FX_NAME + slot - 1) : "No effect");
     list_tabs(groups, group);
     list_header(what);
     list_rows(racks || !inside);
@@ -1664,7 +1668,9 @@ static void page_question(void) {
     }
     if (y > 94) y += 10;
     for (int i = 0; i < 2; i++, y += 24) text(502, y, text_of(S_HINT + i), F_VALUE_S, MID, LEFT, 440);
-    const char *const keys[4][2] = {{"TURN", "PICK"}, {"PUSH", text_of(S_BUTTON)}, {"LEFT", page_is("tools") ? "BACK" : "CANCEL"}};
+    const int names = page_is("tracks") && is_set(S_OPTION);        // a track has the frame, not one of the last lines
+    const char *const keys[4][2] = {{"TURN", "PICK"}, {"PUSH", text_of(S_BUTTON)}, {"LEFT", page_is("tools") ? "BACK" : "CANCEL"},
+        {names ? "RIGHT" : NULL, "NAME"}};
     if (is_set(S_BUTTON)) list_keys(keys, 0);                    // none while the track changes
 }
 
@@ -2190,7 +2196,7 @@ static void mark_slot(int slot) {
     int column = -1;
     if (page_is("sequences") || page_is("song")) {
         if (mark_sequences(slot)) return;
-    } else if (slot >= S_SEQ_CARD) {
+    } else if (slot >= S_SEQ_CARD && !(slot >= S_DRIVE && page_is("sound"))) {
         return;
     }
     if (page_is("matrix")) {
@@ -2211,7 +2217,7 @@ static void mark_slot(int slot) {
             within(slot, S_OPTION, 10) || within(slot, S_CHOICE, 16)) screens_redraw_all();
         return;
     }
-    if (slot == S_WINDOW || slot == S_COPY) {
+    if (slot == S_WINDOW || slot == S_COPY || slot == S_PAGES) {
         if (page_is("popup") || page_is("plugin")) screens_redraw_all();
         return;
     }
@@ -2403,7 +2409,7 @@ static int set_slot(unsigned slot, const char *t, unsigned length) {
     if (strlen(slots[slot]) == length && memcmp(slots[slot], t, length) == 0) return 0;
     if (slot == S_FOCUS && !page_is("mixer") && !window_shown()) {
         // Only the cells that gain or lose the focus.
-        int y = page_is("track") || page_is("effects") ? TRACK_Y : KNOB_Y;
+        int y = page_is("track") || page_is("effects") || (page_is("sound") && sound_has("inserts")) ? TRACK_Y : KNOB_Y;
         int was = is_set(S_FOCUS) ? number_of(S_FOCUS) : -1;
         memcpy(slots[slot], t, length);
         slots[slot][length] = 0;

@@ -113,7 +113,7 @@ enum {
     S_FX_ALL = 347,                          /* 0 = all effects of the track are switched off */
     S_FX_GROUP = 348,                        /* a list (fxlist, plugins, keygroups, kits): 0-7 = the tab
                                                 shown */
-    S_FX_LIST_SLOT = 349,                    /* 1-4 = the slot it is for. Instruments, keygroups, kits:
+    S_FX_LIST_SLOT = 349,                    /* 1-4 = the slot it is for, "3 A11" = of a pad. Instruments, keygroups, kits:
                                                 what is listed */
     S_FX_LIST = 350,                         /* 7 * a line on the left screen, with a leading / for
                                                 a folder */
@@ -182,8 +182,9 @@ enum {
     // The page sound, for a pad of a drum track, has S_BUTTON, S_TAB, S_PAD and the knobs as settings. S_POPUP is the pad and
     // what it plays: "A01  Kick". S_TITLE the pages of the tab, "2 |AMP|FILTER|PITCH" with the one shown in front. S_HINT
     // what knobs 5-8 belong to, and after it the 8 layers, - = empty, with the number of the one worked on behind them.
-    // S_SHAPE what is on the left: an envelope, wave, list, or empty for the other eight settings. slots = eight
-    // fields on both screens, each above its knob, with S_HINT over them.
+    // S_SHAPE what is on the left: an envelope, wave, list, drive (see S_DRIVE), or empty for the other eight settings. slots = eight
+    // fields on both screens, each above its knob, with S_HINT over them. inserts = the effects of the pad in S_FX_NAME to
+    // S_FX_ALL, as on the page effects, with S_HINT over them.
     // S_CHOICE are the 6 fields on the right or the 7 lines of the list, with S_CHOICE_PICK and S_CHOICE_NOW, and
     // S_OPTION what stands above the waveform on the left and on the right, what stands in its place, and
     // "first total" of a list that is longer. S_WINDOW asks for the waveform of a layer: "mono 5 1" or "stereo 5 1"
@@ -201,7 +202,14 @@ enum {
                                                 song the name and the length, and then what is in place of the steps */
     S_SEQ_PROGRESS = 469,                    /* 0-1000 through the sequence that plays, or the step */
     S_SEQ_AWAY = 470,                        /* 1 = the MPC shows another screen */
-    SLOT_COUNT = 471
+    // The page sound with S_SHAPE drive: the files of a drive in place of the list. The helper sets these itself, see
+    // samples_show in instruments.c.
+    S_DRIVE = 471,                           /* 7 * a line, "name|length", a leading / = a folder. Then the line that is
+                                                marked, "first total", the folder, and the line of the file that was
+                                                loaded */
+    S_PAGES = 482,                           /* plugin: the copy is of one of the MPC's own pages instead, MPC_BROWSER and
+                                                so on in window.h. F1-F6 then show their S_BUTTON over the copy */
+    SLOT_COUNT = 483
 };
 
 // A name that the helper took off the MPC's screen, as a picture: no script can read it. In a text, the byte 1 and two

@@ -16,11 +16,12 @@ static void mark(int x, int y, int w, int h);
 static struct wave sound_wave;
 static int has_wave;
 static int sound_has(const char *shape) { return strcmp(text_of(S_SHAPE), shape) == 0; }
+static int sound_lists(void) { return sound_has("list") || sound_has("drive"); }
 
 void screens_wave(const struct wave *wave) {
     has_wave = wave != NULL;
     if (wave) sound_wave = *wave;
-    if (page_is("sound")) mark(sound_has("list") ? SCREEN_W : 0, SOUND_Y, SCREEN_W, KNOB_Y - SOUND_Y);
+    if (page_is("sound")) mark(sound_lists() ? SCREEN_W : 0, SOUND_Y, SCREEN_W, KNOB_Y - SOUND_Y);
 }
 
 // Part n of a slot that has several, with | between them.
@@ -75,6 +76,10 @@ static void sound_header(void) {
     }
     if (is_set(S_MESSAGE)) {
         text(494, 57, text_of(S_MESSAGE), F_VALUE_S, WHITE, LEFT, free_to - 500);
+        return;
+    }
+    if (sound_has("drive")) {
+        text(494, 57, text_of(S_DRIVE + 9), F_VALUE_S, MID, LEFT, free_to - 500);
         return;
     }
     // The pages of this tab, each at its place: Page goes through them.
@@ -151,12 +156,14 @@ static void draw_graph(int side) {
     else draw_wave(x);
 }
 
-// Lines of a list: "left|right". A leading = is a question above the answers.
+// Lines of a list: "left|right". A leading = is a question above the answers, and on a drive a leading / a folder.
 static void draw_lines(void) {
-    int marked = is_set(S_CHOICE_PICK) ? number_of(S_CHOICE_PICK) : -1, now = is_set(S_CHOICE_NOW) ? number_of(S_CHOICE_NOW) : -1, first, total;
+    int drive = sound_has("drive"), lines = drive ? S_DRIVE : S_CHOICE, pick = drive ? S_DRIVE + 7 : S_CHOICE_PICK, used = drive ? S_DRIVE + 10 : S_CHOICE_NOW;
+    int marked = is_set(pick) ? number_of(pick) : -1, now = is_set(used) ? number_of(used) : -1, first, total;
     for (int i = 0; i < LIST_LINES; i++) {
         int y = 70 + i * LIST_H, at = i == marked;
-        const char *left = part_of(S_CHOICE + i, 0), *right = part_of(S_CHOICE + i, 1);
+        const char *left = part_of(lines + i, 0), *right = part_of(lines + i, 1);
+        int folder = drive && left[0] == '/';
         if (!left[0]) continue;
         if (at) {
             box(6, y, 464, LIST_H - 1, FOCUS, NONE, 3, 0);
@@ -164,10 +171,11 @@ static void draw_lines(void) {
         }
         if (i == now) fill(16, y + 6, 6, 6, ACCENT);
         int question = left[0] == '=';
-        text(question ? 16 : 34, y + 14, left + question, F_VALUE_S, at || question ? WHITE : MID, LEFT, question ? 440 : right[0] ? 320 : 420);
+        if (folder) text(460, y + 14, ">", F_VALUE_S, at ? WHITE : DISABLED, RIGHT, 0);
+        text(question ? 16 : 34, y + 14, left + (question || folder), F_VALUE_S, at || question ? WHITE : MID, LEFT, question ? 440 : right[0] ? 320 : 420);
         text(460, y + 13, right, F_LABEL, at ? MID : DISABLED, RIGHT, 0);
     }
-    if (sscanf(text_of(S_OPTION + 3), "%d %d", &first, &total) == 2 && total > LIST_LINES) {
+    if (sscanf(text_of(drive ? S_DRIVE + 8 : S_OPTION + 3), "%d %d", &first, &total) == 2 && total > LIST_LINES) {
         int height = clamp(132 * LIST_LINES / total, 8, 132);
         fill(474, 70, 3, 132, CELL_OFF);
         fill(474, 70 + clamp((132 - height) * first / (total - LIST_LINES), 0, 132 - height), 3, height, LABEL);
@@ -220,11 +228,26 @@ static void draw_slots(void) {
     }
 }
 
+// The insert effects of a pad, as the Effects page has the track's.
+static void effect_card(int i);
+static void draw_inserts(void) {
+    text(10, 91, text_of(S_HINT), F_SMALL, LABEL, LEFT, 460);
+    if (strcmp(text_of(S_FX_ALL), "0") == 0) {
+        box(888, 76, 62, 20, NONE, ACCENT, 3, 1);
+        text(919, 91, "ALL OFF", F_LABEL, WHITE, CENTER, 0);
+    }
+    for (int i = 0; i < 4; i++) effect_card(i);
+}
+
 static void page_sound(void) {
-    int list = sound_has("list"), plain = !is_set(S_SHAPE), eight = sound_has("slots");
+    int list = sound_lists(), plain = !is_set(S_SHAPE), eight = sound_has("slots");
     page_tabs();
     sound_header();
     fill(0, SOUND_Y, CANVAS_W, KNOB_Y - SOUND_Y, PAGE);
+    if (sound_has("inserts")) {
+        draw_inserts();
+        return;
+    }
     if (plain) draw_others();
     else if (list) draw_lines();
     else if (eight) draw_slots();
@@ -242,16 +265,21 @@ static void page_sound(void) {
 
 static void mark_sound(int slot) {
     int middle = KNOB_Y - SOUND_Y;
-    if (within(slot, S_KNOB_NAME, 3 * COLUMNS)) mark((slot - S_KNOB_NAME) % COLUMNS * COLUMN, KNOB_Y, COLUMN, SCREEN_H - KNOB_Y);
+    if (sound_has("inserts") && (slot == S_FOCUS || within(slot, S_FX_NAME, S_FX_ALL - S_FX_NAME + 1))) mark(0, SOUND_Y, CANVAS_W, SCREEN_H - SOUND_Y);
+    else if (sound_has("inserts") && within(slot, S_KNOB_NAME, 3 * COLUMNS)) return;
+    else if (within(slot, S_KNOB_NAME, 3 * COLUMNS)) mark((slot - S_KNOB_NAME) % COLUMNS * COLUMN, KNOB_Y, COLUMN, SCREEN_H - KNOB_Y);
     else if (slot == S_FOCUS || slot == S_PAD) mark(0, KNOB_Y, CANVAS_W, SCREEN_H - KNOB_Y);
     else if (within(slot, S_BUTTON, COLUMNS)) mark((slot - S_BUTTON) * COLUMN, 0, COLUMN, KEY_H);
     else if (slot == S_TAB) mark(0, 0, CANVAS_W, KEY_H);
     else if (slot == S_POPUP || slot == S_HINT + 1) mark(0, BODY_Y, SCREEN_W, 32);
     else if (slot == S_STATUS || slot == S_MESSAGE || slot == S_TITLE || slot == S_NUMBER || slot == S_NAME) mark(SCREEN_W, BODY_Y, SCREEN_W, 32);
-    else if (slot == S_COPY || slot == S_WINDOW) mark(sound_has("list") ? SCREEN_W : 0, SOUND_Y, SCREEN_W, middle);
+    else if (slot == S_DRIVE + 9) mark(SCREEN_W, BODY_Y, SCREEN_W, 32);
+    else if (within(slot, S_DRIVE, 11)) mark(0, SOUND_Y, SCREEN_W, middle);
+    else if (slot == S_COPY || slot == S_WINDOW) mark(sound_lists() ? SCREEN_W : 0, SOUND_Y, SCREEN_W, middle);
     else if (within(slot, S_OTHER_VALUE, COLUMNS)) mark((slot - S_OTHER_VALUE) * COLUMN, 120, COLUMN, KNOB_Y - 120);
     else if (within(slot, S_OTHER_NAME, COLUMNS)) mark(0, SOUND_Y, CANVAS_W, middle);
     else if (slot == S_HINT || slot == S_KNOB_PAGE) mark(SCREEN_W * (slot == S_HINT && !sound_has("slots")), SOUND_Y, slot == S_HINT ? SCREEN_W : CANVAS_W, middle);
-    else if (slot == S_SHAPE || within(slot, S_CHOICE, 14) || within(slot, S_OPTION, 4) || slot == S_ENCODER) mark(0, SOUND_Y, CANVAS_W, SCREEN_H - SOUND_Y);
+    else if (slot == S_SHAPE) mark(0, BODY_Y, CANVAS_W, SCREEN_H - BODY_Y);
+    else if (within(slot, S_CHOICE, 14) || within(slot, S_OPTION, 4) || slot == S_ENCODER) mark(0, SOUND_Y, CANVAS_W, SCREEN_H - SOUND_Y);
     if (slot == S_ENCODER || slot == S_TOUCH || within(slot, S_JOB, 4)) mark(SCREEN_W, jobs_top(), SCREEN_W, SCREEN_H - KNOB_Y);
 }

@@ -18,6 +18,7 @@
 #include "library.h"
 #include "notes.h"
 #include "screens.h"
+#include "wave.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -26,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -38,6 +40,7 @@
 #define PAGES EFFECTS_FOLDER "/pages.lua"
 #define STRIPS EFFECTS_FOLDER "/strips.lua"
 #define SOUND EFFECTS_FOLDER "/sound.lua"
+#define INSERTS EFFECTS_FOLDER "/inserts.lua"
 #define TRACK_TRIES 160                      /* 50 ms apart, to read a whole track file */
 #define RACKS EFFECTS_ROOT "/usr/share/Akai/SME0/FX Racks"
 
@@ -120,12 +123,123 @@ static void find_effects(void) {
     match_slots();
 }
 
+// ---------------------------------------------------------------- the effects of one pad
+// The script can load a file of effects onto a track only. For a pad the MPC has its own Load window, which lists the
+// user's FX Racks. So the pad's effects with the change go there as a rack whose name comes first, the script has the
+// MPC load it, and it is deleted again. What a pad has now is in the track file that D reads.
+#define PADS 128
+#define PAD_RACK "0 S61 pad.xfx"             /* the MPC takes no signs in it, and wave.c knows how it looks */
+static struct { char head[120], *text[PADS]; int read; } pads;      /* text: its inserts, or NULL if it has none */
+static int pad = -1;                         /* whose effects are in slots, or -1 = the track's */
+static struct { int pad; unsigned id[SLOTS]; char name[SLOTS][NAME]; } hoped = {.pad = -1};         /* what the rack has */
+static int made_folder;
+
+// The n-th folder for it, FX Racks beside the script's Devices. Returns 0 if there are no more.
+static int racks_folder(int n, char *path) {
+    static const char *const others[] = {"/storage/MPC Documents", "/storage/Force Documents", "/media/acvs-content/MPC Documents",
+        "/media/acvs-content/Force Documents", "/nvme/MPC Documents", "/sdcard/MPC Documents"};
+    char own[PATH_MAX];
+    ssize_t size = readlink("/proc/self/exe", own, sizeof own - 1);
+    own[size > 0 ? size : 0] = 0;
+    char *devices = strstr(own, "/Devices/");
+    if (devices) *devices = 0;
+    for (int i = devices ? -1 : 0; i < (devices ? 0 : (int)(sizeof others / sizeof others[0])); i++) {
+        int all = i < 0 ? snprintf(path, PATH_MAX, "%s", own) : snprintf(path, PATH_MAX, "%s%s", EFFECTS_ROOT, others[i]);
+        if (all >= PATH_MAX - 64 || !is_folder(path) || n-- > 0) continue;
+        strcat(path, "/FX Racks");
+        return 1;
+    }
+    return 0;
+}
+
+static void delete_rack(void) {
+    char path[PATH_MAX];
+    for (int n = 0; racks_folder(n, path); n++) {
+        size_t folder = strlen(path);
+        strcat(path, "/" PAD_RACK);
+        unlink(path);
+        path[folder] = 0;
+        if (made_folder) rmdir(path);        // only if it is empty
+    }
+    made_folder = 0;
+}
+
+static int write_rack(const char *data, size_t size) {
+    char path[PATH_MAX];
+    Chain c;
+    int written = 0, good = find_chain(data, &c);
+    for (int n = 0; good && racks_folder(n, path); n++) {
+        made_folder |= mkdir(path, 0777) == 0;
+        strcat(path, "/" PAD_RACK);
+        written += write_file(path, data, size);
+    }
+    memset(&hoped, 0, sizeof hoped);
+    hoped.pad = written ? pad : -1;
+    for (int i = 0; good && i < SLOTS; i++) {
+        const char *description = c.from[i] ? member(member(c.from[i], "plugin"), "description") : NULL;
+        hoped.id[i] = (unsigned)number_at(member(description, "uid"), 0);
+        string_at(member(description, "name"), hoped.name[i], NAME);
+    }
+    return written > 0;
+}
+
+// How many of the folder's entries the MPC lists before the rack. all: how many it lists at most.
+static int before_rack(int *all) {
+    char path[PATH_MAX];
+    int most = *all = 0;
+    for (int n = 0; racks_folder(n, path); n++) {
+        List folders = {0};
+        read_list(&folders, path, NULL, 0);
+        int count = 0;
+        read_list(&folders, path, ".xfx", 0);
+        for (int i = 0; i < folders.count; i++) count += strcasecmp(strrchr(folders.entry[i].path, '/') + 1, PAD_RACK) < 0;
+        if (folders.count > *all) *all = folders.count;
+        clear_list(&folders);
+        if (count > most) most = count;
+    }
+    return most;
+}
+
+// Keep a pad's effects from the track file, whose first lines are at data. part = NULL: forget all.
+static void keep_pad(const char *data, int number, const char *part) {
+    if (!part) {
+        for (int i = 0; i < PADS; i++) { free(pads.text[i]); pads.text[i] = NULL; }
+        const char *version = data ? strchr(data, '\n') : NULL, *end = version ? strchr(version + 1, '\n') : NULL;
+        pads.read = end && end - version < 40;
+        if (pads.read) snprintf(pads.head, sizeof pads.head, "ACVS%.*s\nSerialisableInsertStripData\njson\nLinux\n", (int)(end - version), version);
+        return;
+    }
+    const char *text = member(member(part, "mixable"), "inserts"), *end = text ? behind(text) : NULL, *first = member(text, "effects");
+    if (number >= PADS || !end || !first || *first != '[' || (*space(first + 1) == ']' && true_at(member(text, "insertsEnabled")))) return;
+    if ((pads.text[number] = malloc((size_t)(end - text) + 1)) != NULL) copy(pads.text[number], (size_t)(end - text) + 1, text, (size_t)(end - text));
+}
+
+// The effects of the pad as the MPC writes a file of effects.
+static char *pad_file(void) {
+    Text t = {0};
+    if (!pads.read) return NULL;
+    put(&t, pads.head);
+    put(&t, "{\"data\": {\"version\": 2, \"inserts\": ");
+    put(&t, pads.text[pad] ? pads.text[pad] : "{\"insertsEnabled\": true, \"effects\": []}");
+    put(&t, "}}\n");
+    if (t.failed) { free(t.data); return NULL; }
+    return t.data;
+}
+
+// The effects that the script asks for: the track's, saved for this, or the pad's.
+static char *read_chain(void) {
+    if (pad >= 0) return pad_file();
+    char *data = read_file(NOW);
+    unlink(NOW);
+    return data;
+}
+static int write_chain(const char *data, size_t size) { return pad >= 0 ? write_rack(data, size) : write_file(NEXT, data, size); }
+
 static int unknown = 1;                      /* nobody has told what the track has */
 
 // ---------------------------------------------------------------- the current track
 static int read_slots(void) {
-    char *data = read_file(NOW);
-    unlink(NOW);
+    char *data = read_chain();
     Chain c;
     int good = data && find_chain(data, &c), before[SLOTS];
     char name_before[SLOTS][NAME];
@@ -278,7 +392,10 @@ static void show_list(void) {
     int count = row_count(), top = top_of(list.row, count, ROWS), first = first_of(list.group), e = marked_effect();
     char bar[24] = "";
     show_number(S_FX_GROUP, list.group);
-    show_number(S_FX_LIST_SLOT, list.slot + 1);
+    char place[16];
+    int all = snprintf(place, sizeof place, "%d", list.slot + 1);
+    if (pad >= 0) snprintf(place + all, sizeof place - (size_t)all, " %c%02d", 'A' + pad / 16, pad % 16 + 1);
+    show(S_FX_LIST_SLOT, place);
     show_number(S_FX_ROW, count > (list.group != RACK) ? list.row - top : -1);
     for (int i = 0; i < ROWS; i++) {
         int at = top + i;
@@ -405,9 +522,8 @@ static int put_effect(Text *t, int slot, const Effect *e, const Entry *preset, i
 // Write next.xfx: now.xfx with the effect chosen in the list, or without the slot's effect, or else with
 // the presets that the knobs were turned to. Returns the answer for the script.
 static int make_change(int choice) {
-    char *data = read_file(NOW);
+    char *data = read_chain();
     Chain c;
-    unlink(NOW);
     if (!data || !find_chain(data, &c)) {
         free(data);
         return EFFECTS_FAILED;
@@ -447,7 +563,7 @@ static int make_change(int choice) {
     put(&t, "\n");
     put(&t, c.close);
     free(data);
-    int answer = !good || t.failed ? EFFECTS_FAILED : !changed ? EFFECTS_CHANGED : write_file(NEXT, t.data, t.size) ? EFFECTS_LOAD : EFFECTS_FAILED;
+    int answer = !good || t.failed ? EFFECTS_FAILED : !changed ? EFFECTS_CHANGED : write_chain(t.data, t.size) ? EFFECTS_LOAD : EFFECTS_FAILED;
     free(t.data);
     int e = marked_effect(), s = list.slot;
     if (answer == EFFECTS_LOAD && choice && e >= 0) {
@@ -471,9 +587,35 @@ static int make_change(int choice) {
 // A rack is loaded as it is.
 static int take_rack(const Entry *rack) {
     char *data = read_file(rack->path);
-    int good = data && write_file(NEXT, data, strlen(data));
+    int good = data && write_chain(data, strlen(data));
     free(data);
     return good ? EFFECTS_LOAD : EFFECTS_FAILED;
+}
+
+// Show the effects of a pad, and tell whether the rack has done what it was for.
+static int show_pad(int number) {
+    if (number < 0) {
+        delete_rack();
+        hoped.pad = -1;
+    }
+    if (number < 0 || number >= PADS) return 0;
+    pad = number;
+    read_slots();
+    if (hoped.pad != pad || unknown) return EFFECTS_PAD_SHOWN;
+    hoped.pad = -1;
+    for (int i = 0; i < SLOTS; i++)
+        if (slots[i].id != hoped.id[i] || strcmp(slots[i].name, hoped.name[i]) != 0) return EFFECTS_PAD_OTHER;
+    return EFFECTS_PAD_DONE;
+}
+
+// Tell the script what the MPC shows of a pad's effects.
+static int tell_pad(void) {
+    int seen = levels_pad_effects(), page = seen >= PAD_PAGE, window = !page && seen >= PAD_WINDOW, total = 0, before = window ? before_rack(&total) : 0;
+    FILE *f = fopen(INSERTS ".new", "w");
+    if (!f) return EFFECTS_FAILED;
+    fprintf(f, "return { page = %s, on = %d, all = %s, window = %s, named = %s, before = %d, total = %d }\n", page ? "true" : "false", page ? seen & 15 : 0,
+        page && seen & PAD_ALL ? "true" : "false", window ? "true" : "false", window && seen & 1 ? "true" : "false", before, total);
+    return fclose(f) == 0 && rename(INSERTS ".new", INSERTS) == 0 ? EFFECTS_PAD_TOLD : EFFECTS_FAILED;
 }
 
 static int choose(void) {
@@ -591,6 +733,8 @@ static double decimal_at(const char *p, double otherwise) { return p && (*p == '
 // shaper, its amount } }, layer = { [1-8] = { name = of the sample, osc = its type if it has an
 // oscillator, slice = (128 = All, 129 = Pad), first and last = start and end, loop = its start, mode = Pad Loop, reverse, semi, fine,
 // tail = whether the loop has a tail or repeats } } } }. A keygroup track has one Mod Matrix for all its keygroups: points beside legacy.
+// A keygroup has low and high, the keys that play it, and its layers have root = 1 + the key that plays the sample as it is, or 0 = the
+// sample tells that. Their loops often have a crossfade, which counts as tail.
 // A point that is as the MPC makes it is left out. What the MPC lists goes by its numbers.
 #define POINTS 32
 
@@ -627,8 +771,8 @@ static int put_points(FILE *f, const char *links, const char *before) {
     return count;
 }
 
-// What the layers of a pad have. Empty ones are left out.
-static void put_layers(FILE *f, const char *part) {
+// What the layers of a pad or keygroup have. Empty ones are left out.
+static void put_layers(FILE *f, const char *part, int is_keygroup) {
     char name[NAME];
     const char *p = member(part, "layersv");
     p = p && *p == '[' ? space(p + 1) : NULL;
@@ -645,11 +789,14 @@ static void put_layers(FILE *f, const char *part) {
                 fputs(", osc = ", f);
                 put_lua(f, name);
             }
-            fprintf(f, ", slice = %lld, first = %lld, last = %lld, loop = %lld, mode = %lld, reverse = %lld, semi = %lld, fine = %lld, tail = %s }, ",
+            fprintf(f, ", slice = %lld, first = %lld, last = %lld, loop = %lld, mode = %lld, reverse = %lld, semi = %lld, fine = %lld, tail = %s",
                 number_at(member(p, "sliceIndex"), 128), number_at(member(slice, "Start"), 0), number_at(member(slice, "End"), 0),
                 number_at(member(slice, "LoopStart"), 0), number_at(member(slice, "LoopMode"), 0), number_at(member(p, "direction"), 0),
                 number_at(member(p, "coarseTune"), 0), number_at(member(p, "fineTune"), 0),
-                decimal_at(member(slice, "TailLength"), 0) != 0 || number_at(member(slice, "NumLoopRepeats"), 0) != 0 ? "true" : "false");
+                decimal_at(member(slice, "TailLength"), 0) != 0 || number_at(member(slice, "NumLoopRepeats"), 0) != 0 ||
+                    (is_keygroup && number_at(member(slice, "LoopCrossfadeLength"), 0) > 0) ? "true" : "false");
+            if (is_keygroup) fprintf(f, ", root = %lld", number_at(member(p, "rootNote"), 0));
+            fputs(" }, ", f);
         }
         if (*(p = space(behind(p))) != ',') break;
     }
@@ -657,7 +804,7 @@ static void put_layers(FILE *f, const char *part) {
 }
 
 // shared: the settings that all keygroups of a track have, or NULL if each has its own.
-static void put_sound(FILE *f, int number, const char *part, const char *shared) {
+static void put_sound(FILE *f, int number, const char *part, int is_keygroup, const char *shared) {
     static const char *const envelopes[] = {"ampEnvelope", "filterEnvelope", "pitchEnvelope", "auxEnvelope"};
     static const char *const curves[] = {"AttackCurve", "DecayCurve", "ReleaseCurve"};
     char name[NAME] = "", osc[NAME], before[48];
@@ -677,7 +824,8 @@ static void put_sound(FILE *f, int number, const char *part, const char *shared)
         number_at(member(part, "zonePlayTime"), 0), number_at(member(part, "triggerMode"), 0),
         number_at(member(part, "polyphony"), 0), number_at(member(part, "whichMuteGroup"), 0));
     put_lua(f, name);
-    if (!shared) put_layers(f, part);
+    if (is_keygroup) fprintf(f, ", low = %lld, high = %lld", number_at(member(part, "lowNote"), 0), number_at(member(part, "highNote"), 127));
+    put_layers(f, part, is_keygroup);
     const char *synth = member(part, "synthSection"), *ramps = member(synth, "rampData"), *counters = member(part, "noteCounters");
     fprintf(f, ", kept = { %.4g, %.4g, %lld, %lld, %.4g, ", decimal_at(member(ramps, "value0"), 0), decimal_at(member(ramps, "value1"), 0),
         number_at(member(counters, "value0"), 2), number_at(member(counters, "value1"), 2), decimal_at(member(synth, "driftSpeed"), 0));
@@ -696,12 +844,33 @@ static void put_sound(FILE *f, int number, const char *part, const char *shared)
     fputs("} },\n", f);
 }
 
+// The slots in use and those that are on, 1 + 2 + 4 + 8, and whether they are as a whole: inserts = { [pad] = { 3, 1, true } }.
+// A pad that is not there has no effects.
+static void put_inserts(FILE *f) {
+    int before = pad, some = 0;
+    for (pad = 0; pad < PADS; pad++) {
+        char *data = pads.text[pad] ? pad_file() : NULL;
+        Chain c;
+        int used = 0, on = 0, good = data && find_chain(data, &c);
+        for (int i = 0; good && i < SLOTS; i++) {
+            used |= (c.from[i] != NULL) << i;
+            on |= (c.from[i] && true_at(member(c.from[i], "enable"))) << i;
+        }
+        if (good) fprintf(f, "%s[%d] = { %d, %d, %s }, ", some++ ? "" : "inserts = { ", pad, used, on, true_at(member(pads.text[pad], "insertsEnabled")) ? "true" : "false");
+        free(data);
+    }
+    if (some) fputs("},\n", f);
+    pad = before;
+}
+
 static int tell_sound(void) {
     char *data;
+    delete_rack();                                           // the MPC has loaded it by now
     const char *program = member(member(read_track(&data), "data"), "program"), *drum = member(program, "drum");
     const char *p = member(drum, "instruments");             // a keygroup track has its keygroups there, too
     const char *keygroups = member(program, "keygroup"), *links = member(keygroups, "modlinksData");
     int legacy = true_at(member(keygroups, "legacyMode"));      // each keygroup has its own envelopes only then
+    keep_pad(p ? data : NULL, 0, NULL);
     FILE *f = fopen(SOUND ".new", "w");
     if (f) {
         fprintf(f, "return { ok = %s, legacy = %s,\n", p ? "true" : "false",
@@ -709,9 +878,11 @@ static int tell_sound(void) {
         if (put_points(f, links, "points = { ")) fputs("},\n", f);
         int number = 0;
         for (p = p && *p == '[' ? space(p + 1) : NULL; p && *p == '{'; p = space(p + 1)) {
-            put_sound(f, number++, p, legacy ? NULL : member(keygroups, "synthSection"));
+            keep_pad(data, number, p);
+            put_sound(f, number++, p, keygroups && *keygroups == '{', legacy ? NULL : member(keygroups, "synthSection"));
             if (*(p = space(behind(p))) != ',') break;
         }
+        put_inserts(f);
         fputs("}\n", f);
     }
     free(data);
@@ -739,9 +910,15 @@ static int carry_out(char command, int a, int b) {
     if (command == 'D') return tell_sound();
     if (command == 'Q') {
         int switches, page = levels_drum_layer(&switches);
-        if (page > 0 && page <= 8) effects_say(EFFECTS_SWITCHES + switches);
+        if (page > 0 && switches >= 4) effects_say(EFFECTS_ALL + switches - 4);
+        else if (page > 0 && page <= 8) effects_say(EFFECTS_SWITCHES + switches);
         return EFFECTS_LAYER + page;
     }
+    if (command == 'Z') {
+        if (!effects) find_effects();
+        return show_pad(a + 64 * b);
+    }
+    if (command == 'z') return tell_pad();
     if (command == 'I') {
         a = instruments_command(command, a);
         match_slots();                       // it has read the plugins again
@@ -749,16 +926,20 @@ static int carry_out(char command, int a, int b) {
     }
     if (command == 'Y' || (instruments_open() && command == 'P')) unlink(KEEP);          // the script has it written again
     if (command == 'Y' || command == 'J') return instruments_command(command, a);
-    if (instruments_open() && strchr("TFRLPC", command)) return instruments_command(command, a);
+    if (command == 'S' || command == 's') return instruments_command(command, 64 * a + b);
+    if (command == 'a' || (instruments_open() && strchr("TFRLPCA", command))) return instruments_command(command, a);
     if (command == 'O') {
         if (instruments_open()) instruments_command('C', 0);
         open_list(a);
         return EFFECTS_GROUP + list.group;
     } else if (command == 'X') {
+        pad = -1;
+        delete_rack();
         memset(slots, 0, sizeof slots);
         for (int i = 0; i < SLOTS; i++) slots[i].effect = slots[i].now = slots[i].wanted = -1;
         unknown = 1;
     } else if (command == 'N') {
+        pad = -1;
         if (!effects) find_effects();
         return read_slots();
     } else if (command == 'K') {

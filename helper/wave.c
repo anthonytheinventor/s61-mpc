@@ -7,7 +7,7 @@
 #include "window.h"
 
 enum { MPC_H = 800, FIRST_LAYER_X = 33, LAYER_UNDERLINE_Y = 412, SWITCH_X = 30, SAMPLE_Y = 575, OSCILLATOR_Y = 655,
-    REVERSE_X = 660, LOOP_X = 820, BUTTON_Y = 560 };
+    REVERSE_X = 660, LOOP_X = 820, BUTTON_Y = 560, ALL_X = 390, ALL_Y = 61 };
 
 static uint32_t pixel_at(const struct picture *p, int x, int y) {
     return p->pixels[p->turned ? (WAVE_MPC_W - 1 - x) * MPC_H + y : y * WAVE_MPC_W + x] & 0xFFFFFF;
@@ -32,8 +32,60 @@ int wave_page(struct picture *p) {
     return layer ? layer + 8 * oscillator : 0;
 }
 
+// "All" in the field with the number of the keygroup: the two bars of its l, which reach higher than a digit.
+static int is_all(const struct picture *p) {
+    for (int y = ALL_Y; y <= ALL_Y + 18; y += 6)
+        if ((pixel_at(p, ALL_X, y) & 255) < 0xC0 || (pixel_at(p, ALL_X + 3, y) & 255) > 0x80 || (pixel_at(p, ALL_X + 7, y) & 255) < 0xC0) return 0;
+    return 1;
+}
+
 int wave_switches(struct picture *p) {
-    return is_lit(p, REVERSE_X, BUTTON_Y) + 2 * is_lit(p, LOOP_X, BUTTON_Y);
+    return is_lit(p, REVERSE_X, BUTTON_Y) + 2 * is_lit(p, LOOP_X, BUTTON_Y) + 4 * is_all(p);
+}
+
+enum { INSERT_LINE = 0x404041, INSERT_LINES_Y = 223, INSERT_H = 122, INSERT_ON_X = 980, INSERT_ON_Y = 262, ALL_ON_Y = 140,
+    WINDOW_LINE = 0x3B3C3C, NAME_X = 180, NAME_END = 860, NAME_Y = 660, NAME_BOTTOM = 700, INK = 0x70 };
+
+static int is_about(const struct picture *p, int x, int y, int color) {
+    int now = (int)pixel_at(p, x, y), good = 1;
+    for (int shift = 0; shift < 24; shift += 8) good &= abs((now >> shift & 255) - (color >> shift & 255)) <= 6;
+    return good;
+}
+
+static int is_ink(const struct picture *p, int x, int y) {
+    uint32_t color = pixel_at(p, x, y);
+    return (color >> 16) > INK || (color >> 8 & 255) > INK || (color & 255) > INK;
+}
+
+// Whether the window's File Name is "0 S61 pad": where its letters begin and end.
+static int is_our_file(const struct picture *p) {
+    static const short letters[][2] = {{197, 213}, {224, 238}, {243, 257}, {264, 272}, {289, 301}, {306, 320}, {323, 336}};
+    enum { LETTERS = sizeof letters / sizeof letters[0] };
+    int count = 0, from = -1;
+    for (int x = NAME_X; x < NAME_END; x++) {
+        int ink = 0;
+        for (int y = NAME_Y; y < NAME_BOTTOM && !ink; y++) ink = is_ink(p, x, y);
+        if (ink && from < 0) from = x;
+        if (ink || from < 0) continue;
+        if (count == LETTERS || abs(from - letters[count][0]) > 1 || abs(x - 1 - letters[count][1]) > 1) return 0;
+        count++;
+        from = -1;
+    }
+    return count == LETTERS;
+}
+
+int wave_pad_effects(struct picture *p) {
+    if (is_about(p, 300, 618, WINDOW_LINE) && is_about(p, 1200, 618, WINDOW_LINE) && is_about(p, 426, 600, WINDOW_LINE) &&
+        is_about(p, 400, 654, WINDOW_LINE) && is_about(p, 400, 702, WINDOW_LINE) && is_about(p, 172, 690, WINDOW_LINE))
+        return PAD_WINDOW + is_our_file(p);
+    int on = PAD_PAGE;
+    if (!is_about(p, 1064, 300, INSERT_LINE) || !is_about(p, 1064, 700, INSERT_LINE)) return 0;
+    for (int i = 0; i < 4; i++) {
+        int y = INSERT_LINES_Y + i * INSERT_H;
+        if (!is_about(p, 90, y, INSERT_LINE) || !is_about(p, 1050, y, INSERT_LINE) || is_about(p, 1050, y + 2, INSERT_LINE)) return 0;
+        on += is_lit(p, INSERT_ON_X, INSERT_ON_Y + i * INSERT_H) << i;
+    }
+    return on + (is_lit(p, INSERT_ON_X, ALL_ON_Y) ? PAD_ALL : 0);
 }
 
 enum { INSIDE = 0x222222, OUTSIDE = 0x171717, WHITE_LINE = 0xFFFFFF, NEAR = 6 };

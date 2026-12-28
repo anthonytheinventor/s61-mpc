@@ -329,7 +329,7 @@ unsigned display_window(void) {
 
 int display_plugin(int pointer[2]) {
     pthread_mutex_lock(&lock);
-    int plugin = strcmp(texts[S_PAGE], "plugin") != 0 ? 0 : texts[S_FOCUS][0] ? 2 : 1;
+    int plugin = strcmp(texts[S_PAGE], "plugin") != 0 ? 0 : texts[S_PAGES][0] ? -atoi(texts[S_PAGES]) : texts[S_FOCUS][0] ? 2 : 1;
     if (!plugin || sscanf(texts[S_POINTER], "%d %d", &pointer[0], &pointer[1]) != 2) pointer[0] = pointer[1] = -1;
     pthread_mutex_unlock(&lock);
     return plugin;

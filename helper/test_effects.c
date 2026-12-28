@@ -73,8 +73,10 @@ static void take_next(void) {
 }
 
 static int layer = 9;                        // an oscillator on layer 1
-int levels_drum_layer(int *switches) { *switches = 2; return layer; }
-static int mixer_shown;
+static int layer_switches = 2;
+int levels_drum_layer(int *switches) { *switches = layer_switches; return layer; }
+static int mixer_shown, pad_seen;
+int levels_pad_effects(void) { return pad_seen; }
 int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) {
     static const char shown[METER_STRIPS][METER_STRIP_NAME] = {"t12", "", "s1", "s2", "r1", "r2", "o1", "o10"};
     if (mixer_shown) memcpy(strips, shown, sizeof shown);
@@ -97,9 +99,27 @@ static int file_is(const char *path, const char *expected) {
 }
 static int pages_are(const char *expected) { return file_is(PAGES, expected); }
 
+// Every answer goes out as the same CC, so no two may share a number.
+static int answers_differ(void) {
+    static const struct { int from, count; } all[] = {
+        {EFFECTS_LOAD, 1}, {EFFECTS_SAVE, 1}, {EFFECTS_CLOSED, 1}, {EFFECTS_CHANGED, 1}, {EFFECTS_FAILED, 1}, {EFFECTS_OPENED, 1},
+        {EFFECTS_UNREAD, 1}, {EFFECTS_PAGES, 1}, {EFFECTS_STRIPS, 1}, {EFFECTS_SOUND, 1}, {EFFECTS_SEQUENCES, 1}, {EFFECTS_SHOWN, 16},
+        {EFFECTS_GROUP, 8}, {EFFECTS_LAYER, 17}, {EFFECTS_SWITCHES, 4}, {EFFECTS_PAD_SHOWN, 1}, {EFFECTS_PAD_DONE, 1},
+        {EFFECTS_PAD_OTHER, 1}, {EFFECTS_PAD_TOLD, 1}, {EFFECTS_ALL, 4}, {PLUGIN_TABS, 32}, {SAMPLES_FILE, 1}, {SAMPLES_LEFT, 1},
+        {SAMPLES_NONE, 1}, {INSTRUMENTS_LOAD, 1}, {INSTRUMENTS_CLOSED, 1}, {INSTRUMENTS_OPENED, 1}, {INSTRUMENTS_FAILED, 1},
+        {INSTRUMENTS_EFFECTS, 1}, {INSTRUMENTS_NO_EFFECTS, 1}, {INSTRUMENTS_WRITTEN, 1}, {INSTRUMENTS_TAB, 3}, {FOLDER_THERE, 1},
+        {FOLDER_FAILED, 1}, {NOTES_READ, 1}, {NOTES_FAILED, 1}, {PROJECTS_THERE, 1}, {PROJECTS_FAILED, 1}};
+    int used[128] = {0}, ok = 1;
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++)
+        for (int n = all[i].from; n < all[i].from + all[i].count; n++)
+            if (n < 1 || n > 127 || used[n]++) { printf("      answer %d is used twice\n", n); ok = 0; }
+    return ok;
+}
+
 int main(void) {
     char folder[] = "/tmp/s61effectsXXXXXX";
     int bad = 0;
+    bad += expect("no two answers share a number", answers_differ());
     if (!mkdtemp(folder) || chdir(folder) != 0 || !load_zlib()) return 1;
     const char *synths = "usr/share/Akai/Content/Synths";
     char at[PATH_MAX];
@@ -331,12 +351,83 @@ int main(void) {
         POINT("0", "1.0", "false") ", \"value1\": " POINT("23", "0.25", "true") "}, \"legacyMode\": true}}}}", 1);
     bad += expect("a keygroup track has one Mod Matrix", send('D', 0, 0) == EFFECTS_SOUND &&
         file_is(SOUND, "return { ok = true, legacy = true,\npoints = { [2] = { 23, 0.25, 0, 1, 0, 1, 0, 1, 0, 1, }, },\n}\n"));
+#define KEYS_LAYER(names, tail, root) ", low = 36, high = 40, layer = { [1] = { name = " names ", slice = 129, first = 20, last = 70000, loop = 30, mode = 3, reverse = 1, semi = -12, fine = 5, tail = " tail ", root = " root " }, }, "
+#define KEYGROUP(sample, more) "{\"lowNote\": 36, \"highNote\": 40, \"triggerMode\": 2, \"layersv\": [{\"sampleName\": \"" sample "\", \"sliceIndex\": 129, \"sliceInfo\": {\"Start\": 20, " \
+    "\"End\": 70000, \"LoopStart\": 30, \"LoopMode\": 3" more ", \"direction\": 1, \"coarseTune\": -12, \"fineTune\": 5}]}"
+    int keys = 1;
+    for (int old = 0; old < 2; old++) {      // both kinds, with the loop's crossfade off, on, and as the MPC writes none
+        put_file(TRACK, old ? "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" KEYGROUP("A", ", \"LoopCrossfadeLength\": -1}, \"rootNote\": 61") "," KEYGROUP("B", ", \"LoopCrossfadeLength\": 9}") "]}, \"keygroup\": {\"legacyMode\": true}}}}"
+                               : "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" KEYGROUP("A", ", \"LoopCrossfadeLength\": 0}, \"rootNote\": 61") "," KEYGROUP("B", ", \"LoopCrossfadeLength\": 9}") "]}, \"keygroup\": {\"legacyMode\": false}}}}", 1);
+        keys = keys && send('D', 0, 0) == EFFECTS_SOUND;
+        char *told = read_file(SOUND);
+        keys = keys && told && strstr(told, KEYS_LAYER("\"\\065\"", "false", "61")) && strstr(told, KEYS_LAYER("\"\\066\"", "true", "0"));
+        free(told);
+    }
+    bad += expect("the samples of keygroups, with their keys", keys);
     put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" PART("A", "false", "Sine", "") "]}, \"keygroup\": {\"legacyMode\": false, "
         "\"synthSection\": {\"ampEnvelope\": {" VALUE("AttackCurve", "0.75") "}}}}}}", 1);
+#define KEYGROUP_LAYER ", layer = { [1] = { name = \"A\", slice = 129, first = 20, last = 70000, loop = 30, mode = 3, reverse = 1, semi = -12, fine = 5, tail = true, root = 0 }, }, "
     bad += expect("the envelopes that all keygroups share", send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = true, legacy = false,\n"
-        "[0] = { points = { }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"A\", " KEPT "curves = { 0.75, 0.375, 0.375, " REST "} },\n}\n"));
+        "[0] = { points = { }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"A\", low = 0, high = 127" KEYGROUP_LAYER KEPT "curves = { 0.75, 0.375, 0.375, " REST "} },\n}\n"));
     put_file(TRACK, TRACK_OF("TubeSynth"), 1);
     bad += expect("a track with no pads", send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = false, legacy = false,\n}\n") && access(TRACK, F_OK) != 0);
+
+    // The effects of a pad: pad 1 has none, pad 2 two, and those of pad 3 are off as a whole.
+#define PAD(on, all) "{\"layersv\": [], \"mixable\": {\"sends\": [], \"inserts\": {\"insertsEnabled\": " on ", \"effects\": [" all "]}}}"
+#define PAD_FILE "root/storage/MPC Documents/FX Racks/0 S61 pad.xfx"
+    const char *pads_track = "ACVS\n3.11.0.12\nSerialisableTrackData\njson\nLinux\n{\n \"data\": {\"program\": {\"drum\": {\"instruments\": [" PAD("true", "") ", "
+        PAD("true", UNKNOWN ",\n" REVERB) "," PAD("false", "") "]}}}}";
+    mkdir("root/storage/MPC Documents", 0700);
+    put_file(TRACK, pads_track, 1);
+    bad += expect("which slots of a pad are used and on", send('D', 0, 0) == EFFECTS_SOUND &&
+        file_is(SOUND, "return { ok = true, legacy = false,\ninserts = { [1] = { 5, 1, true }, [2] = { 0, 0, false }, },\n}\n"));
+    bad += expect("a pad's effects show in place of the track's", send('Z', 1, 0) == EFFECTS_PAD_SHOWN && is(S_FX_NAME, "Mystery") & is(S_FX_NAME + 1, "") & is(S_FX_NAME + 2, "AIR Reverb") & is(S_FX_NUMBER + 2, "001"));
+    bad += expect("and of one without any", send('Z', 0, 0) == EFFECTS_PAD_SHOWN && is(S_FX_NAME, "") & is(S_FX_NAME + 2, "") && send('Z', 0, 2) == 0);
+    send('Z', 1, 0);
+    send('O', 1, 0);
+    send('F', 0, 0);
+    send('T', -9, 0);
+    send('T', 1, 0);
+    bad += expect("choosing an effect for it saves it first", is(S_FX_LIST_SLOT, "2 A02") && send('P', 0, 0) == EFFECTS_SAVE);
+    unlink(NEXT);
+    int packs = send('G', 1, 0) == EFFECTS_LOAD && access(NEXT, F_OK) != 0;
+    char *rack = read_file(PAD_FILE);
+    bad += expect("a rack among the user's has the change and the rest as it was", packs && rack && strstr(rack, "ACVS\n3.11.0.12\nSerialisableInsertStripData\njson\nLinux\n{\"data\": ") == rack &&
+        strstr(rack, UNKNOWN) && strstr(rack, REVERB) && strstr(rack, "{\"index\": 1, ") && strstr(rack, "\"state\": \"3.RV0\""));
+    free(rack);
+    put_file("root/storage/MPC Documents/FX Racks/- Mine.xfx", "x", 0);
+    put_file("root/storage/MPC Documents/FX Racks/0 A/x.xfx", "x", 0);
+    put_file("root/storage/MPC Documents/FX Racks/00.xfx", "x", 0);
+    put_file("root/storage/MPC Documents/FX Racks/! note.txt", "x", 0);
+    pad_seen = PAD_WINDOW + 1;
+    bad += expect("where the MPC lists it", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { page = false, on = 0, all = false, window = true, named = true, before = 2, total = 4 }\n"));
+    pad_seen = PAD_PAGE + PAD_ALL + 5;
+    bad += expect("which of them the MPC's screen shows as on", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { page = true, on = 5, all = true, window = false, named = false, before = 0, total = 0 }\n"));
+    pad_seen = 0;
+    bad += expect("or that it shows something else", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { page = false, on = 0, all = false, window = false, named = false, before = 0, total = 0 }\n"));
+    put_file(TRACK, pads_track, 1);
+    bad += expect("the rack goes once the MPC has loaded it, and the user's stay", send('D', 0, 0) == EFFECTS_SOUND && access(PAD_FILE, F_OK) != 0 && access("root/storage/MPC Documents/FX Racks/00.xfx", F_OK) == 0);
+    bad += expect("the pad has not got what was chosen", send('Z', 1, 0) == EFFECTS_PAD_OTHER && send('Z', 1, 0) == EFFECTS_PAD_SHOWN);
+    send('K', 2, 1);
+    packs = send('G', 0, 0) == EFFECTS_LOAD && access(PAD_FILE, F_OK) == 0;
+    put_file(TRACK, pads_track, 1);
+    send('D', 0, 0);
+    bad += expect("a knob's preset, and the pad has its effects", packs && send('Z', 1, 0) == EFFECTS_PAD_DONE);
+    send('C', 0, 0);
+    send('O', 0, 0);
+    send('F', 7, 0);
+    send('R', 0, 0);
+    packs = send('P', 0, 0) == EFFECTS_LOAD && access(PAD_FILE, F_OK) == 0 && access(NEXT, F_OK) != 0;
+    bad += expect("a rack for the pad, and none if it is given up", packs && send('Z', -1, 0) == 0 && access(PAD_FILE, F_OK) != 0);
+    send('C', 0, 0);
+    put_file(NOW, FILE_OF(REVERB), 1);
+    bad += expect("the track's effects are back with N", send('N', 0, 0) == EFFECTS_SHOWN + 4 && is(S_FX_NAME, "") & is(S_FX_NAME + 2, "AIR Reverb"));
+    send('K', 2, 1);
+    bad += expect("and a change goes to the track", send('G', 0, 0) == EFFECTS_LOAD && access(NEXT, F_OK) == 0 && access(PAD_FILE, F_OK) != 0);
+    put_file(TRACK, "ACVS\nx\n{\"data\"", 1);
+    send('D', 0, 0);
+    bad += expect("nothing is known of a pad after a file that ends too early", send('Z', 1, 0) == EFFECTS_PAD_SHOWN && is(S_FX_NAME, " ") && send('G', 0, 0) == EFFECTS_FAILED);
+    send('X', 0, 0);
 
     int tells = 1;
     for (mixer_shown = 0; mixer_shown < 2; mixer_shown++) {
@@ -369,6 +460,18 @@ int main(void) {
         both[i] = effects_answer();
     }
     bad += expect("the switches of a sample come before its layer", both[0] == EFFECTS_SWITCHES + 2 && both[1] == EFFECTS_LAYER + 3);
+    int all = 1;
+    for (layer = 3; layer <= 11; layer += 8) {               // the MPC has all keygroups open: said for an oscillator, too
+        layer_switches = layer == 3 ? 5 : 4;
+        effects_command((const unsigned char *)"Q", 1);
+        for (int i = 0; i < 2; i++) {
+            struct pollfd p = {.fd = effects_fd(), .events = POLLIN};
+            poll(&p, 1, 5000);
+            both[i] = effects_answer();
+        }
+        all = all && both[0] == EFFECTS_ALL + layer_switches - 4 && both[1] == EFFECTS_LAYER + layer;
+    }
+    bad += expect("and tell whether that is for all keygroups", all);
     bad += expect("commands are answered in order", answers_[0] == EFFECTS_SHOWN + 4 && answers_[1] >= EFFECTS_GROUP && answers_[2] == EFFECTS_GROUP && answers_[3] == EFFECTS_SAVE && answers_[4] == EFFECTS_LOAD && effects_answer() == 0);
     static const unsigned char odd[8] = {0};
     effects_command(odd, 0);

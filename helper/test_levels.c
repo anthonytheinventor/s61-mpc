@@ -401,6 +401,20 @@ static void test_windows(void) {
     expect("windows of every size are found", found);
     expect("and drawn", drawn);
 
+    // The one that asks about a project of MPC 2 grows between the same sides when it lists the sequences.
+    int grows = 1;
+    draw_behind();
+    for (int i = 0; i < 2; i++) {
+        int top = i ? 126 : 247, bottom = i ? 634 : 490;
+        draw_window(90, top, 1189, bottom);
+        draw_words(130, top + 120, 20, 0xFFFFFF);
+        for (int k = 0; k < 3; k++) look_at(0, NULL);
+        window_draw(&seen);
+        grows = grows && seen.found && seen.top == top && seen.bottom == bottom && same_as_new();
+        if (!i) window_forget(&seen), look_at(0, NULL), window_draw(&seen);
+    }
+    expect("a window that grows is found again", grows);
+
     // One line of text fits one screen. The second stays empty.
     draw_behind();
     draw_window(172, 244, 1107, 493);
@@ -616,6 +630,186 @@ static int is_marked(int left, int top, int right, int bottom) {
     const int *c = seen.cursor;
     return abs(c[0] - left) < 3 && abs(c[1] - top) < 3 && abs(c[2] - right) < 3 && abs(c[3] - bottom) < 3 && seen_at((left + right) / 2, top, &seen.piece[2], CURSOR);
 }
+// ---- the MPC's own pages: a handle at the top, six buttons on black at the bottom
+static void draw_own_page(void) {
+    fill(0, 0, 1280, 738, 0x171717);
+    fill(0, 738, 1280, 62, 0);
+    fill(575, 0, 130, 10, HANDLE);
+    for (int i = 0; i < 6; i++) fill(6 + 213 * i, 749, 200, 43, 0x171717);
+}
+// The piece that shows this place, or NULL.
+static const struct piece *piece_with(int x, int y) {
+    for (int i = 0; i < seen.pieces; i++) {
+        const struct piece *a = &seen.piece[i];
+        if (x >= a->x && x < a->x + a->w && y >= a->y && y < a->y + a->h) return a;
+    }
+    return NULL;
+}
+static int shows(int x, int y, uint32_t color) { const struct piece *a = piece_with(x, y); return a && seen_at(x, y, a, color); }
+static int inside_both(void) {
+    int good = seen.pieces > 0 && seen.pieces <= PIECES;
+    for (int i = 0; i < seen.pieces; i++) {
+        const struct piece *a = &seen.piece[i];
+        good = good && a->x >= 0 && a->y >= 1 && a->w > 0 && a->h > 0 && a->x + a->w <= WIDTH && a->y + a->h <= HEIGHT && a->to_x >= 0 && a->to_w > 0 && a->to_h > 0;
+        good = good && a->to_x + a->to_w <= CANVAS_W && a->to_y >= 0 && a->to_y + a->to_h <= (a->to_y < WINDOW_ROWS ? WINDOW_ROWS : COPY_ROWS - 1);
+        good = good && (a->to_y >= WINDOW_ROWS || a->to_x >= SCREEN_W || a->to_x + a->to_w <= SCREEN_W || a->to_w == CANVAS_W);      // not across the gap
+        good = good && a->to_w * 1000 / a->w >= 290 && a->to_w * 1000 / a->w <= 760;
+    }
+    return good;
+}
+static void new_page(int which) {
+    window_forget(&seen);
+    seen.page = which;
+    look_at(0, NULL);
+    window_draw(&seen);
+    window_taken(&seen);
+}
+static void test_pages(void) {
+    memset(&seen, 0, sizeof seen);
+    seen.page = MPC_BROWSER;
+    seen.pointer[0] = seen.pointer[1] = -1;
+    draw_mixer(1, 8, 0);
+    expect("the Track Mixer is none of the pages", look_at(0, NULL) == WINDOW_NONE);
+    draw_own_page();
+    int fits = 1;
+    for (int which = MPC_BROWSER; which <= MPC_LOOPER; which++) new_page(which), fits = fits && seen.found && window_over(&seen) == PAGE_ITSELF && inside_both();
+    expect("each page is found and fits the screens", fits);
+
+    // Captions: one that is too wide gets smaller, one across two buttons goes over both.
+    draw_words(40, 760, 8, 0xFFFFFF);
+    fill(436, 749, 410, 43, 0x171717);
+    draw_words(510, 760, 1, 0xFFFFFF), draw_words(600, 760, 7, 0xFFFFFF), draw_words(760, 760, 1, 0xFFFFFF);
+    fill(880, 770, 170, 8, 0xFFFFFF);
+    new_page(MPC_BROWSER);
+    const struct piece *first = piece_with(60, 770), *both = piece_with(640, 770), *wide = piece_with(960, 770);
+    expect("each caption is above its button", first && first->to_x < KEY_W && first->to_y == WINDOW_ROWS && wide && wide->to_x / KEY_W == 4 && shows(890, 774, 0xFFFFFF) && shows(1040, 774, 0xFFFFFF));
+    expect("one for two buttons is above both", both && both == piece_with(515, 770) && both->to_x / KEY_W == 2 && both->to_w > KEY_W && inside_both());
+    expect("a button without one shows nothing", !piece_with(320, 770) && !piece_with(1170, 770));
+
+    // The Browser's list follows its marked line, and rests while that is in view.
+    int follows = 1, rests = 1;
+    for (int line = 0, before = -1; line < 7; line++) {
+        fill(426, 301, 841, 437, 0x171717);
+        fill(426, 301 + 62 * line, 841, 62, LIST_LINE);
+        follow();
+        window_taken(&seen);
+        const struct piece *list = piece_with(500, 301 + 62 * line + 30);
+        follows = follows && list && list->to_x >= SCREEN_W && list->y <= 301 + 62 * line && list->y + list->h >= 301 + 62 * line + 62;
+        if (line == 1) rests = list && before == list->y;
+        before = list ? list->y : -1;
+    }
+    expect("the marked line of the Browser is always there", follows && inside_both());
+    expect("and the list only moves when it has to", rests);
+    fill(30, 739, 170, 6, 0xD31145);
+    new_page(MPC_BROWSER);
+    expect("Sample Assign has the samples and the pads", inside_both() && piece_with(200, 300) && piece_with(1200, 140) && piece_with(1200, 600));
+
+    // The cursor's box.
+    draw_own_page();
+    draw_box(623, 555, 871, 635);
+    new_page(MPC_SAMPLE_EDIT);
+    expect("a field with the cursor has its box", seen.cursor[0] == 623 && shows(700, 555, CURSOR) && shows(623, 600, CURSOR) && inside_both());
+    int trim = piece_with(700, 600)->x;
+    for (int i = 0; i < 6; i++) fill(32 + 9 * i, 562, 5, 12, 0xC0C0C0);
+    new_page(MPC_SAMPLE_EDIT);
+    expect("Chop is cut in two elsewhere", inside_both() && piece_with(700, 600)->x < trim);
+    draw_own_page();
+    new_page(MPC_LIST_EDIT);
+    int plain = piece_with(100, 200)->to_y;
+    draw_box(996, 15, 1202, 99);
+    follow();
+    window_taken(&seen);
+    expect("List Edit shows its header while the cursor is there", inside_both() && shows(1100, 15, CURSOR) && piece_with(100, 200)->to_y > plain);
+    fill(0, 640, 14, 26, CURSOR);
+    fill(990, 10, 220, 95, 0x171717);
+    follow();
+    window_taken(&seen);
+    expect("and else the event at the playhead", piece_with(1, 650) && inside_both());
+
+    // The Sampler's round button: red with a word in it, or with a white square.
+    draw_own_page();
+    fill(790, 384, 136, 136, 0xCF1F3E);
+    draw_words(830, 440, 5, 0xFFFFFF);
+    new_page(MPC_SAMPLER);
+    int waits = window_over(&seen);
+    fill(836, 430, 44, 44, 0xFFFFFF);
+    follow();
+    window_taken(&seen);
+    expect("the Sampler tells when it records", waits == PAGE_ITSELF && window_over(&seen) == PAGE_RECORDS);
+    new_page(MPC_LOOPER);
+    expect("and no other page does", window_over(&seen) == PAGE_ITSELF);
+
+    // A finger: all of the page on the left, and its neighborhood on the right.
+    int there = 1;
+    for (int i = 0; i < 40; i++) {
+        seen.pointer[0] = 4 + rand() % 1272, seen.pointer[1] = 4 + rand() % 792;
+        there = there && window_draw(&seen) == 1 && inside_both();
+        window_taken(&seen);
+        const struct piece *part = &seen.piece[1];
+        there = there && part->to_x == SCREEN_W && seen_at(seen.pointer[0] + (seen.pointer[0] > 1200 ? -9 : 9), seen.pointer[1], part, 0xFFFFFF);
+    }
+    expect("the finger is in both pictures, wherever it is", there && window_draw(&seen) == 0);
+    seen.pointer[0] = seen.pointer[1] = -1;
+
+    // What opens over a page and goes away again.
+    fill(0, 0, 640, 109, PAGE_BACK), fill(0, 109, 640, 691, TITLE_BACK), fill(640, 0, 640, 800, 0x060606);
+    draw_words(60, 300, 12, 0xFFFFFF);
+    look_at(0, NULL);
+    look_at(0, NULL);
+    window_draw(&seen);
+    int none = 0;
+    for (int y = WINDOW_ROWS; y < COPY_ROWS; y++) for (int x = 0; x < CANVAS_W; x++) none += seen.picture[y][x] != 0;
+    expect("a list over it is copied as a window, without captions", seen.found && window_over(&seen) == PAGE_LIST && lit(1, 479, TITLE_BACK) > 200 && none == 0);
+    window_taken(&seen);
+    draw_own_page();
+    look_at(0, NULL);
+    look_at(0, NULL);
+    window_draw(&seen);
+    expect("then the page is back", seen.found && window_over(&seen) == PAGE_ITSELF && inside_both());
+    fill(0, 0, 1280, 109, PAGE_BACK), fill(0, 109, 1280, 290, 0x030303), fill(0, 400, 1280, 400, TITLE_BACK);
+    look_at(0, NULL);
+    look_at(0, NULL);
+    window_draw(&seen);
+    expect("and so are keys to type with", seen.found && window_over(&seen) == PAGE_LETTERS && inside_both());
+
+    // Turned, and bit by bit.
+    for (int y = 0; y < 738; y++) for (int x = 0; x < 1280; x++) page[y][x] = (uint32_t)((x / 40 + y / 30) * 11 % 60 + 20) * 0x010101;
+    fill(0, 738, 1280, 62, 0);
+    fill(400, 0, 500, 12, 0x171717), fill(575, 0, 130, 10, HANDLE);
+    draw_words(40, 760, 8, 0xFFFFFF);
+    static uint32_t upright_copy[SCREEN_H][CANVAS_W];
+    new_page(MPC_LOOPER);
+    memcpy(upright_copy, seen.picture, sizeof upright_copy);
+    uint32_t (*on_its_side)[800] = malloc(1280 * sizeof *on_its_side);
+    for (int y = 0; y < 800; y++) for (int x = 0; x < 1280; x++) on_its_side[1279 - x][y] = page[y][x];
+    window_forget(&seen);
+    int turned = look_at(1, on_its_side) == WINDOW_CHANGED;
+    window_draw(&seen);
+    window_taken(&seen);
+    free(on_its_side);
+    expect("a turned page gives the same copy", turned && memcmp(upright_copy, seen.picture, sizeof upright_copy) == 0);
+    static uint32_t bit_by_bit[COPY_ROWS][CANVAS_W];
+    int kept = 1;
+    for (int which = MPC_BROWSER; which <= MPC_LOOPER; which++) {
+        new_page(which);
+        for (int i = 0; i < 12; i++) {
+            int x = rand() % 1100, y = 20 + rand() % 760;
+            fill(x, y, 1 + rand() % 170, 1 + rand() % (y > 738 ? 10 : 50), (uint32_t)rand() & 0xFFFFFF);
+            follow();
+            window_taken(&seen);
+        }
+        memcpy(bit_by_bit, seen.picture, sizeof bit_by_bit);
+        int view = seen.view[0];
+        window_forget(&seen);
+        look_at(0, NULL);
+        seen.view[0] = view;                             // a list may rest elsewhere
+        window_draw(&seen);
+        kept = kept && memcmp(bit_by_bit, seen.picture, sizeof bit_by_bit) == 0;
+        window_taken(&seen);
+    }
+    expect("changes one by one give the same picture as all at once", kept);
+}
+
 static void test_plugin(void) {
     memset(&seen, 0, sizeof seen);
     seen.plugin = 1;
@@ -762,6 +956,53 @@ static void draw_samples(int layer, int oscillator, int start) {
     fill(21, oscillator ? 638 : 558, 130, 76, 0xC7CDE1);
 }
 
+// Track Edit's page of a pad's effects, and the MPC's Load window with the name of a file.
+static void draw_inserts(int on, int all) {
+    fill(0, 0, 1280, 800, 0x171717);
+    fill(1064, 115, 1, 623, 0x3F3F40);
+    fill(968, 130, 75, 75, all ? 0xC7CDE1 : 0x171717);
+    for (int i = 0; i < 4; i++) {
+        fill(82, 223 + i * 122, 982, 1, 0x404041);
+        if (on >> i & 1) fill(968, 248 + i * 122, 75, 75, 0xC7CDE1);
+    }
+}
+static void draw_load(const int *letters) {
+    fill(0, 0, 1280, 800, 0);
+    fill(426, 138, 1, 480, 0x3B3C3C);
+    fill(0, 618, 1280, 1, 0x3B3C3C);
+    fill(172, 654, 760, 1, 0x3B3C3C);
+    fill(172, 702, 760, 1, 0x3B3C3C);
+    fill(172, 654, 1, 48, 0x3B3C3C);
+    for (; *letters; letters += 2) fill(letters[0], 668, letters[1] - letters[0] + 1, 20, 0xFFFFFF);
+}
+static void test_inserts(void) {
+    static const int ours[] = {197, 213, 224, 238, 243, 257, 264, 272, 289, 301, 306, 320, 323, 336, 0}, longer[] = {197, 213, 224, 238, 243, 257, 264, 272, 289, 301, 306, 320, 323, 336, 350, 360, 0},
+        another[] = {197, 213, 224, 238, 243, 262, 0}, none[] = {0};
+    static uint32_t turned[1280][800];
+    struct picture p = {page[0], 0, 0}, side = {turned[0], 1, 0};
+    int told = 1;
+    for (int on = 0; on < 16; on++) {
+        draw_inserts(on, on % 3 > 0);
+        told = told && wave_pad_effects(&p) == PAD_PAGE + on + (on % 3 > 0 ? PAD_ALL : 0);
+    }
+    for (int y = 0; y < 800; y++) for (int x = 0; x < 1280; x++) turned[1279 - x][y] = page[y][x];
+    expect("which effects of a pad are on, also on a screen on its side", told && wave_pad_effects(&side) == wave_pad_effects(&p));
+    show_page(1, 0);
+    expect("for the script that asks", levels_pad_effects() == PAD_PAGE + 15);
+    fill(0, 0, 1100, 400, 0x202020);
+    expect("not with something over them", wave_pad_effects(&p) == 0);
+    fill(0, 0, 1280, 800, 0x101010);
+    expect("nor on another page", wave_pad_effects(&p) == 0);
+    draw_load(ours);
+    told = wave_pad_effects(&p) == PAD_WINDOW + 1;
+    draw_load(longer);
+    told = told && wave_pad_effects(&p) == PAD_WINDOW;
+    draw_load(another);
+    told = told && wave_pad_effects(&p) == PAD_WINDOW;
+    draw_load(none);
+    expect("the MPC's Load window, and whether it has the S61's file", told && wave_pad_effects(&p) == PAD_WINDOW);
+}
+
 static void test_waveform(void) {
     static uint32_t turned[1280][800], one[WAVE_MPC_H * WAVE_MPC_W], two[WAVE_MPC_H * WAVE_MPC_W];
     int right = 1;
@@ -828,6 +1069,18 @@ static void test_waveform(void) {
         told = told && wave_page(&p) == 2 + 8 * oscillator && wave_switches(&p) == 1;
     }
     expect("but with one of the MPC's messages over it", told);
+    // "All" in the Keygroup field: the two bars of the l, with the field chosen or not. A 1 has one, and is lower.
+    draw_samples(2, 0, 0);
+    fill(379, 62, 3, 19, 0xFFFFFF);
+    int all = wave_switches(&p) == 0;
+    fill(379, 62, 3, 19, 0x171717);
+    for (int chosen = 0; chosen < 2; chosen++) {
+        fill(367, 15, 111, 76, chosen ? 0x3A3A3A : 0x171717);
+        fill(390, 60, 2, 21, 0xFFFFFF), fill(396, 60, 3, 21, 0xFFFFFF);
+        all = all && wave_switches(&p) == 4 && wave_page(&p) == 2;
+    }
+    fill(393, 60, 3, 21, 0xFFFFFF);
+    expect("whether the MPC edits all keygroups", all && wave_switches(&p) == 0);
     draw_samples(2, 0, 0);
     for (int y = 0; y < 800; y++) for (int x = 0; x < 1280; x++) page[y][x] = page[y][x] >> 2 & 0x3F3F3F;
     expect("and not behind a popup", wave_page(&p) == 0);
@@ -897,6 +1150,7 @@ static void test_thread(void) {
     expect("the tracks on the Effects tab", read_them && levels_effects_strips(strips) && strcmp(strips[0], "t9") == 0 && strcmp(strips[7], "t16") == 0);
     usleep(300000);
     expect("and the buffers go back", borrowed_maps(&writable) == 0);
+    test_inserts();
     test_waveform();
     draw_plain_mixer(1);
     show_page(1, 0);
@@ -1046,6 +1300,23 @@ static void test_thread(void) {
     window_number = 2;
     usleep(400000);
     expect("the next one is copied again", !copy_missing);
+    // A page, then another of the same number: the script's texts come one after the other.
+    draw_own_page();
+    show_page(0, 0);
+    said = -1;
+    plugin_page = -MPC_BROWSER;
+    window_number = 3;
+    usleep(500000);
+    expect("a page is copied, and the script hears of it", !copy_missing && said == PLUGIN_TABS + PAGE_ITSELF && window.page == MPC_BROWSER && window.pieces > 5);
+    said = -1;
+    plugin_page = -MPC_LIST_EDIT;
+    usleep(500000);
+    expect("another page gets its own plan", said == PLUGIN_TABS + PAGE_ITSELF && window.page == MPC_LIST_EDIT);
+    fill(0, 0, 640, 109, PAGE_BACK), fill(0, 109, 640, 691, TITLE_BACK), fill(640, 0, 640, 800, 0x060606);
+    show_page(0, 0);
+    usleep(500000);
+    expect("the script hears of a list over it", said == PLUGIN_TABS + PAGE_LIST);
+    plugin_page = 0;
     window_number = 0;
     usleep(300000);
     expect("the buffers go back when the window is closed", borrowed_maps(&writable) == 0);
@@ -1232,6 +1503,7 @@ int main(void) {
     upright = 0;
     test_windows();
     test_plugin();
+    test_pages();
     test_thread();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

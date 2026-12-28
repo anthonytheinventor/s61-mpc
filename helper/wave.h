@@ -21,8 +21,12 @@ struct wave {
 // What the picture shows of the MPC's Track Edit: 0 = not the page with a drum pad's sample, or something lies over it.
 // 1-8 = the layer that is open there, a sample or nothing. 9-16 = the same with an oscillator.
 int wave_page(struct picture *p);
-// On that page: 1 = Reverse is on, 2 = Pad Loop, 3 = both.
+// On that page: 1 = Reverse is on, 2 = Pad Loop, 3 = both. + 4 = the MPC edits all keygroups of the track at once.
 int wave_switches(struct picture *p);
+// The page with a pad's insert effects: PAD_PAGE + 1, 2, 4 and 8 for the slots that are on + PAD_ALL if they are on as a
+// whole. Or the MPC's Load window over it: PAD_WINDOW, + 1 if the name in it is that of the S61's file. 0 = neither.
+enum { PAD_ALL = 16, PAD_WINDOW = 32, PAD_PAGE = 64 };
+int wave_pad_effects(struct picture *p);
 // Copy its waveform to rows: WAVE_MPC_H rows of WAVE_MPC_W pixels.
 void wave_copy(struct picture *p, uint32_t *rows);
 

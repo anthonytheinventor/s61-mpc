@@ -115,7 +115,7 @@ int same_file(const struct stat *a, const struct stat *b) {
 
 void *open_packed(const char *path) { return gz_open(path, "rb"); }
 int read_packed(void *file, char *to, unsigned size) { return gz_read(file, to, size); }
-void close_packed(void *file) { gz_close(file); }
+int close_packed(void *file) { return gz_close(file); }
 
 int write_file(const char *path, const char *data, size_t size) {
     void *f = gz_open(path, "wb1");

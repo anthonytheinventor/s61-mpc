@@ -1,4 +1,5 @@
-// Choosing an instrument for a plugin track, a keygroup for a keygroup track, or a kit for a drum track.
+// Choosing an instrument for a plugin track, a keygroup for a keygroup track, a kit for a drum track, or a sample
+// for a layer of a pad.
 //
 // A script can load a preset file (.xpl) onto the current track, which gives it that preset's instrument,
 // and a file of a keygroup (.xpm or .xty) or a drum kit (.xpm or .xtd). It cannot look at the drives, so this program lists what is there and
@@ -27,17 +28,19 @@
 
 #define PATH_FILE EFFECTS_FOLDER "/path.lua"         /* must match the script */
 #define PRESET_FILE EFFECTS_FOLDER "/next.xpl"
+#define SAMPLE_FILE EFFECTS_FOLDER "/sample.lua"     /* must match the script */
 #define FACTORY EFFECTS_ROOT "/usr/share/Akai/SME0/Factory Tracks"      /* the kit that new projects start with */
 
 #define ROWS 7                               /* of the list on the left screen */
 #define ITEMS 6                              /* and on the right one */
 #define BAR 194                              /* the height of the scroll bar */
-#define DEPTH 8                              /* folders in folders */
+#define DEPTH 8                              /* folders in folders, where all are searched */
+#define DISK_DEPTH 24                        /* and where the user opens them */
 #define WORK_MS 20                           /* then see whether a command has come */
 #define READ_MS 100                          /* a folder that takes longer is read bit by bit */
 #define SHOW_MS 200                          /* how often the list shows what was found meanwhile */
 
-enum { PLUGINS, KEYGROUPS, KITS, KINDS };    /* what a list is for, and what a file is: PLUGINS = none of these */
+enum { PLUGINS, KEYGROUPS, KITS, SAMPLES, KINDS };    /* what a list is for, and what a file is: PLUGINS = none of these */
 enum { EXPANSIONS, MINE, DISKS, TABS };
 
 typedef struct { char *name, *path; List files; } Folder;    /* one with keygroups or kits in it */
@@ -50,19 +53,20 @@ static struct {
     struct { int row, folder; } at[KINDS][2];        /* in the first two. folder: the one opened, or -1 */
     int moved;                               /* the encoder was used since the list opened */
     char marked[PATH_MAX];                   /* the file or folder that the screen marks, or "" */
-} list = {.at = {[KEYGROUPS] = {{0, -1}, {0, -1}}, [KITS] = {{0, -1}, {0, -1}}}};
+} list = {.at = {[KEYGROUPS] = {{0, -1}, {0, -1}}, [KITS] = {{0, -1}, {0, -1}}, [SAMPLES] = {{0, -1}, {0, -1}}}, .tab = {[SAMPLES] = DISKS}};      /* samples have no other tab */
 
 static Place places[KINDS][2];               /* what the last look at the drives found */
 static int looked;                           /* there was one */
 
 // The third tab: the drives, and any folder on them.
 static struct {
-    char *path[DEPTH];                       /* the folders opened, one in the other */
-    int row[DEPTH + 1], depth;
+    char *path[DISK_DEPTH];                  /* the folders opened, one in the other */
+    int row[DISK_DEPTH + 1], depth;
     List rows;                               /* a folder's name starts with a / */
     int read, kind;                          /* the kind of files that the rows are */
     DIR *dir;                                /* the folder being read. The list is empty until all of it is */
-} disks;
+    char want[PATH_MAX];                     /* the file to mark once the folder is read, or "" */
+} disks, other_disks;                        /* samples have their own: see use_disks */
 
 static struct {
     Entry entry[16];
@@ -216,6 +220,18 @@ static void version_of(const char *path, char *to, size_t size) {
     if ((size_t)snprintf(to, size, "%s/%s %d.xpj", folder, name, next_number(folder, name, length)) >= size || access(to, F_OK) == 0) to[0] = 0;
 }
 
+// The folders and projects that the script was told of. It names them by their number, because a path can be too long
+// for its messages.
+#define WALKED 4095                          /* what a number has room for */
+static struct { char *path[WALKED + 1]; int count; } walked;                 /* from 1 */
+
+static int walk_to(const char *path) {
+    for (int i = 1; i <= walked.count; i++)
+        if (strcmp(walked.path[i], path) == 0) return i;
+    if (walked.count == WALKED || (walked.path[walked.count + 1] = strdup(path)) == NULL) return 0;
+    return ++walked.count;
+}
+
 static void put_project(FILE *f, const char *path, const struct stat *s, const char *drive) {
     const char *name = strrchr(path, '/') + 1;
     char when[32], version[PATH_MAX];
@@ -231,7 +247,7 @@ static void put_project(FILE *f, const char *path, const struct stat *s, const c
     put_lua(f, drive, NAME);
     fputs(", ", f);
     put_lua(f, version[0] ? version + strlen(EFFECTS_ROOT) : "", PATH_MAX);
-    fputs(" },\n", f);
+    fprintf(f, ", %d },\n", walk_to(path));
 }
 
 static int tell_projects(void) {
@@ -240,6 +256,7 @@ static int tell_projects(void) {
     for (int i = 0; i < newest.count; i++) free(newest.project[i].path);
     newest.count = 0;
     newest.until = now_ms() + PROJECT_MS;
+    while (walked.count > 0) free(walked.path[walked.count--]);
     find_drives();
     for (int i = 0; i < drives.count; i++) look_for_projects(drives.entry[i].path, i, 0);
     FILE *f = fopen(PROJECTS_FILE ".new", "w");
@@ -489,6 +506,64 @@ static void look_on(void) {
     }
 }
 
+// ---------------------------------------------------------------- what a sound is
+// The files that the MPC adds to a project. How long the ending is, with its dot, or 0.
+static int sound_ending(const char *name) {
+    static const char *const endings[] = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg"};
+    for (size_t i = 0; i < sizeof endings / sizeof endings[0]; i++)
+        if (ends_with(name, endings[i])) return (int)strlen(endings[i]);
+    return 0;
+}
+
+static unsigned number_in(const unsigned char *p, int bytes, int big) {
+    unsigned v = 0;
+    for (int i = 0; i < bytes; i++) v |= (unsigned)p[i] << 8 * (big ? bytes - 1 - i : i);
+    return v;
+}
+
+// What a file says about its sound: frames is 0 if it does not tell. Returns 0 if it cannot be read.
+struct sound { long long frames, size; int rate, channels; };
+static int read_sound(const char *path, struct sound *to) {
+    unsigned char b[42];
+    struct stat s;
+    memset(to, 0, sizeof *to);
+    FILE *f = fopen(path, "rbe");
+    if (!f) return 0;
+    if (fstat(fileno(f), &s) != 0 || !S_ISREG(s.st_mode)) { fclose(f); return 0; }
+    to->size = s.st_size;
+    size_t n = fread(b, 1, sizeof b, f);
+    int big = n >= 12 && memcmp(b, "FORM", 4) == 0 && memcmp(b + 8, "AIF", 3) == 0;
+    if (n == sizeof b && memcmp(b, "fLaC", 4) == 0) {
+        to->rate = (int)(number_in(b + 18, 3, 1) >> 4);
+        to->channels = (b[20] >> 1 & 7) + 1;
+        to->frames = (long long)(b[21] & 15) << 32 | number_in(b + 22, 4, 1);
+    } else if (big || (n >= 12 && memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "WAVE", 4) == 0)) {
+        long long at = 12, bytes = 0;
+        int block = 0;
+        for (int chunk = 0; chunk < 64 && at < s.st_size && !to->frames; chunk++) {      // others can stand before the sound
+            if (fseeko(f, (off_t)at, SEEK_SET) != 0 || (n = fread(b, 1, 28, f)) < 8) break;
+            unsigned size = number_in(b + 4, 4, big);
+            if (!big && n >= 24 && memcmp(b, "fmt ", 4) == 0) {
+                to->channels = (int)number_in(b + 10, 2, 0);
+                to->rate = (int)number_in(b + 12, 4, 0);
+                block = (int)number_in(b + 20, 2, 0);
+            } else if (big && n >= 26 && memcmp(b, "COMM", 4) == 0) {
+                int shift = 30 - (int)(number_in(b + 16, 2, 1) - 16383);     // the rate is a number of 80 bits
+                to->channels = (int)number_in(b + 8, 2, 1);
+                to->frames = number_in(b + 10, 4, 1);
+                to->rate = shift >= 0 && shift < 31 ? (int)(number_in(b + 18, 4, 1) >> shift >> 1) : 0;
+            } else if (!big && memcmp(b, "data", 4) == 0) {
+                bytes = size < s.st_size - at - 8 ? size : s.st_size - at - 8;       // it may be cut off
+                to->frames = block > 0 ? bytes / block : 0;
+                break;
+            }
+            at += 8 + (long long)size + (size & 1);
+        }
+    }
+    fclose(f);
+    return 1;
+}
+
 // ---------------------------------------------------------------- a folder on a drive
 static int by_row(const void *a, const void *b) {
     const Entry *x = a, *y = b;
@@ -496,15 +571,24 @@ static int by_row(const void *a, const void *b) {
     return compare(x->name, x->path, y->name, y->path);
 }
 
-static void add_row(const char *name, size_t n, const char *path, int folder) {
-    List *l = &disks.rows;
+static void add_entry(List *l, const char *mark, const char *name, size_t n, const char *path) {
     Entry *more = realloc(l->entry, (size_t)(l->count + 1) * sizeof *more);
     if (!more) return;
     l->entry = more;
     Entry new = {malloc(n + 2), strdup(path)};
     if (!new.name || !new.path) { free(new.name); free(new.path); return; }
-    snprintf(new.name, n + 2, "%s%.*s", folder ? "/" : "", (int)n, name);
+    snprintf(new.name, n + 2, "%s%.*s", mark, (int)n, name);
     more[l->count++] = new;
+}
+
+static void mark_wanted(void) {
+    for (int i = 0; disks.want[0] && i < disks.rows.count; i++)
+        if (strcmp(disks.rows.entry[i].path, disks.want) == 0) disks.row[disks.depth] = i;
+    disks.want[0] = 0;
+}
+
+static void add_row(const char *name, size_t n, const char *path, int folder) {
+    add_entry(&disks.rows, folder ? "/" : "", name, n, path);
 }
 
 static void stop_reading(void) {
@@ -520,13 +604,17 @@ static void read_on(void) {
         stop_reading();
         if (disks.rows.count > 1) qsort(disks.rows.entry, (size_t)disks.rows.count, sizeof(Entry), by_row);
         if (disks.row[disks.depth] >= disks.rows.count) disks.row[disks.depth] = 0;
+        mark_wanted();
         return;
     }
     char path[PATH_MAX];
     size_t n = strlen(e->d_name);
     if (e->d_name[0] == '.' || strcmp(e->d_name, "lost+found") == 0 || (size_t)snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= sizeof path) return;
-    if (kind_of(path) == disks.kind) add_row(e->d_name, n - 4, path, 0);
-    else if (!ends_with(path, "Data]") && disks.depth < DEPTH && is_folder(path)) add_row(e->d_name, n, path, 1);
+    if (disks.kind == SAMPLES) {
+        int folder = e->d_type == DT_DIR || (e->d_type != DT_REG && is_folder(path)), tail = folder ? 0 : sound_ending(e->d_name);
+        if (tail || (folder && disks.depth < DISK_DEPTH && strcmp(e->d_name, "[Previews]") != 0)) add_row(e->d_name, n - (size_t)tail, path, folder);
+    } else if (kind_of(path) == disks.kind) add_row(e->d_name, n - 4, path, 0);
+    else if (!ends_with(path, "Data]") && disks.depth < DISK_DEPTH && is_folder(path)) add_row(e->d_name, n, path, 1);
 }
 
 static void read_disks(void) {
@@ -536,7 +624,10 @@ static void read_disks(void) {
     if (disks.kind != list.kind) disks.row[disks.depth] = 0;             // the lines are other ones
     disks.kind = list.kind;
     // A drive that has gone takes its folders with it.
-    while (disks.depth > 0 && !is_folder(disks.path[disks.depth - 1])) free(disks.path[--disks.depth]);
+    while (disks.depth > 0 && !is_folder(disks.path[disks.depth - 1])) {
+        copy(disks.want, sizeof disks.want, disks.path[disks.depth - 1], strlen(disks.path[disks.depth - 1]));
+        free(disks.path[--disks.depth]);
+    }
     if (disks.depth > 0) {
         disks.dir = opendir(disks.path[disks.depth - 1]);
         long long start = now_ms();
@@ -544,7 +635,96 @@ static void read_disks(void) {
         return;
     }
     for (int i = 0; i < drives.count; i++) add_row(drives.entry[i].name, strlen(drives.entry[i].name), drives.entry[i].path, 1);
+    if (disks.kind == SAMPLES && is_folder(FACTORY)) add_row("Factory Tracks", 14, FACTORY, 1);
+    mark_wanted();
     if (disks.row[0] >= disks.rows.count) disks.row[0] = 0;
+}
+
+// ---------------------------------------------------------------- the folders with projects
+// Any folder of the drives, for a project that is not one of the newest.
+#define FOLDER_FILE EFFECTS_FOLDER "/folder.lua"             /* must match the script */
+#define FOLDER_ROWS 1000
+
+static void put_folder(FILE *f, const char *name, const char *path) {
+    int number = walk_to(path);
+    if (!number) return;
+    fputs("{ ", f);
+    put_lua(f, name, PATH_MAX);
+    fprintf(f, ", %d },\n", number);
+}
+
+static int tell_folder(int number) {
+    if (number < 0 || number > walked.count) return FOLDER_FAILED;
+    const char *folder = number ? walked.path[number] : NULL;
+    DIR *d = folder ? opendir(folder) : NULL;
+    if (folder && !d) return FOLDER_FAILED;                  // the drive is gone
+    FILE *f = fopen(FOLDER_FILE ".new", "w");
+    if (!f) {
+        if (d) closedir(d);
+        return FOLDER_FAILED;
+    }
+    fprintf(f, "return { number = %d,\n", number);
+    if (!folder) {
+        find_drives();
+        for (int i = 0; i < drives.count; i++) put_folder(f, drives.entry[i].name, drives.entry[i].path);
+    }
+    List l = {0};
+    struct dirent *e;
+    long long until = now_ms() + PROJECT_MS;
+    while (d && l.count < FOLDER_ROWS && now_ms() < until && (e = readdir(d)) != NULL) {
+        char path[PATH_MAX];
+        size_t n = strlen(e->d_name);
+        int project = ends_with(e->d_name, ".xpj");
+        if (e->d_name[0] == '.' || e->d_type == DT_LNK || (e->d_type == DT_REG && !project) || strcmp(e->d_name, "lost+found") == 0 ||
+            ends_with(e->d_name, "Data]") || ends_with(e->d_name, "[AutoSave]")) continue;
+        if ((size_t)snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= sizeof path) continue;
+        if (is_folder(path)) add_entry(&l, "/", e->d_name, n, path);
+        else if (project) add_entry(&l, "", e->d_name, n - 4, path);
+    }
+    if (d) closedir(d);
+    if (l.count > 1) qsort(l.entry, (size_t)l.count, sizeof(Entry), by_row);
+    for (int i = 0; i < l.count; i++) {
+        struct stat s;
+        struct tm t;
+        char when[32];
+        if (l.entry[i].name[0] == '/') put_folder(f, l.entry[i].name + 1, l.entry[i].path);
+        else if (stat(l.entry[i].path, &s) == 0) {
+            localtime_r(&s.st_mtime, &t);
+            strftime(when, sizeof when, "%b %d %Y, %H:%M", &t);
+            fputs("{ ", f);
+            put_lua(f, l.entry[i].name, PATH_MAX);
+            fputs(", ", f);
+            put_lua(f, outside(l.entry[i].path), PATH_MAX);
+            fprintf(f, ", \"%s\", %d },\n", when, walk_to(l.entry[i].path));
+        }
+    }
+    clear_list(&l);
+    fputs("}\n", f);
+    return fclose(f) == 0 && rename(FOLDER_FILE ".new", FOLDER_FILE) == 0 ? FOLDER_THERE : FOLDER_FAILED;
+}
+
+// Whether a project is all there. The MPC can crash on one that was cut off, such as by switching off while it saved.
+// Only what is surely damaged fails: the MPC says itself what else it can't open.
+#define CHECK_MS 8000
+static int check_project(int number) {
+    char data[65536], last = 0;
+    if (number < 1 || number > walked.count || access(walked.path[number], R_OK) != 0 || !load_zlib()) return FOLDER_THERE;
+    void *file = open_packed(walked.path[number]);
+    if (!file) return FOLDER_THERE;
+    long long until = now_ms() + CHECK_MS, size = 0;
+    int n, ours = 0;
+    while ((n = read_packed(file, data, sizeof data)) > 0 && now_ms() < until) {
+        if (size == 0) ours = n > 4 && memcmp(data, "ACVS", 4) == 0;
+        size += n;
+        for (int i = n - 1; i >= 0; i--)
+            if ((unsigned char)data[i] > ' ') {
+                last = data[i];
+                break;
+            }
+    }
+    int whole = close_packed(file) == 0 && n == 0;
+    if (n > 0) return FOLDER_THERE;                          // a very large one on a slow drive
+    return whole && size > 0 && last != 0 && (!ours || last == '}') ? FOLDER_THERE : FOLDER_FAILED;
 }
 
 // ---------------------------------------------------------------- the lines of the list
@@ -712,6 +892,18 @@ static void open_tab(int tab) {
     }
 }
 
+static void read_again(void);
+// The folder of the samples is another one than that of the keygroups and kits.
+static void use_disks(int kind) {
+    static int samples;
+    if ((kind == SAMPLES) == samples) return;
+    samples = !samples;
+    stop_reading();
+    typeof(disks) now = disks;
+    disks = other_disks;
+    other_disks = now;
+}
+
 static void open_list(int kind) {
     list.open = 1;
     list.kind = kind;
@@ -724,8 +916,10 @@ static void open_list(int kind) {
     } else {
         stop_looking();
         find_drives();
-        start_looking();
-        disks.read = 0;
+        use_disks(kind);
+        if (kind != SAMPLES) start_looking();
+        else if (disks.read) read_again();
+        disks.read = kind == SAMPLES && disks.read;
         open_tab(list.tab[kind]);
     }
 }
@@ -743,7 +937,7 @@ static int go_in(void) {
         list.at[list.kind][list.tab[list.kind]].folder = row;
         list.at[list.kind][list.tab[list.kind]].row = 0;
         list.moved = 0;
-    } else if (disks.depth < DEPTH && (disks.path[disks.depth] = strdup(path)) != NULL) {
+    } else if (disks.depth < DISK_DEPTH && (disks.path[disks.depth] = strdup(path)) != NULL) {
         disks.row[++disks.depth] = 0;
         read_disks();
     }
@@ -802,6 +996,11 @@ static void put_attribute(FILE *f, const char *name, const char *value) {
     fputc('"', f);
 }
 
+static int tell_sample(const char *path, int number);
+static int samples_command(char command, int value);
+static int samples_work(void);
+static void samples_show(void);
+
 static int choose(int number) {
     Effect *e = marked_plugin();
     if (e) {
@@ -822,6 +1021,7 @@ static int choose(int number) {
         return fclose(f) == 0 ? tell_path(PRESET_FILE, number) : INSTRUMENTS_FAILED;
     }
     const char *file = marked_file();
+    if (file && list.kind == SAMPLES) return tell_sample(file, number);
     if (file) return tell_path(file, number);
     if (has_files()) go_in();
     return INSTRUMENTS_OPENED;
@@ -859,9 +1059,14 @@ static int write_type(int type) {
 int instruments_command(char command, int value) {
     if (command == 'Y') return write_type(value);
     if (command == 'J') return tell_projects();
+    if (command == 'S') return tell_folder(value);
+    if (command == 's') return check_project(value);
     mark_what_shows();
+    if (command == 'a' && (!list.open || list.kind != SAMPLES)) return 0;           // another list has taken its place
+    if (list.open && list.kind == SAMPLES && command != 'I') return samples_command(command, value);
     if (command == 'I') {
         open_list(value > PLUGINS && value < KINDS ? value : PLUGINS);
+        if (list.kind == SAMPLES) return 0;
         return INSTRUMENTS_TAB + (has_files() ? list.tab[list.kind] : list.plugin.tab);
     } else if (command == 'C') {
         list.open = 0;
@@ -883,10 +1088,195 @@ int instruments_command(char command, int value) {
     return 0;
 }
 
+// ---------------------------------------------------------------- samples
+// Their list has places of its own on the screens, S_DRIVE, and tells more about a file: AddSample needs a name for it,
+// and the script has to know whether a sample of that name is the same one.
+#define SAMPLE_NAME 34                       /* of a line: with its length it has to go into a slot */
+static struct { char path[PATH_MAX], text[24]; } lengths[ROWS];
+static char sample_told[PATH_MAX], sample_there[PATH_MAX];       /* the last one chosen, and the one that has been loaded */
+static char folder_file[PATH_MAX];           /* keeps the folder while the MPC is off, "" = nothing does */
+static char folder_kept[PATH_MAX];           /* what it says */
+
+void samples_remember(const char *file) {
+    snprintf(folder_file, sizeof folder_file, "%s", file);
+    FILE *f = fopen(folder_file, "re");
+    char path[PATH_MAX] = "";
+    size_t n = f ? fread(path, 1, sizeof path - 1, f) : 0, root = strlen(EFFECTS_ROOT);
+    if (f) fclose(f);
+    path[n] = 0;
+    if (n < 2 || path[n - 1] != '\n') return;            // half a file
+    path[n - 1] = 0;
+    copy(folder_kept, sizeof folder_kept, path, n);
+    copy(other_disks.want, sizeof other_disks.want, path, n);
+    // The folders on the way there. The first is the drive, which is opened by its own path.
+    char *from = path + root;
+    if (strncmp(from, FACTORY + root, strlen(FACTORY) - root) == 0) from += strlen(FACTORY) - root - 1;
+    else if (strncmp(from, "/media/", 7) == 0) from += 7;
+    else from += 1;
+    for (char *p = strchr(from, '/'); p && other_disks.depth < DISK_DEPTH; p = strchr(p + 1, '/')) {
+        *p = 0;
+        if ((other_disks.path[other_disks.depth] = strdup(path)) != NULL) other_disks.depth++;
+        *p = '/';
+    }
+}
+
+static void keep_folder(const char *file) {
+    char next[PATH_MAX + 4];
+    if (!folder_file[0] || strcmp(folder_kept, file) == 0) return;
+    copy(folder_kept, sizeof folder_kept, file, strlen(file));
+    snprintf(next, sizeof next, "%s.new", folder_file);
+    FILE *f = fopen(next, "we");
+    if (!f) return;
+    int good = fprintf(f, "%s\n", file) > 0;
+    if (fclose(f) == 0 && good) rename(next, folder_file);
+    else unlink(next);
+}
+
+// sample.lua returns the path, the name for the project, how many samples it has and P's number. Without a path the file
+// is not there any more. frames is 0 if the file does not tell, and -1 if it is no sound that the MPC can load.
+static int tell_sample(const char *path, int number) {
+    struct sound about;
+    int there = read_sound(path, &about);
+    int tells = ends_with(path, ".wav") || ends_with(path, ".aif") || ends_with(path, ".aiff");
+    const char *name = strrchr(path, '/') + 1;
+    FILE *f = fopen(SAMPLE_FILE ".new", "w");
+    if (!f) return SAMPLES_NONE;
+    fputs("return ", f);
+    put_lua(f, there ? outside(path) : "", PATH_MAX);
+    fputs(", ", f);
+    put_lua(f, name, strlen(name) - (size_t)sound_ending(name));
+    fprintf(f, ", %lld, %d\n", there && tells && about.frames == 0 ? -1 : about.frames, number);
+    if (fclose(f) != 0 || rename(SAMPLE_FILE ".new", SAMPLE_FILE) != 0) return SAMPLES_NONE;
+    copy(sample_told, sizeof sample_told, path, strlen(path));
+    if (there) keep_folder(path);            // path is a line of the list, so it is gone after this
+    else read_again();
+    return SAMPLES_FILE;
+}
+
+// A long name without its middle: most of them differ at the end.
+static void short_name(char *to, size_t size, const char *from) {
+    int letters = 0, i = 0;
+    size_t n = 0;
+    for (const char *p = from; *p; p++) letters += (*p & 0xC0) != 0x80;
+    for (const char *p = from; *p && n < size - 4; p++) {
+        i += (*p & 0xC0) != 0x80;
+        if (letters > SAMPLE_NAME && i > SAMPLE_NAME / 2 && i <= letters - SAMPLE_NAME / 2 + 3) {
+            if (i == SAMPLE_NAME / 2 + 1 && (*p & 0xC0) != 0x80) n += (size_t)sprintf(to + n, "...");
+            continue;
+        }
+        to[n++] = *p == '|' ? '/' : *p == '=' && p == from ? '-' : *p;        // | and = mean something in a line
+    }
+    to[n] = 0;
+}
+
+static void tell_length(int i, const char *path) {
+    struct sound about;
+    int read = read_sound(path, &about);
+    copy(lengths[i].path, sizeof lengths[i].path, path, strlen(path));
+    char *to = lengths[i].text;
+    double seconds = about.frames > 0 && about.rate > 0 ? (double)about.frames / about.rate : 0;
+    if (!read) to[0] = 0;
+    else if (seconds >= 60) snprintf(to, sizeof lengths[i].text, "%d:%02d", (int)(seconds / 60) % 10000, (int)seconds % 60);
+    else if (seconds > 0) snprintf(to, sizeof lengths[i].text, "%.2f s", seconds);
+    else if (about.size < 1048576) snprintf(to, sizeof lengths[i].text, "%d KB", (int)(about.size / 1024));
+    else snprintf(to, sizeof lengths[i].text, "%.1f MB", (double)about.size / 1048576);
+}
+
+// The lengths of the files on the screen, one at a time. Returns 1 while there is more to do.
+static int samples_work(void) {
+    if (disks.dir) {
+        long long start = now_ms();
+        while (disks.dir && now_ms() - start < WORK_MS) read_on();
+        if (!disks.dir) samples_show();
+        return 1;
+    }
+    int top = top_of(disks.row[disks.depth], disks.rows.count, ROWS), any = 0;
+    for (int i = 0; i < ROWS && top + i < disks.rows.count; i++) {
+        const Entry *e = &disks.rows.entry[top + i];
+        int at = (top + i) % ROWS;           // a line keeps its place while the list moves
+        if (e->name[0] == '/' || strcmp(lengths[at].path, e->path) == 0) continue;
+        if (any) return 1;
+        tell_length(at, e->path);
+        any = 1;
+    }
+    if (any) samples_show();
+    return any;
+}
+
+// Another look at the drives. The marked line stays, if it is still there.
+static void read_again(void) {
+    int row = disks.row[disks.depth];
+    if (!disks.want[0] && !disks.dir && row < disks.rows.count) copy(disks.want, sizeof disks.want, disks.rows.entry[row].path, strlen(disks.rows.entry[row].path));
+    find_drives();
+    read_disks();
+}
+
+static int samples_command(char command, int value) {
+    int jump = disks.rows.count / 20;        // a tilt goes through any folder in 20 steps
+    if (command == 'C' || (command == 'a' && value == 0)) {
+        list.open = 0;
+        stop_reading();                      // the drive could not be ejected
+        sample_told[0] = sample_there[0] = 0;
+    } else if (command == 'a') {
+        copy(sample_there, sizeof sample_there, value == 1 ? sample_told : "", value == 1 ? strlen(sample_told) : 0);
+    } else if (command == 'T') {
+        move(value);
+    } else if (command == 'A') {
+        move(value * (jump > ROWS - 2 ? jump : ROWS - 2));
+    } else if (command == 'R') {
+        go_in();
+    } else if (command == 'L') {
+        if (disks.depth > 0) copy(disks.want, sizeof disks.want, disks.path[disks.depth - 1], strlen(disks.path[disks.depth - 1]));
+        return go_back() ? 0 : SAMPLES_LEFT;
+    } else if (command == 'P') {
+        return choose(value) == INSTRUMENTS_OPENED ? SAMPLES_NONE : SAMPLES_FILE;
+    }
+    return 0;
+}
+
+static void samples_show(void) {
+    int count = disks.dir ? 0 : disks.rows.count, row = disks.row[disks.depth], top = top_of(row, count, ROWS);
+    char text[SLOT_SIZE] = "", name[200], where[260] = "";
+    int there = -1;
+    if (!list.open) return;
+    for (int i = 0; i < ROWS; i++) {
+        text[0] = 0;
+        if (top + i < count) {
+            const Entry *e = &disks.rows.entry[top + i];
+            int at = (top + i) % ROWS, folder = e->name[0] == '/';
+            short_name(name, sizeof name, e->name + folder);
+            snprintf(where, sizeof where, "%s%s|%s", folder ? "/" : "", name, folder || strcmp(lengths[at].path, e->path) != 0 ? "" : lengths[at].text);
+            show(S_DRIVE + i, where);
+            if (strcmp(e->path, sample_there) == 0) there = i;
+        } else {
+            if (i == 0) snprintf(text, sizeof text, "%s", disks.dir ? "=Reading the folder" : disks.depth > 0 ? "=No samples in this folder" : "=No drives");
+            show(S_DRIVE + i, text);
+        }
+    }
+    if (count > 0) show_number(S_DRIVE + 7, row - top);
+    else show(S_DRIVE + 7, "");
+    snprintf(text, sizeof text, "%d %d", top, count);
+    show(S_DRIVE + 8, text);
+    if (there >= 0) show_number(S_DRIVE + 10, there);
+    else show(S_DRIVE + 10, "");
+    // Where it is: the drive, and the folder if that is another one.
+    const char *drive = "Drives";
+    for (int i = 0; disks.depth > 0 && i < drives.count; i++)
+        if (strcmp(drives.entry[i].path, disks.path[0]) == 0) drive = drives.entry[i].name;
+    if (disks.depth > 0 && strcmp(disks.path[0], FACTORY) == 0) drive = "Factory Tracks";
+    snprintf(where, sizeof where, "%.16s", drive);
+    if (disks.depth > 1) {
+        short_name(name, sizeof name, strrchr(disks.path[disks.depth - 1], '/') + 1);
+        snprintf(where, sizeof where, "%.16s%s%s", drive, disks.depth > 2 ? " / .. / " : " / ", name);
+    }
+    show(S_DRIVE + 9, where);
+}
+
 // ---------------------------------------------------------------- the screens
 int instruments_work(void) {
     static long long shown_at;
     if (!list.open) return 0;
+    if (list.kind == SAMPLES) return samples_work();
     const char *file = marked_file();
     if (disks.dir) {
         long long start = now_ms();
@@ -910,6 +1300,10 @@ int instruments_work(void) {
 }
 
 void instruments_show(void) {
+    if (list.kind == SAMPLES) {
+        samples_show();
+        return;
+    }
     int count = line_count(), row = *row_now(), top = top_of(row, count, ROWS), mark = -1, plugins = list.kind == PLUGINS;
     const char *name, *path, *where = plugins ? "Plugin track" : list.kind == KITS ? "Drum track" : "Keygroup track", *kind = "", *title = "", *item[ITEMS] = {0};
     List *files;
