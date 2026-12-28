@@ -4,6 +4,7 @@
 // baseline. Each change marks a rectangle, and a page is drawn again only inside it.
 
 #include "screens.h"
+#include "wave.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -86,7 +87,7 @@ static int is_set(int slot) { return slots[slot][0] != 0; }
 static int flag(int track, char letter) { return strchr(slots[S_TRACK_FLAGS + track], letter) != NULL; }
 static int page_is(const char *name) { return strcmp(slots[S_PAGE], name) == 0; }
 static int is_list(void) { return page_is("fxlist") || page_is("plugins") || page_is("keygroups") || page_is("kits"); }
-static int is_question(void) { return page_is("types") || page_is("remove") || page_is("tracks") || page_is("tools"); }
+static int is_question(void) { return page_is("types") || page_is("remove") || page_is("tracks") || page_is("tools") || page_is("letters"); }
 
 static int within(int slot, int first, int count) { return slot >= first && slot < first + count; }
 static int clamp(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
@@ -201,9 +202,22 @@ static const Glyph *glyph_of(int font, unsigned char c) {
     }
     return NULL;
 }
+static struct name_picture names[NAMES];
+
+// The name that stands at t for a sequence or the song, see screens.h, or NULL.
+static const struct name_picture *name_at(const char *t) {
+    int which = t[0] == 1 && t[1] && t[2] ? (t[1] - '0') * 64 + t[2] - '0' : -1;
+    return which >= 0 && which < NAMES ? &names[which] : NULL;
+}
 static int width_n(int font, const char *t, int n) {
     int w = 0;
     for (int i = 0; i < n; i++) {
+        const struct name_picture *name = name_at(t + i);
+        if (name) {
+            w += name->w + (t[i + 3] == ' ');           // the picture ends right where the ink does
+            i += 2;
+            continue;
+        }
         const Glyph *g = glyph_of(font, (unsigned char)t[i]);
         if (g) w += g->advance;
     }
@@ -214,7 +228,40 @@ static int width(int font, const char *t) { return width_n(font, t, (int)strlen(
 // Text with its baseline at y, starting, centered or ending at x. If it is wider than max (0 = any
 // width), it is cut and ends in three dots. Returns the width drawn.
 enum { LEFT, CENTER, RIGHT };
+
+// A name fades where the room ends.
+static void draw_name(const struct name_picture *name, int x, int y, int color, int room) {
+    int w = name->w < room ? name->w : room;
+    for (int row = 0; row < NAME_H; row++)
+        for (int i = 0; i < w; i++) {
+            int pair = name->ink[row][i / 2], level = i % 2 ? pair & 15 : pair >> 4;
+            if (name->w > room && i > room - 12) level = level * (room - i) / 12;
+            blend(x + i, y - NAME_BASE + row, color, level);
+        }
+}
+static int text_with_names(int x, int y, const char *t, int font, int color, int align, int max) {
+    int w = width(font, t), room;
+    if (max > 0 && w > max) w = max;
+    x -= align == CENTER ? w / 2 : align == RIGHT ? w : 0;
+    room = w;
+    for (; *t && room > 0; t++) {
+        const struct name_picture *name = name_at(t);
+        const Glyph *g = name ? NULL : glyph_of(font, (unsigned char)*t);
+        int step = name ? name->w + (t[3] == ' ') : g ? g->advance : 0;
+        if (name) {
+            draw_name(name, x, y, color, room);
+            t += 2;
+        } else if (g) {
+            if (step > room) break;
+            stamp(g->mask, g->w, g->h, x + g->left, y + g->top, color);
+        }
+        x += step;
+        room -= step;
+    }
+    return w;
+}
 static int text(int x, int y, const char *t, int font, int color, int align, int max) {
+    if (strchr(t, 1)) return text_with_names(x, y, t, font, color, align, max);
     int n = (int)strlen(t), dots = 0, w = width_n(font, t, n);
     if (max > 0 && w > max) {
         int dots_w = width(font, "...");
@@ -301,7 +348,7 @@ static int way(int x, int y, int end, const char *button, const char *what) {
 }
 // From the Mixer page to the effects of the track marked, and to the outputs or back. From there back to it.
 static int has_ways(void) {
-    return page_is("mixer") || (page_is("effects") && strlen(text_of(S_STATUS)) > 3 && strcmp(text_of(S_STATUS) + 3, "TRACK MIXER") == 0);
+    return page_is("mixer") || (page_is("effects") && strlen(text_of(S_STATUS)) > 4 && strcmp(text_of(S_STATUS) + 4, "TRACK MIXER") == 0);
 }
 static void ways(int x, int y, int end) {
     if (!has_ways()) return;
@@ -322,7 +369,7 @@ static int encoder_told(void) {
 }
 
 // The page settings has a frame on the knobs, so there it goes above them.
-static int jobs_top(void) { return page_is("settings") ? KNOB_Y - 66 : KNOB_Y; }
+static int jobs_top(void) { return page_is("settings") || (page_is("sound") && !is_set(S_SHAPE)) ? KNOB_Y - 66 : KNOB_Y; }
 
 static void encoder_jobs(void) {
     static const struct { int x; const char *how; } moves[4] = {{550, "TURN"}, {642, "PUSH"}, {736, "TILT UP / DOWN"}, {843, "TILT LEFT / RIGHT"}};
@@ -366,8 +413,10 @@ static void knobs(void) {
                 fill(left + 1, BAR_Y + 1, reach < 2 ? 2 : reach, BAR_H - 2, ACCENT);
             }
         }
-        int empty_step = page_is("steps") && !is_set(S_STEP + first_step + i);
-        text(x + 60, 260, text_of(S_KNOB_VALUE + i), F_VALUE, empty_step ? DISABLED : WHITE, CENTER, 112);
+        // A step without a note, or a value that is not set yet.
+        const char *value = text_of(S_KNOB_VALUE + i);
+        int empty_step = page_is("steps") && !is_set(S_STEP + first_step + i), later = value[0] == 3;
+        text(x + 60, 260, value + later, F_VALUE, empty_step || later ? DISABLED : WHITE, CENTER, 112);
     }
 }
 
@@ -389,8 +438,9 @@ static const Status status_places[] = {
     {"clips", 490, 772, 197}, {"steps", STEP_X, 472, 57}, {"popup", 490, 940, 59}, {"idle", 490, 950, 22}, {"setup", 640, 946, 57},
     {"effects", 490, 952, 57}, {"settings", 490, 952, 57},
     {"notes", 490, 952, 54},
-    {"arrange", 660, 952, 193},
+    {"arrange", 660, 952, 193}, {"sequences", 660, 952, 193}, {"song", 660, 952, 193},
     {"matrix", 492, 944, 57},
+    {"sound", 490, 952, 57},
 };
 static int window_shown(void);
 static const Status *status_place(void) {
@@ -411,18 +461,36 @@ static int status_tag(const Status *at, int right, const char *name, int face, i
 static int status_tags(const Status *at, int brief) {
     const char *state = text_of(S_STATUS);
     int right = at->x1;
-    if (strlen(state) < 3) return right;
-    if (state[2] == 't' && !brief) right = status_tag(at, right, "TC OFF", NONE, OUTLINE, MID);
+    if (strlen(state) < 4) return right;
+    int clip_tag = state[3] == 'c' && !brief;
+    if (state[2] == 't' && !brief && !(clip_tag && at->x1 - at->x0 <= 360)) right = status_tag(at, right, "TC OFF", NONE, OUTLINE, MID);
     if (state[1] == 'w') right = status_tag(at, right, "WRITE", ACCENT, NONE, WHITE);
     const char *take = state[0] == 'r' || state[0] == 'R' ? "REC" : state[0] == 'o' || state[0] == 'O' ? "OVERDUB" : NULL;
     if (take) right = state[0] == 'R' || state[0] == 'O' ? status_tag(at, right, take, ACCENT, NONE, WHITE)
                                                         : status_tag(at, right, take, NONE, ACCENT, WHITE);
-    if (state[3] && !brief && !page_is("mixer")) right = status_tag(at, right, state + 3, NONE, NONE, MID);
+    if (clip_tag) right = status_tag(at, right, "TO CLIP", NONE, QUEUE, QUEUE);
+    if (state[4] && !brief && !page_is("mixer") && !page_is("sound")) right = status_tag(at, right, state + 4, NONE, NONE, MID);
     return right;
+}
+// The knob under a finger whose name or value is longer than its place, or -1.
+static int knob_told(void) {
+    if (!is_set(S_FOCUS) || is_set(S_MESSAGE) || window_shown() || page_is("mixer") || page_is("effects") || page_is("notes") || page_is("idle")) return -1;
+    int i = number_of(S_FOCUS);
+    if (i < 0 || i >= COLUMNS || !is_set(S_KNOB_NAME + i)) return -1;
+    return width(F_LABEL, text_of(S_KNOB_NAME + i)) > 110 || width(F_VALUE, text_of(S_KNOB_VALUE + i)) > 112 ? i : -1;
+}
+static void tell_knob(int x, int y, int room) {
+    char t[2 * SLOT_SIZE + 2];
+    snprintf(t, sizeof t, "%s: %s", text_of(S_KNOB_NAME + knob_told()), text_of(S_KNOB_VALUE + knob_told()));
+    if (room > 40) text(x, y, t, F_VALUE_S, WHITE, LEFT, room);
 }
 static void status(void) {
     const Status *at = status_place();
-    int brief = is_set(S_MESSAGE) && at->x1 - at->x0 < 360, right = status_tags(at, brief);
+    if (knob_told() >= 0) {
+        tell_knob(at->x0, at->y, status_tags(at, at->x1 - at->x0 <= 360) - at->x0 - 6);
+        return;
+    }
+    int brief = is_set(S_MESSAGE) && at->x1 - at->x0 <= 360, right = status_tags(at, brief);
     if (!is_set(S_MESSAGE)) ways(at->x0, at->y, right);
     else if (right - at->x0 > 40) text(at->x0, at->y, text_of(S_MESSAGE), F_VALUE_S, WHITE, LEFT, clamp(right - at->x0 - 6, 1, 460));
 }
@@ -472,7 +540,7 @@ static void track_header(void) {
     const char *type = text_of(S_TYPE);
     const char *label = strcmp(type, "Plugin") == 0 ? "PRESET" : strcmp(type, "Keygroup") == 0 ? "KEYGROUP" : strcmp(type, "Drum") == 0 ? "KIT" : NULL;
     if (is_set(S_PRESET)) field(308, 43, "PRESET", text_of(S_PRESET), 164);
-    else if (page_is("track") && label) field(308, 43, label, "Choose...", 164);
+    else if (page_is("track") && label) field(308, 43, label, label[0] == 'P' ? "Choose..." : type[0] == 'K' ? "Keygroups..." : "Kits...", 164);
     if (page_is("track")) {
         static const struct { int x, w; } fields[] = {{4, 196}, {210, 92}, {303, 175}};
         int now = clamp(number_of(S_FIELD), 0, 2);
@@ -552,30 +620,32 @@ static void envelope(void) {
     static const char *const names[] = {"D", "A", "H", "D", "S", "R"};
     int full = type == 's', sustain = full ? clamp(part[4], 0, 100) * 10 : 0;
     int level[] = {0, 1000, 1000, sustain, sustain, 0}, bends[] = {50, bend[0], 50, bend[1], 50, bend[2]}, w[6], total = 0;
+    int alone = page_is("sound"), base = alone ? 180 : SHAPE_Y + SHAPE_H, tall = alone ? 100 : SHAPE_H;
     for (int i = 0; i < 6; i++) {
-        w[i] = i == 4 ? (full ? 50 : 0) : i == 5 && !full ? 0 : clamp(part[i], 0, 100) * SHAPE_PART_W / 100;
+        w[i] = i == 4 ? (full ? alone ? 70 : 50 : 0) : i == 5 && !full ? 0 : clamp(part[i], 0, 100) * (!alone ? SHAPE_PART_W : full ? 125 : 210) / 100;
         total += w[i];
     }
     if (type == 'e') w[2] = 440 - total;                         // held until the decay starts
-    fill(0, 108, SCREEN_W, 96, PAGE);
-    hline(SHAPE_X, SHAPE_Y + SHAPE_H, 452, FOCUS);
+    if (!alone) fill(0, 108, SCREEN_W, 96, PAGE);
+    hline(SHAPE_X, base, 452, FOCUS);
     for (int line = 0; line < 2; line++) {                       // the area under it, then the line
-        int x = SHAPE_X, from = 0, before = SHAPE_Y + SHAPE_H;
+        int x = SHAPE_X, from = 0, before = base;
         for (int i = 0; i < 6; i++) {
             int color = i == turned ? WHITE : ACCENT;
             for (int k = 0; k <= w[i]; k++) {
                 int way = w[i] ? bent(1000 * k / w[i], bends[i]) : 1000;
-                int y = SHAPE_Y + SHAPE_H - SHAPE_H * (from + (level[i] - from) * way / 1000) / 1000;
+                int y = base - tall * (from + (level[i] - from) * way / 1000) / 1000;
                 int top = y < before ? y : before, bottom = y < before ? before : y;
                 if (line) fill(x + k, top - 1, 2, bottom - top + 2, color);
-                else if (y < SHAPE_Y + SHAPE_H) fill(x + k, y, 1, SHAPE_Y + SHAPE_H - y, FIELD);
+                else if (y < base) fill(x + k, y, 1, base - y, FIELD);
                 before = y;
             }
-            if (line && w[i] > 8 && (type != 'e' || i != 2)) text(x + w[i] / 2, 198, names[i], F_LABEL, i == turned ? WHITE : LABEL, CENTER, 0);
+            if (line && w[i] > 8 && (type != 'e' || i != 2)) text(x + w[i] / 2, alone ? 197 : 198, names[i], F_LABEL, i == turned ? WHITE : LABEL, CENTER, 0);
             x += w[i];
             from = level[i];
         }
     }
+    if (alone) return;
     // The other eight Q-Links share the right half.
     for (int i = 0; i < COLUMNS; i++) {
         int at = SCREEN_W + i % 4 * COLUMN + 60, y = 124 + i / 4 * 46;
@@ -791,9 +861,11 @@ static void strip_parts(int i) {
         text(middle, 260, monitor, F_VALUE, in ? ON_SELECT : WHITE, CENTER, 104);
         return;
     }
-    if (monitor[0]) {
-        fill(x + 24, MONITOR_Y, 72, MONITOR_H, in ? SELECT : face);
-        text(middle, 232, monitor, F_LABEL, in ? ON_SELECT : LABEL, CENTER, 68);
+    if (monitor[0] && strcmp(monitor, "AUTO") != 0) {            // Auto is the usual one
+        char t[24];
+        snprintf(t, sizeof t, "MON %.12s", monitor);
+        box(x + 18, MONITOR_Y, 84, MONITOR_H, in ? SELECT : NONE, in ? NONE : OUTLINE, 0, 1);
+        text(middle, 232, t, F_LABEL, in ? ON_SELECT : LABEL, CENTER, 80);
     } else {
         text(middle, 232, row_names[row], F_LABEL, focus ? WHITE : LABEL, CENTER, 0);
     }
@@ -1262,8 +1334,8 @@ static void page_setup(void) {
     status();
     choices();
     hline(496, 236, 448, FOCUS);
-    static const char *const keys[2][3][2] = {{{"TURN", "MOVE"}, {"PUSH", "CHANGE"}, {"SETUP", "CLOSE"}},
-                                              {{"TURN", "CHOOSE"}, {"PUSH", "KEEP"}, {"LEFT", "CANCEL"}}};
+    static const char *const keys[2][3][2] = {{{"TURN", "PICK"}, {"PUSH", "CHANGE"}, {"SETUP", "CLOSE"}},
+                                              {{"TURN", "PICK"}, {"PUSH", "KEEP"}, {"LEFT", "CANCEL"}}};
     for (int k = 0; k < 3; k++) {
         int x = 496 + k * 150, n = text(x, 258, keys[picking][k][0], F_LABEL, MID, LEFT, 0);
         text(x + n + 8, 258, keys[picking][k][1], F_LABEL, DISABLED, LEFT, 0);
@@ -1434,11 +1506,11 @@ static void page_fxlist(void) {
         text(502, 90, hint, F_VALUE_S, MID, LEFT, 440);
     }
 
-    static const char *const keys[4][4][2] = {{{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"RIGHT", "PRESETS"}, {"LEFT", "CANCEL"}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "OPEN"}, {"LEFT", "CANCEL"}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "FOLDERS"}}};
-    static const char *const no_presets[4][2] = {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {NULL, NULL}, {"LEFT", "CANCEL"}};
+    static const char *const keys[4][4][2] = {{{"TURN", "PICK"}, {"PUSH", "LOAD"}, {"RIGHT", "PRESETS"}, {"LEFT", "CANCEL"}},
+                                              {{"TURN", "PICK"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}},
+                                              {{"TURN", "PICK"}, {"PUSH", "OPEN"}, {"LEFT", "CANCEL"}},
+                                              {{"TURN", "PICK"}, {"PUSH", "LOAD"}, {"LEFT", "FOLDERS"}}};
+    static const char *const no_presets[4][2] = {{"TURN", "PICK"}, {"PUSH", "LOAD"}, {NULL, NULL}, {"LEFT", "CANCEL"}};
     int choose_presets = racks || inside || is_set(S_FX_ITEM);
     list_keys(choose_presets ? keys[2 * racks + inside] : no_presets, strcmp(kind, "empty") == 0);
 }
@@ -1446,9 +1518,9 @@ static void page_fxlist(void) {
 // Choosing the instrument of a plugin track.
 static void page_plugins(void) {
     static const char *const tabs[LIST_TABS] = {"SYNTHS", "DRUMSYNTH", "EXTERNAL"};
-    static const char *const keys[3][4][2] = {{{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"RIGHT", "PRESETS"}, {"LEFT", "CANCEL"}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}},
-                                              {{"TURN", "MOVE"}, {"PUSH", "LOAD"}, {"LEFT", "CANCEL"}}};
+    static const char *const keys[3][4][2] = {{{"TURN", "PICK"}, {"PUSH", "LOAD"}, {"RIGHT", "PRESETS"}, {"LEFT", "CANCEL"}},
+                                              {{"TURN", "PICK"}, {"PUSH", "LOAD"}, {"LEFT", "BACK"}},
+                                              {{"TURN", "PICK"}, {"PUSH", "LOAD"}, {"LEFT", "CANCEL"}}};
     int inside = number_of(S_FX_SIDE) == 1, presets = strcmp(text_of(S_FX_KIND), "presets") == 0;
     list_tabs(tabs, clamp(number_of(S_FX_GROUP), 0, 2));
     list_header(text_of(S_FX_LIST_SLOT));
@@ -1490,8 +1562,72 @@ static void page_keygroups(void) {
              : strcmp(kind, "bare") == 0 ? kits ? "No kits in this folder." : "No keygroups in this folder." : nothing[kits][tab];
         text(502, 90, hint, F_VALUE_S, MID, LEFT, 440);
     }
-    const char *const keys[4][2] = {{"TURN", "MOVE"}, {"PUSH", file ? "LOAD" : "OPEN"}, {"LEFT", !inside ? "CANCEL" : tab == 2 ? "BACK" : "FOLDERS"}};
+    const char *const keys[4][2] = {{"TURN", "PICK"}, {"PUSH", file ? "LOAD" : "OPEN"}, {"LEFT", !inside ? "CANCEL" : tab == 2 ? "BACK" : "FOLDERS"}};
     list_keys(keys, !is_set(S_FX_LIST));
+}
+
+// A track in the list of tracks: "rrggbb", a letter for its type, m s a c for muted, soloed, armed and playing a clip,
+// then "|number  name".
+static int track_row(const char *row, int y, int marked) {
+    static const char *const types[] = {"DDRUM", "KKEYGROUP", "PPLUGIN", "AAUDIO", "MMIDI", "VCV"};
+    const char *name = strchr(row, '|');
+    if (!name || name - row < 7) return 0;
+    char flags[SLOT_SIZE];
+    snprintf(flags, sizeof flags, "%.*s", (int)(name - row - 7), row + 7);
+    fill(12, y + 4, 4, 19, color_from(row, DISABLED));
+    text(24, y + 19, name + 1, F_VALUE_S, marked ? WHITE : MID, LEFT, 244);
+    for (int i = 0; i < 6; i++)
+        if (types[i][0] == row[6]) text(276, y + 18, types[i] + 1, F_LABEL, LABEL, LEFT, 66);
+    if (strchr(flags, 'm')) {
+        fill(344, y + 5, 16, 17, MUTE);
+        text(352, y + 18, "M", F_LABEL, BLACK, CENTER, 0);
+    }
+    if (strchr(flags, 's')) {
+        fill(363, y + 5, 16, 17, SOLO);
+        text(371, y + 18, "S", F_LABEL, BLACK, CENTER, 0);
+    }
+    if (strchr(flags, 'a')) icon(I_DOT, 384, y + 8, ACCENT);
+    if (strchr(flags, 'c')) text(399, y + 18, "CLIP", F_LABEL, QUEUE, LEFT, 0);
+    return 1;
+}
+
+// A name, letter by letter: what it is so far, and the rows of letters with the frame of the encoder.
+#define LETTER_W 17
+#define LETTER_Y 116
+#define LETTER_H 38
+static void page_letters(void) {
+    for (int i = 0; i < COLUMNS; i++) key(i, text_of(S_BUTTON + i));
+    for (int x = 0; x < CANVAS_W; x += 482) {
+        fill(x, BODY_Y, 478, SCREEN_H - BODY_Y, PAGE);
+        fill(x, BODY_Y, 478, 30, HEADER);
+    }
+    fill(0, BODY_Y, 4, 30, color_from(text_of(S_COLOR), DISABLED));
+    text(14, 57, text_of(S_TITLE), F_VALUE_S, LABEL, LEFT, 440);
+    box(8, 72, 456, 34, FOCUS, OUTLINE, 4, 1);
+    int end = 18 + text(18, 97, text_of(S_OPTION), F_TRACK, WHITE, LEFT, 432);
+    fill(end + 2, 78, 2, 22, ACCENT);
+    for (int row = 0; row < 3; row++) {
+        const char *letters = text_of(S_CHOICE + row);
+        int here = is_set(S_CHOICE_NOW) && row == number_of(S_CHOICE_NOW), y = LETTER_Y + row * LETTER_H;
+        for (int i = 0; letters[i]; i++) {
+            char letter[2] = {letters[i], 0};
+            int x = 15 + i * LETTER_W, marked = here && i == number_of(S_CHOICE_PICK);
+            if (marked) {
+                box(x - 3, y, LETTER_W + 6, 32, SELECT, NONE, 4, 0);
+                encoder_frame(x - 3, y, LETTER_W + 6, 32);
+            }
+            text(x + LETTER_W / 2, y + 23, letter, F_VALUE, marked ? ON_SELECT : here ? WHITE : DISABLED, CENTER, 0);
+        }
+    }
+    text(496, 57, text_of(S_NAME), F_VALUE_S, WHITE, LEFT, 300);
+    text(944, 57, text_of(S_POPUP), F_VALUE_S, LABEL, RIGHT, 130);
+    static const char *const jobs[][2] = {{"TURN", "Pick a letter"}, {"PUSH", "Add it to the name"}, {"LEFT", "Delete the last one"}, {"RIGHT", "Add a space"}, {"UP, DOWN", "Capitals, small letters, numbers"}};
+    for (int i = 0; i < 5; i++) {
+        text(502, 92 + i * 26, jobs[i][0], F_LABEL, MID, LEFT, 80);
+        text(576, 92 + i * 26, jobs[i][1], F_VALUE_S, WHITE, LEFT, 368);
+    }
+    hline(496, 240, 448, FOCUS);
+    text(496, 260, text_of(S_HINT), F_VALUE_S, MID, LEFT, 448);
 }
 
 // Choosing the type of a track, whether to remove it, or a clip tool: the choices on the left, what the marked one does
@@ -1510,6 +1646,10 @@ static void page_question(void) {
         if (marked) {
             box(6, y, 458, 27, FOCUS, OUTLINE, 4, 1);
             encoder_frame(6, y, 458, 27);
+        }
+        if (page_is("tracks") && track_row(text_of(S_CHOICE + i), y, marked)) {
+            if (is_set(S_CHOICE_NOW) && i == number_of(S_CHOICE_NOW)) text(458, y + 18, "NOW", F_LABEL, WHITE, RIGHT, 0);
+            continue;
         }
         text(20, y + 19, text_of(S_CHOICE + i), F_VALUE_S, marked ? WHITE : MID, LEFT, 380);
         if (is_set(S_CHOICE_NOW) && i == number_of(S_CHOICE_NOW)) text(452, y + 19, "NOW", F_LABEL, LABEL, RIGHT, 0);
@@ -1576,7 +1716,7 @@ static void roll_line(int bottom, int end, int frame_color) {
     }
     for (int i = 0; i < ROLL_SLOTS; i++)
         for (const char *p = text_of(S_ROLL_ITEM + i); strlen(p) >= 5; p += 5) {
-            int x = twelve_bits(p), y = bottom - 4 - twelve_bits(p + 2) * (ROLL_H - 8) / 1000, kind = six_bits(p + 4);
+            int x = twelve_bits(p), y = bottom - 4 - clamp(twelve_bits(p + 2), 0, 1000) * (ROLL_H - 8) / 1000, kind = six_bits(p + 4);
             if (from >= 0) {
                 fill(ROLL_X + from, was, x - from + 1, 2, ACCENT);
                 fill(ROLL_X + x, was < y ? was : y, 2, abs(was - y) + 2, ACCENT);
@@ -1651,10 +1791,18 @@ static void page_legend(void) {
         if (!job) continue;
         char button[SLOT_SIZE];
         snprintf(button, sizeof button, "%.*s", (int)(job - entry), entry);
-        int x = i / LEGEND_ROWS * 240 + 8, y = LEGEND_Y + i % LEGEND_ROWS * LEGEND_H;
-        tile(x, y, 80, 21, FOCUS);
-        text(x + 40, y + 15, button, F_LABEL, WHITE, CENTER, 74);
-        text(x + 90, y + 16, job + 1, F_VALUE_S, MID, LEFT, 136);
+        int x = i / LEGEND_ROWS * 240 + 8, y = LEGEND_Y + i % LEGEND_ROWS * LEGEND_H, end = x + 230;
+        tile(x, y, 74, 21, FOCUS);
+        text(x + 37, y + 15, button, F_LABEL, WHITE, CENTER, 70);
+        const char *shifted = strchr(++job, '|');                 // its job without Shift comes before that
+        if (shifted) {
+            char plain[SLOT_SIZE];
+            snprintf(plain, sizeof plain, "%.*s", (int)(shifted - job), job);
+            int from = x + 88 + text(x + 82, y + 15, plain, F_LABEL, LABEL, LEFT, 90);
+            text(from, y + 16, shifted + 1, width(F_VALUE_S, shifted + 1) <= end - from ? F_VALUE_S : F_NAME, WHITE, LEFT, end - from);
+        } else {
+            text(x + 82, y + 16, job, F_VALUE_S, MID, LEFT, end - x - 82);
+        }
     }
 }
 
@@ -1773,12 +1921,238 @@ static void page_arrange(void) {
     knobs();
 }
 
+#include "sound_pages.h"
+
+// ---- the sequences and the song
+static void mark(int x, int y, int w, int h);
+static const int hues[8] = {0x5B8DEF, 0xE8734A, 0x9B6BE0, 0x3FB6A8, 0xD9619B, 0xB8A13C, 0x6FA8C9, 0xB07A52};
+enum { PLAYS_FACE = 0x0E3A1C, RECORDS_FACE = 0x3A1018, HERE_FACE = 0x30323E, VOID_FACE = 0x0A0A0A };
+#define OTHER_Y 117                                              /* the small row */
+#define SAY_Y 142                                                /* and the line under it */
+#define STEPS_Y 58
+#define STEPS_H 54
+
+typedef struct { int number, sequence, repeats, pass; char letters[8], bars[8], tempo[12]; } Place;
+static int has(const Place *place, char letter) { return strchr(place->letters, letter) != NULL; }
+static int color_of(const Place *place) { return hues[(place->sequence - 1) & 7]; }
+static int read_place(int slot, int is_step, Place *place) {
+    memset(place, 0, sizeof *place);
+    if (is_step) return sscanf(text_of(slot), "%d %d %d %7s %d", &place->number, &place->sequence, &place->repeats, place->letters, &place->pass) >= 4;
+    if (sscanf(text_of(slot), "%d %7s %7s %11s", &place->number, place->letters, place->bars, place->tempo) < 2) return 0;
+    place->sequence = place->number;
+    return place->number > 0;
+}
+static void sequence_name(int x, int y, const Place *place, int color, int max) {
+    if (place->sequence >= 1 && place->sequence <= SONG_NAME && max > 0) draw_name(&names[place->sequence - 1], x, y, color, max);
+}
+// The number in front of a name goes if that shows all of the name: "Sequence 02", not "2 Sequence".
+static int number_before(int x, int y, const Place *place, int number, int color, int end) {
+    char t[12];
+    snprintf(t, sizeof t, "%d", number);
+    int from = x + 6 + width(F_NAME, t), w = place->sequence >= 1 && place->sequence <= SONG_NAME ? names[place->sequence - 1].w : 0;
+    if (w > end - from && w <= end - x) return x;
+    text(x, y, t, F_NAME, color, LEFT, 0);
+    return from;
+}
+static void through(int x, int y, int h, int color) {
+    fill(x, y, 118, h, HEADER);
+    fill(x, y, 118 * clamp(number_of(S_SEQ_PROGRESS), 0, 1000) / 1000, h, color);
+}
+
+static void sequence_card(int i) {
+    Place s;
+    int x = i * COLUMN + 1;
+    char t[40];
+    if (!read_place(S_SEQ_CARD + i, 0, &s)) return;
+    int used = has(&s, 'u'), here = has(&s, 'c'), plays = has(&s, 'p'), records = has(&s, 'r');
+    fill(x, 0, 118, 112, records ? RECORDS_FACE : plays ? PLAYS_FACE : here ? HERE_FACE : used ? PANEL : HEADER);
+    if (used) fill(x, 0, 118, 4, color_of(&s));
+    snprintf(t, sizeof t, "%d", s.number);
+    text(x + 8, 26, t, F_VALUE, used || here ? WHITE : LABEL, LEFT, 0);
+    if (plays || records) icon(records ? I_DOT : I_PLAY, x + 98, 14, records ? ACCENT : PLAY);
+    if (has(&s, 'n')) {
+        box(x + 68, 10, 46, 18, QUEUE, NONE, 3, 1);
+        text(x + 91, 24, "NEXT", F_LABEL, BLACK, CENTER, 0);
+    }
+    if (used) {
+        sequence_name(x + 8, 54, &s, WHITE, 106);
+        if (atoi(s.bars) > 0) {
+            snprintf(t, sizeof t, atoi(s.bars) == 1 ? "%d bar" : "%d bars", atoi(s.bars));
+            text(x + 8, 78, t, F_VALUE_S, MID, LEFT, 0);
+        }
+        if (atoi(s.tempo) > 0) text(x + 8, 98, s.tempo, F_VALUE_S, LABEL, LEFT, 0);
+    } else if (here) {
+        text(x + 8, 54, "New", F_VALUE_S, WHITE, LEFT, 0);
+        text(x + 8, 78, "Rec, Play", F_VALUE_S, MID, LEFT, 0);
+    } else {
+        text(x + 59, 62, "+", F_NUMBER, OUTLINE, CENTER, 0);
+    }
+    if (plays) through(x, 108, 4, records ? ACCENT : PLAY);
+    if (has(&s, 'f')) encoder_frame(x - 1, 0, COLUMN, 113);
+}
+
+static void other_sequence(int i) {
+    Place s;
+    int x = i * COLUMN + 1;
+    if (!read_place(S_SEQ_OTHER + i, 0, &s)) return;
+    int used = has(&s, 'u'), next = has(&s, 'n');
+    fill(x, OTHER_Y, 118, 22, has(&s, 'p') ? PLAYS_FACE : has(&s, 'c') ? HERE_FACE : used ? PANEL : HEADER);
+    if (used) fill(x, OTHER_Y, 3, 22, next ? QUEUE : color_of(&s));
+    int end = x + (has(&s, 'p') ? 102 : 114);
+    int from = number_before(x + 8, OTHER_Y + 16, &s, s.number, next ? QUEUE : used ? LABEL : DISABLED, used ? end : x + 8);
+    if (used) sequence_name(from, OTHER_Y + 16, &s, MID, end - from);
+    if (has(&s, 'p')) icon(I_PLAY, x + 104, OTHER_Y + 5, PLAY);
+}
+
+static void half_as_bright(int height) {
+    for (int y = clip.y0; y < height && y < clip.y1; y++)
+        for (int x = clip.x0; x < clip.x1; x++) canvas[y][x] = canvas[y][x] >> 1 & 0x7F7F7F;
+}
+
+// The line above the knobs: which of the two pages this is, the encoder's jobs, and where the MPC is.
+static void sequence_band(int song) {
+    static const struct { const char *name; int x, w; } tabs[] = {{"SEQUENCES", 6, 98}, {"SONG", 108, 70}};
+    static const char *const how[] = {"TURN", "PUSH"};
+    char part[3][12], value[40];
+    fill(0, SONG_Y, CANVAS_W, KNOB_Y - 2 - SONG_Y, HEADER);
+    for (int i = 0; i < 2; i++) {
+        if (i == song) tile(tabs[i].x, SONG_Y + 4, tabs[i].w, 28, SELECT);
+        else frame(tabs[i].x, SONG_Y + 4, tabs[i].w, 28, OUTLINE);
+        text(tabs[i].x + tabs[i].w / 2, SONG_Y + 23, tabs[i].name, F_KEY, i == song ? ON_SELECT : LABEL, CENTER, 0);
+    }
+    for (int k = 0; k < 2 && is_set(S_ENCODER); k++) {
+        if (!is_set(S_JOB + k)) continue;
+        int y = SONG_Y + (is_set(S_JOB) ? 14 + k * 16 : 22);
+        text(194, y, how[k], F_LABEL, LABEL, LEFT, 0);
+        text(234, y, text_of(S_JOB + k), F_LABEL, WHITE, LEFT, 236);
+    }
+    if (is_set(S_SEQ_AWAY)) encoder_frame(188, SONG_Y + 1, 286, 34);
+    split_position(part);
+    snprintf(value, sizeof value, "%.11s: %.11s: %.11s", part[0], part[1], part[2]);
+    if (number_of(S_PLAYING)) icon(I_PLAY, 490, SONG_Y + 10, PLAY);
+    text(514, SONG_Y + 26, value, F_NUMBER, WHITE, LEFT, 140);
+    status();
+}
+
+static void page_sequences(void) {
+    for (int i = 0; i < COLUMNS; i++) {
+        sequence_card(i);
+        other_sequence(i);
+    }
+    if (is_set(S_SEQ_AWAY)) half_as_bright(SAY_Y);
+    for (int k = 0; k < 2; k++) {
+        const char *say = text_of(S_SEQ_SAY + k);
+        int x = k ? 490 : 8, dot = say[0] == '*';
+        if (dot) icon(I_DOT, x, SAY_Y + 7, ACCENT);
+        text(x + 16 * dot, SAY_Y + 18, say + dot, F_VALUE_S, k ? MID : is_set(S_SEQ_AWAY) ? QUEUE : WHITE, LEFT, 462 - 16 * dot);
+    }
+    sequence_band(0);
+    knobs();
+}
+
+static void song_step(int i) {
+    Place s;
+    int x = i % COLUMNS * COLUMN + 1, y = STEPS_Y + i / COLUMNS * STEPS_H, framed_here;
+    char t[40];
+    if (!read_place(S_SEQ_STEP + i, 1, &s)) {
+        fill(x, y, 118, 50, VOID_FACE);
+        return;
+    }
+    framed_here = has(&s, 'f');
+    if (has(&s, 'e')) {
+        fill(x, y, 118, 50, HEADER);
+        text(x + 59, y + 30, "END OF SONG", F_LABEL, LABEL, CENTER, 0);
+        if (framed_here) encoder_frame(x - 1, y - 1, COLUMN, 52);
+        return;
+    }
+    int plays = has(&s, 'p');
+    fill(x, y, 118, 50, plays ? PLAYS_FACE : PANEL);
+    fill(x, y, 4, 50, color_of(&s));
+    snprintf(t, sizeof t, "%d", s.number);
+    text(x + 11, y + 17, t, F_LABEL, LABEL, LEFT, 0);
+    if (s.repeats == 0) snprintf(t, sizeof t, "HOLD");
+    else if (plays && s.repeats > 1 && s.pass > 0) snprintf(t, sizeof t, "%d of %d", s.pass, s.repeats);
+    else snprintf(t, sizeof t, "x %d", s.repeats);
+    if (s.repeats != 1 || framed_here) text(x + 111, y + 18, t, F_NAME, s.repeats ? WHITE : QUEUE, RIGHT, 0);
+    int from = number_before(x + 11, y + 40, &s, s.sequence, LABEL, x + 115);
+    sequence_name(from, y + 40, &s, WHITE, x + 115 - from);
+    if (plays) through(x, y + 47, 3, PLAY);
+    if (framed_here) encoder_frame(x - 1, y - 1, COLUMN, 52);
+}
+
+static void page_song(void) {
+    for (int i = 0; i < COLUMNS; i++) {                          // what F1-F8 add
+        Place s;
+        int x = i * COLUMN + 1;
+        if (!read_place(S_SEQ_CARD + i, 0, &s)) continue;
+        int used = has(&s, 'u');
+        fill(x, 0, 118, KEY_H, used ? PANEL : HEADER);
+        if (!used) continue;
+        fill(x, 0, 118, 3, color_of(&s));
+        int from = x + 10 + text(x + 6, 24, "+", F_NAME, LABEL, LEFT, 0);
+        from = number_before(from, 24, &s, s.number, WHITE, x + 114);
+        sequence_name(from, 24, &s, WHITE, x + 114 - from);
+    }
+    fill(0, BODY_Y, CANVAS_W, 19, HEADER);
+    text(8, 50, text_of(S_SEQ_SAY), F_NAME, WHITE, LEFT, 460);
+    text(490, 50, text_of(S_SEQ_SAY + 1), F_NAME, MID, LEFT, 460);
+    if (is_set(S_SEQ_SAY + 2)) {
+        fill(0, STEPS_Y, CANVAS_W, 104, VOID_FACE);
+        text(24, 96, text_of(S_SEQ_SAY + 2), F_VALUE_S, WHITE, LEFT, 440);
+        text(24, 124, text_of(S_SEQ_SAY + 3), F_VALUE_S, MID, LEFT, 440);
+    } else {
+        for (int i = 0; i < 2 * COLUMNS; i++) song_step(i);
+        if (is_set(S_SEQ_AWAY)) half_as_bright(SONG_Y - 4);
+    }
+    sequence_band(1);
+    knobs();
+}
+
+// The part of these pages that shows a slot. Returns 0 if they show it as every page does.
+static int mark_sequences(int slot) {
+    int song = page_is("song");
+    if (slot < S_SEQ_CARD) {
+        if (slot != S_POSITION && slot != S_PLAYING && !within(slot, S_JOB, 2)) return 0;
+        if (slot == S_POSITION || slot == S_PLAYING) mark(484, SONG_Y, 174, KNOB_Y - 2 - SONG_Y);
+        else mark(188, SONG_Y, 288, KNOB_Y - 2 - SONG_Y);
+        return !within(slot, S_JOB, 2);
+    }
+    if (slot < S_SEQ_OTHER) mark((slot - S_SEQ_CARD) * COLUMN, 0, COLUMN, song ? KEY_H : 114);
+    else if (slot < S_SEQ_STEP) mark((slot - S_SEQ_OTHER) * COLUMN, OTHER_Y, COLUMN, 22);
+    else if (slot < S_SEQ_SAY) mark((slot - S_SEQ_STEP) % COLUMNS * COLUMN, STEPS_Y - 1 + (slot - S_SEQ_STEP) / COLUMNS * STEPS_H, COLUMN, 53);
+    else if (slot < S_SEQ_PROGRESS && !song) mark((slot - S_SEQ_SAY) % 2 * SCREEN_W, SAY_Y, SCREEN_W, 24);
+    else if (slot < S_SEQ_SAY + 2) mark((slot - S_SEQ_SAY) * SCREEN_W, BODY_Y, SCREEN_W, 19);
+    else if (slot != S_SEQ_PROGRESS) mark(0, 0, CANVAS_W, KNOB_Y);
+    for (int i = 0; i < 2 * COLUMNS && slot == S_SEQ_PROGRESS; i++) {
+        Place s;
+        if (!read_place((song ? S_SEQ_STEP : S_SEQ_CARD) + i, song, &s) || !has(&s, 'p')) continue;
+        if (song) mark(i % COLUMNS * COLUMN, STEPS_Y - 1 + i / COLUMNS * STEPS_H, COLUMN, 53);
+        else if (i < COLUMNS) mark(i * COLUMN, 0, COLUMN, 114);
+    }
+    return 1;
+}
+
+int screens_name(int which, const struct name_picture *name) {
+    if (which < 0 || which >= NAMES || memcmp(&names[which], name, sizeof *name) == 0) return 0;
+    names[which] = *name;
+    if (!page_is("sequences") && !page_is("song") && !page_is("tools")) return 0;
+    screens_redraw_all();
+    return 1;
+}
+
+void screens_forget_names(void) {
+    memset(names, 0, sizeof names);
+    screens_redraw_all();
+}
+
 static const struct { const char *name; void (*draw)(void); } pages[] = {
+    {"sound", page_sound},
     {"qlinks", page_qlinks}, {"track", page_track}, {"mixer", page_mixer}, {"perform", page_perform}, {"clips", page_clips},
     {"steps", page_steps}, {"popup", page_popup}, {"plugin", page_plugin}, {"idle", page_idle}, {"setup", page_setup},
     {"legend", page_legend}, {"effects", page_effects}, {"fxlist", page_fxlist}, {"plugins", page_plugins}, {"keygroups", page_keygroups},
     {"kits", page_keygroups},
-    {"types", page_question}, {"remove", page_question}, {"tracks", page_question}, {"tools", page_question}, {"settings", page_settings}, {"matrix", page_matrix}, {"notes", page_notes}, {"arrange", page_arrange},
+    {"types", page_question}, {"remove", page_question}, {"tracks", page_question}, {"tools", page_question}, {"letters", page_letters}, {"settings", page_settings}, {"matrix", page_matrix}, {"notes", page_notes}, {"arrange", page_arrange},
+    {"sequences", page_sequences}, {"song", page_song},
 };
 
 // ---------------------------------------------------------------- what to draw again
@@ -1814,8 +2188,17 @@ static void mark_matrix(int slot) {
 
 static void mark_slot(int slot) {
     int column = -1;
+    if (page_is("sequences") || page_is("song")) {
+        if (mark_sequences(slot)) return;
+    } else if (slot >= S_SEQ_CARD) {
+        return;
+    }
     if (page_is("matrix")) {
         mark_matrix(slot);
+        return;
+    }
+    if (page_is("sound") && slot != S_PAGE) {
+        mark_sound(slot);
         return;
     }
     if (slot == S_SHAPE) {
@@ -1823,7 +2206,7 @@ static void mark_slot(int slot) {
         return;
     }
     if (is_question()) {
-        if (slot == S_PAGE || within(slot, S_NAME, 2) || slot == S_BUTTON || slot == S_POPUP || slot == S_ENCODER || slot == S_TITLE ||
+        if (slot == S_PAGE || within(slot, S_NAME, 2) || within(slot, S_BUTTON, page_is("letters") ? COLUMNS : 1) || slot == S_POPUP || slot == S_ENCODER || slot == S_TITLE ||
             slot == S_TOUCH || within(slot, S_JOB, 4) ||
             within(slot, S_OPTION, 10) || within(slot, S_CHOICE, 16)) screens_redraw_all();
         return;
@@ -2007,7 +2390,14 @@ static void mark_head(int x) {
     if (x >= 0) mark(left, RULER_Y - 2, right - left, LANES_END - RULER_Y + 3);
 }
 
+static int set_slot(unsigned slot, const char *t, unsigned length);
 int screens_set(unsigned slot, const char *t, unsigned length) {
+    if (slot != S_FOCUS && (slot < S_KNOB_NAME || slot >= S_KNOB_NAME + 2 * COLUMNS)) return set_slot(slot, t, length);
+    int before = knob_told(), changed = set_slot(slot, t, length);
+    if (changed && (before >= 0 || knob_told() >= 0)) mark_slot(S_MESSAGE);
+    return changed;
+}
+static int set_slot(unsigned slot, const char *t, unsigned length) {
     if (slot >= SLOT_COUNT) return 0;
     if (length >= SLOT_SIZE) length = SLOT_SIZE - 1;
     if (strlen(slots[slot]) == length && memcmp(slots[slot], t, length) == 0) return 0;

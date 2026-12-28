@@ -29,9 +29,22 @@ int display_plugin(int pointer[2]);
 // Rows `from` to before `to` of that copy have changed. picture NULL = there is none, so the page shows its
 // own. Dropped if another window is wanted by now.
 void display_copy(unsigned number, int from, int to, uint32_t picture[SCREEN_H][CANVAS_W]);
+// For the same thread: which waveform the page sound wants, with the numbers of display_window: 0 = none, or one
+// of wave.h's kinds. And of which layer, 1-8.
+int display_wave_wanted(int *layer);
+struct wave;
+void display_wave(unsigned number, const struct wave *wave);    /* NULL = the MPC does not show it */
 void display_copies(int possible);           /* whether anybody makes copies; at first nobody does */
 // The same for what one of the tracks has on the timeline: 40 hex digits, see S_SONG_PARTS.
 void display_parts(const struct mixer_view *view, int track, const char *digits);
+
+// Whether the script wants the sequences read off the MPC's screen: -1 = no, or a number that is another one when
+// those from before are of no use, so display_forget_names. A name goes to the thread that draws, see
+// screens_name. There is room for as many as display_names_free tells.
+int display_sequences(void);
+int display_names_free(void);
+void display_forget_names(void);
+void display_name(int which, const struct name_picture *name);
 
 void display_connect(void);                  /* the keyboard's controls are taken over */
 void display_disconnect(void);               /* before they are given back, or the keyboard is gone */

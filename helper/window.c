@@ -71,7 +71,7 @@ static int clamp_to(int v, int low, int high) { return v < low ? low : v > high 
 // MPC One+, against 295 with memcpy.
 typedef uint32_t block4 __attribute__((vector_size(16)));
 typedef uint32_t loose4 __attribute__((vector_size(16), aligned(4)));
-static void read_pixels(uint32_t *to, const uint32_t *from, size_t n) {
+void window_read(uint32_t *to, const uint32_t *from, size_t n) {
     size_t head = (-(uintptr_t)from & 63) / 4;
     if (head > n) head = n;
     memcpy(to, from, head * 4);
@@ -89,7 +89,7 @@ static void read_turned(struct picture *p, const struct window *w) {
     static uint32_t line[HEIGHT];
     int h = (w->bottom < HEIGHT ? w->bottom : HEIGHT - 1) - w->top + 1;     // a plugin's page ends below the screen
     for (int x = w->left; x <= w->right; x++) {
-        read_pixels(line, (const uint32_t *)(uintptr_t)p->pixels + (WIDTH - 1 - x) * HEIGHT + w->top, (size_t)h);
+        window_read(line, (const uint32_t *)(uintptr_t)p->pixels + (WIDTH - 1 - x) * HEIGHT + w->top, (size_t)h);
         for (int i = 0; i < h; i++) sheet[w->top + i][x] = line[i];
     }
 }
@@ -99,7 +99,7 @@ static void read_turned(struct picture *p, const struct window *w) {
 static int read_row(struct picture *p, struct window *w, int y, uint32_t *line) {
     size_t n = (size_t)(w->right - w->left + 1);
     const uint32_t *from = p->turned ? sheet[y] : (const uint32_t *)(uintptr_t)p->pixels + y * WIDTH;
-    read_pixels(line + w->left, from + w->left, n);
+    window_read(line + w->left, from + w->left, n);
     w->rows_read++;
     return w->full_screen || ((line[w->left] & 0xFFFFFF) == EDGE && (line[w->right] & 0xFFFFFF) == EDGE);
 }

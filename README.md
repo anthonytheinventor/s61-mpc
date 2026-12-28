@@ -12,6 +12,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 - **Knobs** drive all 16 Q-Links, an eight-track mixer, a page with every mixer setting of the current track, a page for its four effects, and a page of track and sequencer controls. They turn endlessly.
 - **Plugins, effects, drum pads, and keygroups** open on the S61 with their settings on the knobs, including envelopes, filters, LFOs, and the mod matrix. A second press of **Plug-in** copies a plugin's own screen.
 - **Clips and the arrangement** each have a page. You launch, record, name, and place clips, and set the loop, punch points, and song length.
+- **Sequences and the song** each have a page. You record new parts, queue the next sequence, and put sequences together into a song.
 - **Notes and automation** open as a piano roll that you edit with the encoder and knobs.
 - **F1–F8** select, arm, mute, and solo tracks, launch clips, and switch steps.
 - **The 4-D encoder** picks tracks, clips, instruments, effects, and options on the S61, and works as the MPC's data wheel and cursor keys. A white frame on the screens and the lights around the encoder show which of the two it does.
@@ -80,9 +81,13 @@ In the list of types, the right screen shows what stays and what goes. Push to c
 
 A track that becomes a plugin or keygroup track starts empty, and the frame moves on to the field where you pick its sound. Press **Undo** right after the change to bring everything back. If the track has clips, save your project before the change: the MPC can crash on that Undo, so the S61 warns you and waits for a second press.
 
-#### Select or remove a track
+#### Select, name, or remove a track
 
-In the list of tracks, turn to a track and push to select it. **Remove** is the last line. It asks first and starts on **Keep it**: turn to **Remove** and push. **Undo** brings the track back. The last track stays, and so does a track with clips. Remove that one on the MPC.
+The list of tracks shows the type of each track, whether it is muted, soloed, or armed, and **CLIP** if it left the arrangement. The right screen tells more about the framed one: its sound, volume, pan, and what it plays. Push to select it.
+
+**Name** opens a page of letters: turn to a letter and push to add it. Tilt left to delete one, right for a space, and up or down for capitals, small letters, and numbers. F8 is **DONE**. You name clips, sequences, and songs the same way.
+
+**Remove** is the last line. It asks first and starts on **Keep it**: turn to **Remove** and push. **Undo** brings the track back. The last track stays, and so does a track with clips. Remove that one on the MPC.
 
 ### Instruments, keygroups, and kits
 
@@ -119,7 +124,16 @@ F1–F8 pick a page, and **Page** goes to the next one. Turn the encoder to fram
 
 **The copy** shows the whole plugin screen on the left and the control you work on enlarged on the right. The encoder is the MPC's here: tilt to a control, turn to change it, and push for its switch or list. F1–F6 open the plugin's tabs, F7 closes the copy, and F8 turns knobs 1 and 2 into a finger that reaches every control.
 
-**Drum tracks** have pages for samples, envelopes, velocity, sends, Drum FX, LFOs, utilities, and the mod matrix, one set for each pad. Play a pad or tilt up or down to pick it. **Keygroup tracks** have the same kinds of pages, and tilt up or down picks the keygroup.
+**Drum tracks** have pages for samples, envelopes, velocity, sends, Drum FX, LFOs, utilities, and the mod matrix, one set for each pad. On the Drum FX page, push on one of the eight effects to pick another from a list. Play a pad or tilt up or down to pick it. The title shows the pad, what it plays, and which of its eight layers are used.
+
+**SAMPLES** shows the waveform of a layer above the knobs for its start, end, loop, and zoom. Knob 5 picks the layer, and **Page** brings the knob that scrolls. **ENVELOPES** shows the curve above the knobs that shape it. The boxes on the right are for the encoder: tilt to one, turn to change it, and push for its list or next value.
+
+- **Pick a sample:** push on **SAMPLE**, or turn knob 6. Each turn puts another sample of the project on the pad. Push to keep it, or tilt left to get the old one back with its start, end, and loop. **Undo** right after does the same. If a loop could not come back exactly, the list shows names only, and the push puts the sample on the pad.
+- **Take a sample off the pad:** use the last line of that list. It asks first.
+- **Play an oscillator:** set **SOUND** to Oscillator, then pick its type from the list.
+- **Loop a sample:** set **PAD LOOP**. It needs Slice on Pad and Sample Play on Note On, and the page tells you what is missing.
+
+**Keygroup tracks** have pages of the same kinds, and tilt up or down picks the keygroup.
 
 **The mod matrix** lists its points on the left. Turn to a point, or to **+ Add a point**, and push. Then tilt left or right through its fields, and push to open a list of sources, targets, or shapers. **Clear** empties the point. It is made of several steps for the MPC, so **Undo** takes one press for each field.
 
@@ -159,17 +173,30 @@ Tracks have live meters while the MPC shows the Volume tab of its Track Mixer.
 
 ### Clips
 
-**Scene** opens the clip page. The MPC shows its Track Mixer meanwhile, which gives the page live meters. To see Clip Launch on the MPC instead, change **Screens > The MPC, for clips** in Setup.
+**Shift** + **Scene** opens the clip page. The MPC shows its Track Mixer meanwhile, which gives the page live meters. To see Clip Launch on the MPC instead, change **Screens > The MPC, for clips** in Setup.
 
 F1–F8 launch the clips of the outlined row. Turn the encoder to pick a row, and push to launch all of it.
 
-**Record a clip.** With the MPC's Clip Workflow on, a **+** marks the empty slots of the row. Press F1–F8 on one, then **Rec** and **Play**. If you press **Rec** first, the take starts at once. The line under the clips tells where Rec records.
+**Record a clip.** With the MPC's Clip Workflow on, a **+** marks the empty slots of the row. Press F1–F8 on one, then **Rec** and **Play**. If you press **Rec** first, the take starts at once. The line under the clips tells where Rec records, and so does a press of **Rec** on any page.
 
-**Clip tools.** Press **Shift** + **Clear** to name the clip, set the length of its loop, open its settings, copy the row into the arrangement, or color the row.
+**Clip or arrangement.** Press F1–F8 in the **ARR** row to record that track into the arrangement again. For the current track you can also choose in Setup: **Track > Record to**. **Clip** takes the outlined row, or the first empty one.
+
+**Clip tools.** Press **Shift** + **Clear** for the clip in the outlined row:
+
+| Line | Action |
+| --- | --- |
+| Duplicate clip | Copy it to the next empty slot of the track |
+| Name, Length of the loop, Clip settings | Change the clip |
+| Delete clip, Delete row | Ask first, and start on **Keep it** |
+| Duplicate row | Copy all clips of the row to the next empty row |
+| New row from what plays | Put the clips that play into a new row. The line shows while the MPC plays |
+| Row into the arrangement, Color of the row | Work on the whole row |
+
+**Undo** takes back a copy, a new row, a delete, or a name.
 
 ### Arrange
 
-**Shift** + **Scene** opens the arrangement with its loop, punch points, and playhead. In Setup you can swap Scene and Shift + Scene.
+**Scene** opens the arrangement with its loop, punch points, and playhead. In Setup you can swap Scene and Shift + Scene.
 
 | Knob | Setting | Knob | Setting |
 | --- | --- | --- | --- |
@@ -178,17 +205,83 @@ F1–F8 launch the clips of the outlined row. Turn the encoder to pick a row, an
 | 3 | Loop end | 7 | Song length |
 | 4 | Move the loop | 8 | Tempo |
 
-Turn the encoder to move through the song, and tilt up or down for steps of 1 beat, 1 bar, 4 bars, or 8 bars. Tilt left or right to jump to the ends of the song, the loop, and the punch points. Push where the loop starts, and push again where it ends. **Shift** + **Loop** does the same.
+Turn the encoder or knob 1 to move the playhead through the song, and tilt up or down for steps of 1 beat, 1 bar, 4 bars, or 8 bars. Tilt left or right to jump to the ends of the song, the loop, and the punch points. Push where the loop starts, and push again where it ends. **Shift** + **Loop** does the same.
 
 A track that still plays a clip says so under its name. Push the encoder to bring all tracks back to the arrangement, or press **Shift** + F1–F8 for one of them.
 
 With **Loop** on, recording stays in the loop. With Loop off, the song grows as you record.
 
+**Arrange tools.** Press **Shift** + **Clear** to insert or delete bars, double or halve the length, copy the arrangement to a new sequence, or clear it. The MPC shows its Next Sequence screen meanwhile and comes back at the end.
+
 The knobs for the loop and the song length need the Q-Links in **Screen** or **Project** mode.
+
+### Sequences
+
+**Instance** opens your sequences together with the MPC's Next Sequence screen. Press it again to go back. Each card shows the number, name, bars, and tempo of a sequence, and **+** marks an empty one.
+
+| Control | While the MPC is stopped | While it plays |
+| --- | --- | --- |
+| F1–F8 | Go to the sequence | Play it next. Press again to take it back |
+| Turn | Go to the sequence before or after | Move the frame |
+| Push | Open the tools of the sequence | Play the framed sequence next, or take it back |
+| Tilt up or down, **Shift** + **Page** | The 8 sequences before or after | The same |
+| Tilt right | Open the song | |
+
+**Record a new part.** Press F1–F8 on a **+**, then **Rec** and **Play**. The new sequence takes the bars and tempo of the last one, and the take goes into its arrangement. While you record, F1–F8 go on in another sequence.
+
+**Clips belong to all sequences.** If a clip is selected on the MPC, Rec records into that clip, and the line under the cards says so.
+
+The knobs work on the current sequence:
+
+| Knob | Setting | Knob | Setting |
+| --- | --- | --- | --- |
+| 1 | Bars | 5 | When the next one starts |
+| 2 | Loop start | 6 | Metronome |
+| 3 | Loop end | 7 | Timing Correct |
+| 4 | Tempo | 8 | Swing |
+
+Knob 5 picks **At the end** of the sequence, **Next bar**, or **Sudden**. Knobs 1–3 and 6 need the Q-Links in **Screen** mode.
+
+**Sequence tools.** Push the encoder on the current sequence, or press **Shift** + **Clear**:
+
+| Line | Action |
+| --- | --- |
+| Name | Pick a name from the list, or spell your own. A name that is taken gets a number |
+| Copy to a new sequence | Copy it to the first empty one and go there |
+| Add to the song | Put it at the end of the song |
+| Double the length, Half the length | Play the notes twice, or drop the second half |
+| Insert or delete bars | Insert empty bars before the playhead, or delete the bars of the loop. Delete asks first |
+| Clear | Clear the notes, or everything. It asks first, and starts on **Keep it** |
+
+**Undo** takes back each of them.
+
+### Song
+
+**Shift** + **Instance** opens the song together with the MPC's Song screen. Each step plays a sequence as often as its number says.
+
+| Control | Action |
+| --- | --- |
+| F1–F8 | Add the sequence after the framed step |
+| Turn, knob 1 | Go from step to step |
+| Push, **Shift** + **Clear** | Open the tools of the step |
+| Knob 2 | Pick another sequence for the step |
+| Knob 3 | How often the step plays. **Hold**, below 1, repeats it until you go on |
+| Knob 4 | Move the step |
+| Knob 7, knob 8 | Tempo, and which of the 32 songs |
+| Tilt up or down | 8 steps before or after |
+| Tilt left | Back to the sequences |
+
+**Play** starts at the framed step. **Rec** records into the arrangement of each sequence while it plays.
+
+**Song tools** play from the step, copy it, or remove it. They also name, export, or clear the song, and turn it into one long sequence.
+
+Another screen of the MPC would end the song. So while a song plays, a button that opens one asks first and starts on **Let the song play**. The Mixer page opens without a question.
+
+If you open the song while a sequence plays, F1–F8 already add to its end. Push the encoder to stop and see the steps.
 
 ### Notes and automation
 
-**Shift** + **Pattern** opens the notes of the selected clip, or of the arrangement, together with the MPC's Grid View. Press it again to close both.
+**Pattern** opens the notes of the selected clip, or of the arrangement, together with the MPC's Grid View. Press it again to close both.
 
 | Control | Action |
 | --- | --- |
@@ -198,6 +291,7 @@ The knobs for the loop and the song length need the Q-Links in **Screen** or **P
 | Tilt up or down | Change the step |
 | Knobs 1–4 | Pitch, place, length, and velocity |
 | Knob 5, knob 8 | Step, and how many bars the page shows |
+| Knob 6 | Playhead of the arrangement, beat by beat. With **Shift**, step by step |
 | F5 ADD | Put a note at the marked place when you play a key |
 | F6 DELETE | Delete the note or chord. For bars or all, it asks first |
 | F7 COPY BARS | Repeat the bars shown |
@@ -207,7 +301,7 @@ The knobs for the loop and the song length need the Q-Links in **Screen** or **P
 
 ### Projects
 
-Press **Shift** + **Clear** outside the clip page, or pick **Project** in the clip tools:
+Press **Shift** + **Clear** outside the clip, arrange, sequence, and song pages, or pick **Project** in the clip or arrange tools:
 
 - **Save new version** saves a copy with the next number and never replaces a file.
 - **Open a project** lists the newest projects on all drives. The MPC asks first if your work isn't saved.
@@ -238,6 +332,8 @@ Press **Quantize** to open the MPC's Timing Correct window. The encoder works it
 | --- | --- | --- |
 | Most pages | Select a track. The white button after the last track adds one. After 8, 16, or 24 tracks, use **Shift** + **Key Mode** | Record arm |
 | Clips | Launch the track's clip in the outlined row, or pick an empty slot to record into | End the clip and play the track's arrangement |
+| Sequences | Go to a sequence, or play it next | Record arm |
+| Song | Add a sequence | Record arm |
 | Arrange | Select a track | Bring a track that plays a clip back to the arrangement. For the others, record arm |
 | Step Sequencer | Switch steps 1–8 or 9–16 on and off | The same |
 | A window on the MPC | Press the window's buttons | The same |
@@ -252,7 +348,7 @@ Hold only **Shift** for half a second, and the screens list what each button doe
 | --- | --- | --- |
 | Scale | Pad Perform | Grid View |
 | Arp | Arpeggiator on and off | Arpeggiator window |
-| Undo | Undo | Redo |
+| Undo | Undo. Hold it and turn the encoder to go back and forth in the Undo History | Redo |
 | Quantize | Timing Correct window | Timing Correct on and off |
 | Auto | Automation Read or Write | Automation off |
 | Loop | Loop on and off | On the Arrange page: start or end the loop |
@@ -263,21 +359,21 @@ Hold only **Shift** for half a second, and the screens list what each button doe
 | Stop | Stop | Go to the start |
 | M, S | Mute or solo the current track | Unmute or unsolo all tracks |
 | Preset up / down | Next or previous plugin preset | Steps of 10 |
-| Page left / right | Knob page | The 8 tracks before or after |
-| Scene | Clips | Arrange |
-| Pattern | Step Sequencer | Notes, with Grid View |
-| Track | Main | Track View |
+| Page left / right | Knob page | The 8 tracks before or after. On the Sequences and Song pages: 8 sequences |
+| Scene | Arrange | Clips |
+| Pattern | Notes, with Grid View | Step Sequencer |
+| Track | Main. Hold it for the MPC's list of tracks, submixes, returns, and outputs | Track View |
 | Key Mode | Key lights on and off | Add a track |
-| Clear | Erase. While the MPC plays, hold it and hold pads or keys to erase their notes | Clip tools or project |
+| Clear | Erase. While the MPC plays, hold it and hold pads or keys to erase their notes | Clip, arrange, sequence, or song tools, or project |
 | Browser | The list for the current track. Press it again for the MPC's Browser | Save the project |
 | Plug-in | See [Plugin and sound settings](#plugin-and-sound-settings) | Q-Links window |
 | Mixer | Track Mixer | On the Mixer page: Out 1/2 and back. On others: Pad Mixer |
-| Instance | Sounds | Sampler |
+| Instance | Sequences | Song |
 | MIDI | MIDI Learn | List Edit |
 | Setup | Options on the S61 | MPC Menu |
 | Fixed Vel | Full Level, and all keys play at 127 | Half Level, and all keys play at 64 |
 
-Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous screen.
+Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous screen. Setup has more screens for these buttons, such as Sounds and the Sampler for Instance.
 
 ### 4-D encoder
 
@@ -295,8 +391,11 @@ Rest a finger on the encoder, and the right screen tells what turn, push, and ti
 | Mixer page | Select a track | Knobs back to Volume | Pick what the knobs move | The 8 tracks before or after |
 | Clips | Pick a row | Launch the row | Pick what the knobs move | Select a track |
 | Arrange | Move through the song | Start or end the loop, or bring all tracks back | Size of the steps | Next loop, punch, or song end |
+| Sequences | Go to a sequence, or frame the next one | Tools, or play the framed one next | 8 sequences before or after | Song |
+| Song | Go from step to step | Tools of the step | 8 steps before or after | Sequences |
 | Notes | Go from note to note | Note, chord, bars, or all | Change the step | The bars before or after |
 | Plugin and sound settings | Frame a setting | Next value | Pad or keygroup | Back, or the next effect |
+| Samples and envelopes of a drum pad | Change the framed box | Its list or next value | Pad | Move between the boxes |
 | Step Sequencer | Pick a pad | Data wheel push | Cursor keys | Pick the bar |
 | Setup | Pick an option | Change it | Pick an option | Switch tabs |
 | Quantize window | Change the framed field | See [Quantize window](#quantize-window) | | Move between the fields |
@@ -328,7 +427,7 @@ Press **Setup**. F1–F7 pick a tab, and the encoder picks and changes an option
 
 | Tab | Options |
 | --- | --- |
-| Track | Monitor, Record arm, and Automation of the current track |
+| Track | Monitor, Record arm, Automation, and Record to for the current track |
 | Buttons | What Rec, Scene, Pattern, Instance, and MIDI do |
 | Shift | What F1–F8, Scene, Pattern, Instance, and MIDI do with Shift |
 | Knobs | Speed, and the page that comes up first |
@@ -348,6 +447,7 @@ The S61 talks over USB in several ways. Its MIDI port carries the keys, wheels, 
 | `helper/screens.c` | Draws the pages. `screens.h` lists every text they use. |
 | `helper/display.c` | Sends the pages to the S61's screens, only the parts that changed. |
 | `helper/meters.c`, `levels.c` | Read the levels from the meters the MPC draws on its own display. |
+| `helper/sequences.c` | Reads the names, bars, and steps on the MPC's Next Sequence and Song screens. |
 | `helper/notes.c` | Reads the notes and automation of a clip or the arrangement. |
 | `helper/window.c` | Copies the MPC's windows and plugin screens to the S61. |
 | `helper/effects.c` | Reads and changes the files that the MPC saves a track's effects to, and lists effects, presets, and racks. |

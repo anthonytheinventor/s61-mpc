@@ -199,8 +199,7 @@ int notes_command(int row) {
     for (const char *p = item(member(data, row ? "sharedClipMap" : "arrangementClipMap")); p; p = next_item(p)) {
         long long key = number_at(member(p, "key"), -1);
         const char *clip = member(p, "value");
-        // Of the arrangement all sequences that are not empty, and the first one, which tells its length.
-        if (row ? key != row : key != 0 && !item(member(member(clip, "eventList"), "events"))) continue;
+        if (row && key != row) continue;                        // of the arrangement those of all sequences, also the empty ones
         put_clip(&t, key, clip);
         found++;
     }

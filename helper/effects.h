@@ -27,6 +27,7 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //            meters_effects_strips, or none if the tab is not on the screen
 //   D        what is in the current track, a drum or keygroup one, which the MPC has saved to track.xty? sound.lua
 //            returns the pads or keygroups and their points of the Mod Matrix, see tell_sound
+//   Q        which layer of a drum pad does the MPC's SAMPLES page show? Asks its screen
 //   Y n      write an empty track file of a type, see instruments.h
 //   W a b    read the notes of a clip, see notes.h
 //   J        list the projects, see instruments.h
@@ -44,8 +45,11 @@ enum {
     EFFECTS_PAGES = 8,                       /* V's answer is in pages.lua */
     EFFECTS_STRIPS = 9,                      /* U's in strips.lua */
     EFFECTS_SOUND = 14,                      /* D's in sound.lua */
+    EFFECTS_SEQUENCES = 15,                  /* what is on the MPC's Next Sequence or Song screen is in sequences.lua */
     EFFECTS_SHOWN = 16,                      /* + 1, 2, 4 and 8 for the slots that have an effect */
     EFFECTS_GROUP = 32,                      /* + the type that the list shows */
+    EFFECTS_LAYER = 40,                      /* Q's: + wave_page, 0-16, see wave.h */
+    EFFECTS_SWITCHES = 57,                   /* before it, of a sample: + wave_switches, 0-3 */
     PLUGIN_TABS = 96                         /* + window_tabs, see window.h: when a plugin's page is copied */
 };
 int effects_fd(void);                        /* readable while there is an answer, or -1 */

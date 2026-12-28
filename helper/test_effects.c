@@ -72,6 +72,8 @@ static void take_next(void) {
     send('N', 0, 0);
 }
 
+static int layer = 9;                        // an oscillator on layer 1
+int levels_drum_layer(int *switches) { *switches = 2; return layer; }
 static int mixer_shown;
 int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) {
     static const char shown[METER_STRIPS][METER_STRIP_NAME] = {"t12", "", "s1", "s2", "r1", "r2", "o1", "o10"};
@@ -313,15 +315,17 @@ int main(void) {
 
     // The sound of a drum track: pad 1 has a sample and a changed point, pad 2 nothing, pad 3 an oscillator.
 #define VALUE(name, value) "\"" name "\": {\"value0\": " value "}"
-#define PART(sample, on, osc, points) "{\"layersv\": [{\"sampleName\": \"" sample "\", \"oscillatorMode\": " on ", \"OscillatorType\": \"" osc "\"}, {\"sampleName\": \"\"}], \"triggerMode\": 2, " \
+#define PART(sample, on, osc, points) "{\"layersv\": [{\"sampleName\": \"" sample "\", \"oscillatorMode\": " on ", \"OscillatorType\": \"" osc "\", " \
+    "\"sliceIndex\": 129, \"sliceInfo\": {\"Start\": 20, \"End\": 70000, \"LoopStart\": 30, \"LoopMode\": 3, \"TailLength\": 0.5, \"NumLoopRepeats\": 2}, \"direction\": 1, \"coarseTune\": -12, \"fineTune\": 5}, {\"sampleName\": \"\"}], \"loopLock\": true, \"triggerMode\": 2, " \
     "\"noteCounters\": {\"value1\": 9}, \"synthSection\": {\"rampData\": {\"value0\": 0.5}, \"lfoData\": {\"value1\": {\"lfoDelay\": 0.25, \"lfoDelaySync\": 3, \"lfoWaveformType\": 5, \"lfoReset\": true}}, \"ampEnvelope\": {" VALUE("AttackCurve", "0.5") ", " VALUE("DecayCurve", "0.25") "}}, \"modLinks\": [" points "]}"
 #define POINT(source, amount, on) "{\"link.source\": " source ", \"link.target\": 0, \"link.min\": 0.0, \"link.max\": 1.0, \"link.amount\": " amount ", \"link.bipolar\": " on "}"
     put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" PART("A \\\"b\\\"", "false", "Sine", POINT("0", "1.0", "false") "," POINT("11", "-0.5", "true")) ",\n"
         PART("", "false", "Sine", POINT("0", "1.0", "false")) "," PART("", "true", "Sine", "") "]}}}}", 1);
 #define KEPT "kept = { 0.5, 0, 2, 9, 0, 0, 0, 0, 0, 1, 0.25, 3, 0, 0, 1, 5, 0.5, 0, 1 }, "
+#define LAYER(names) ", layer = { [1] = { name = " names ", slice = 129, first = 20, last = 70000, loop = 30, mode = 3, reverse = 1, semi = -12, fine = 5, tail = true }, }, "
 #define REST "0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, "
-    int sounds = send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = true, legacy = false,\n[0] = { points = { [2] = { 11, -0.5, 0, 1, 0, 1, 0, 1, 0, 1, }, }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"A \"b\"\", " KEPT "curves = { 0.5, 0.25, 0.375, " REST "} },\n"
-        "[2] = { points = { }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"Sine\", " KEPT "curves = { 0.5, 0.25, 0.375, " REST "} },\n}\n");
+    int sounds = send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = true, legacy = false,\n[0] = { points = { [2] = { 11, -0.5, 0, 1, 0, 1, 0, 1, 0, 1, }, }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"A \"b\"\"" LAYER("\"A \"b\"\"") KEPT "curves = { 0.5, 0.25, 0.375, " REST "} },\n"
+        "[2] = { points = { }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"Sine\"" LAYER("\"\", osc = \"Sine\"") KEPT "curves = { 0.5, 0.25, 0.375, " REST "} },\n}\n");
     bad += expect("the pads of a drum track and their points of the Mod Matrix", sounds);
     put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" PART("", "false", "Sine", "") "]}, \"keygroup\": {\"modlinksData\": {\"value0\": "
         POINT("0", "1.0", "false") ", \"value1\": " POINT("23", "0.25", "true") "}, \"legacyMode\": true}}}}", 1);
@@ -343,6 +347,8 @@ int main(void) {
     }
     bad += expect("the columns of the MPC's mixer", tells);
 
+    bad += expect("the layer on the MPC's SAMPLES page", send('Q', 0, 0) == EFFECTS_LAYER + 9);
+
     // The thread and its answers.
     bad += expect("it starts", effects_start());
     static const unsigned char commands[][3] = {{'N', 64, 64}, {'O', 65, 64}, {'F', 64, 64}, {'P', 64, 64}, {'G', 65, 64}};
@@ -354,6 +360,15 @@ int main(void) {
         poll(&p, 1, 5000);
         answers_[i] = effects_answer();
     }
+    layer = 3;                               // a sample, with Pad Loop on
+    effects_command((const unsigned char *)"Q", 1);
+    int both[2];
+    for (int i = 0; i < 2; i++) {
+        struct pollfd p = {.fd = effects_fd(), .events = POLLIN};
+        poll(&p, 1, 5000);
+        both[i] = effects_answer();
+    }
+    bad += expect("the switches of a sample come before its layer", both[0] == EFFECTS_SWITCHES + 2 && both[1] == EFFECTS_LAYER + 3);
     bad += expect("commands are answered in order", answers_[0] == EFFECTS_SHOWN + 4 && answers_[1] >= EFFECTS_GROUP && answers_[2] == EFFECTS_GROUP && answers_[3] == EFFECTS_SAVE && answers_[4] == EFFECTS_LOAD && effects_answer() == 0);
     static const unsigned char odd[8] = {0};
     effects_command(odd, 0);

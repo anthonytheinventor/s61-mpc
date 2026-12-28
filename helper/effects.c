@@ -38,7 +38,7 @@
 #define PAGES EFFECTS_FOLDER "/pages.lua"
 #define STRIPS EFFECTS_FOLDER "/strips.lua"
 #define SOUND EFFECTS_FOLDER "/sound.lua"
-#define TRACK_TRIES 40                       /* 50 ms apart, to read a whole track file */
+#define TRACK_TRIES 160                      /* 50 ms apart, to read a whole track file */
 #define RACKS EFFECTS_ROOT "/usr/share/Akai/SME0/FX Racks"
 
 #define SLOTS 4
@@ -588,7 +588,9 @@ static double decimal_at(const char *p, double otherwise) { return p && (*p == '
 // sample, layers = how many, layerPlay, samplePlay, poly, muteGroup, kept = { the values
 // that its Q-Links do not tell }, curves = { attack, decay and release of the
 // envelopes amp, filter, pitch, aux }, points = { [1-32] = { source, amount, target, bipolar, min, max, via, its amount,
-// shaper, its amount } } } }. A keygroup track has one Mod Matrix for all its keygroups: points beside legacy.
+// shaper, its amount } }, layer = { [1-8] = { name = of the sample, osc = its type if it has an
+// oscillator, slice = (128 = All, 129 = Pad), first and last = start and end, loop = its start, mode = Pad Loop, reverse, semi, fine,
+// tail = whether the loop has a tail or repeats } } } }. A keygroup track has one Mod Matrix for all its keygroups: points beside legacy.
 // A point that is as the MPC makes it is left out. What the MPC lists goes by its numbers.
 #define POINTS 32
 
@@ -625,6 +627,35 @@ static int put_points(FILE *f, const char *links, const char *before) {
     return count;
 }
 
+// What the layers of a pad have. Empty ones are left out.
+static void put_layers(FILE *f, const char *part) {
+    char name[NAME];
+    const char *p = member(part, "layersv");
+    p = p && *p == '[' ? space(p + 1) : NULL;
+    fputs(", layer = { ", f);
+    for (int layer = 1; p && *p == '{'; p = space(p + 1), layer++) {
+        const char *slice = member(p, "sliceInfo");
+        int osc = true_at(member(p, "oscillatorMode"));
+        string_at(member(p, "sampleName"), name, sizeof name);
+        if (name[0] || osc) {
+            fprintf(f, "[%d] = { name = ", layer);
+            put_lua(f, name);
+            if (osc) {
+                string_at(member(p, "OscillatorType"), name, sizeof name);
+                fputs(", osc = ", f);
+                put_lua(f, name);
+            }
+            fprintf(f, ", slice = %lld, first = %lld, last = %lld, loop = %lld, mode = %lld, reverse = %lld, semi = %lld, fine = %lld, tail = %s }, ",
+                number_at(member(p, "sliceIndex"), 128), number_at(member(slice, "Start"), 0), number_at(member(slice, "End"), 0),
+                number_at(member(slice, "LoopStart"), 0), number_at(member(slice, "LoopMode"), 0), number_at(member(p, "direction"), 0),
+                number_at(member(p, "coarseTune"), 0), number_at(member(p, "fineTune"), 0),
+                decimal_at(member(slice, "TailLength"), 0) != 0 || number_at(member(slice, "NumLoopRepeats"), 0) != 0 ? "true" : "false");
+        }
+        if (*(p = space(behind(p))) != ',') break;
+    }
+    fputs("}", f);
+}
+
 // shared: the settings that all keygroups of a track have, or NULL if each has its own.
 static void put_sound(FILE *f, int number, const char *part, const char *shared) {
     static const char *const envelopes[] = {"ampEnvelope", "filterEnvelope", "pitchEnvelope", "auxEnvelope"};
@@ -646,6 +677,7 @@ static void put_sound(FILE *f, int number, const char *part, const char *shared)
         number_at(member(part, "zonePlayTime"), 0), number_at(member(part, "triggerMode"), 0),
         number_at(member(part, "polyphony"), 0), number_at(member(part, "whichMuteGroup"), 0));
     put_lua(f, name);
+    if (!shared) put_layers(f, part);
     const char *synth = member(part, "synthSection"), *ramps = member(synth, "rampData"), *counters = member(part, "noteCounters");
     fprintf(f, ", kept = { %.4g, %.4g, %lld, %lld, %.4g, ", decimal_at(member(ramps, "value0"), 0), decimal_at(member(ramps, "value1"), 0),
         number_at(member(counters, "value0"), 2), number_at(member(counters, "value1"), 2), decimal_at(member(synth, "driftSpeed"), 0));
@@ -705,6 +737,11 @@ static int carry_out(char command, int a, int b) {
     if (command == 'U') return tell_strips();
     if (command == 'W') return notes_command(64 * a + b);
     if (command == 'D') return tell_sound();
+    if (command == 'Q') {
+        int switches, page = levels_drum_layer(&switches);
+        if (page > 0 && page <= 8) effects_say(EFFECTS_SWITCHES + switches);
+        return EFFECTS_LAYER + page;
+    }
     if (command == 'I') {
         a = instruments_command(command, a);
         match_slots();                       // it has read the plugins again

@@ -237,11 +237,18 @@ end
 
 -- The Q-Link of a slot. The Step Sequencer numbers its steps straight through.
 local function qlinkOf(slot)
+    local order = kompleteKontrolS61.settingsPage ~= nil and slot < stepFirstSlot and kompleteKontrolS61.knobOrder;
+    if order then
+        return mpc.controlSurface.qlinks[order[slot + 1]];       -- nil: this knob has nothing to do
+    end
     return mpc.controlSurface.qlinks[slot >= stepFirstSlot and slot - stepFirstSlot or qlinkOrder[slot + 1]];
 end
 
 local function turnQLink(slot, clicks)
     local qlink = qlinkOf(slot);
+    if qlink == nil then
+        return;
+    end
     local range = qlinkRanges[string.upper(qlink.TargetName.value)];
     if fine then
         followed[slot] = nil;

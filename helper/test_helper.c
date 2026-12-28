@@ -12,6 +12,7 @@
 #define mix screens_mix
 #include "screens.c"
 int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) { (void)strips; return 0; }
+int levels_drum_layer(int *switches) { return *switches = 0; }
 int levels_start(void) { return 1; }           // tested by test_levels.c
 void levels_fault(void) { _exit(42); }        // as if it had been the meters
 #include <sys/stat.h>
@@ -613,7 +614,7 @@ static int check_screens(void) {
     int reached = 1;
     for (unsigned slot = 1; slot < SLOT_COUNT + 9; slot++) {
         display_set(slot, "7", 1);
-        if (slot < SLOT_COUNT) reached = reached && (strcmp(texts[slot], "7") == 0) == ((slot < S_LEVEL || slot > S_OUT_LEVEL) && slot != S_COPY && slot < S_SONG_PARTS);
+        if (slot < SLOT_COUNT) reached = reached && (strcmp(texts[slot], "7") == 0) == ((slot < S_LEVEL || slot > S_OUT_LEVEL) && slot != S_COPY && (slot < S_SONG_PARTS || slot >= S_SONG_PARTS + 8));
         if (slot != S_PAGE && slot != S_METERS) display_set(slot, "", 0);
     }
     display_set(S_METERS, "", 0);

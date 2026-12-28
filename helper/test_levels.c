@@ -2,9 +2,11 @@
 // thread borrows the display buffers of an app. It draws the MPC's pages itself, and a process of its
 // own stands for the app. Run helper/test.sh.
 #define LEVELS_TEST
+#define EFFECTS_FOLDER "/tmp"
 #include "levels.c"
 #include "meters.c"
 #include "window.c"
+#include "wave.c"
 
 #include <signal.h>
 #include <stdarg.h>
@@ -40,6 +42,11 @@ int display_plugin(int pointer[2]) {
     return plugin_page;
 }
 unsigned display_window(void) { return window_number; }
+static volatile int sequences_wanted = -1, names_seen;
+int display_sequences(void) { return sequences_wanted; }
+int display_names_free(void) { return 3; }
+void display_forget_names(void) { names_seen = 0; }
+void display_name(int which, const struct name_picture *name) { names_seen += which >= 0 && name->w > 0; }
 void display_copies(int possible) { no_copies = !possible; }
 void display_copy(unsigned number, int from, int to, uint32_t picture[SCREEN_H][CANVAS_W]) {
     if (number != window_number) return;
@@ -48,6 +55,16 @@ void display_copy(unsigned number, int from, int to, uint32_t picture[SCREEN_H][
     memcpy(s61[from], picture[from], (size_t)(to - from) * sizeof s61[0]);
     copy_rows = to - from;
     copies_made++;
+}
+
+// And for the waveform of a drum pad.
+static volatile int wave_kind, wave_layer = 1, waves_made, wave_missing;
+static struct wave last_wave;
+int display_wave_wanted(int *layer) { *layer = wave_layer; return wave_kind; }
+void display_wave(unsigned number, const struct wave *w) {
+    if (number != window_number) return;
+    wave_missing = w == NULL;
+    if (w) last_wave = *w, waves_made++;
 }
 
 static char parts[8][LANE_CELLS / 4 + 1];
@@ -735,6 +752,126 @@ static void test_plugin(void) {
     expect("anything can be on a page", kept);
 }
 
+// The MPC's SAMPLES page: layer 1-8 is open, with a sample or an oscillator, and the sound begins at column `start`.
+static void draw_samples(int layer, int oscillator, int start) {
+    fill(0, 0, 1280, 800, 0x171717);
+    fill(0, WAVE_MPC_Y, 1280, WAVE_MPC_H, 0x222222);
+    if (oscillator) for (int x = 0; x < 1280; x++) fill(x, WAVE_MPC_Y + 60 + x / 16, 1, 6, 0xD31145);
+    else fill(start, WAVE_SAMPLE_Y + 111 - 50, 1280 - start, 100, 0xFF0000), fill(start, WAVE_SAMPLE_Y, 1, WAVE_SAMPLE_H, 0x2DD06C);
+    if (layer) fill(33 + (layer - 1) * 1062 / 7, 411, 152, 4, 0xFFFFFF);
+    fill(21, oscillator ? 638 : 558, 130, 76, 0xC7CDE1);
+}
+
+static void test_waveform(void) {
+    static uint32_t turned[1280][800], one[WAVE_MPC_H * WAVE_MPC_W], two[WAVE_MPC_H * WAVE_MPC_W];
+    int right = 1;
+    for (int layer = 0; layer <= 8; layer++)
+        for (int oscillator = 0; oscillator < 2; oscillator++) {
+            draw_samples(layer, oscillator, 100 * layer);
+            for (int y = 0; y < 800; y++) for (int x = 0; x < 1280; x++) turned[1279 - x][y] = page[y][x];
+            struct picture p = {&page[0][0], 0, 0}, q = {&turned[0][0], 1, 0};
+            int want = layer ? layer + 8 * oscillator : 0;
+            right = right && wave_page(&p) == want && wave_page(&q) == want;
+            struct wave a, b;
+            wave_copy(&p, one), wave_copy(&q, two);
+            right = right && wave_read(one, 1 + oscillator, &a) && wave_read(two, 1 + oscillator, &b) && memcmp(&a, &b, sizeof a) == 0;
+            right = right && (oscillator || a.start == 100 * layer * WAVE_COLUMNS / WAVE_MPC_W);
+        }
+    expect("the layer on the SAMPLES page and its waveform, in a turned picture as well", right);
+    // One slow wave as a thin line over the black middle line, that is a mono sample. Then two of them, one for each channel.
+    right = 1;
+    for (int channels = 1; channels <= 2; channels++) {
+        draw_samples(1, 0, 0);
+        fill(0, WAVE_SAMPLE_Y, 1280, WAVE_SAMPLE_H, 0x222222);
+        fill(0, WAVE_SAMPLE_Y + 111, 1280, 1, 0);
+        for (int c = 0; c < channels; c++)
+            for (int x = 0; x < 1280; x++) fill(x, WAVE_SAMPLE_Y + (channels == 1 ? 111 : 55 + 112 * c) - (int)lround(sin(x * .01) * 50 * exp(-x * .003)), 1, 1, 0x404040);
+        struct picture p = {&page[0][0], 0, 0};
+        struct wave told, guessed;
+        wave_copy(&p, one);
+        right = right && wave_read(one, channels == 1 ? WAVE_MONO : WAVE_STEREO, &told) && wave_read(one, WAVE_SAMPLE, &guessed) && memcmp(&told, &guessed, sizeof told) == 0;
+        for (int i = 0; i < WAVE_COLUMNS; i++) {
+            double x = i * 1280. / WAVE_COLUMNS + 1, want = sin(x * .01) * 50 * exp(-x * .003) * 1000 / (channels == 1 ? 111 : 55);
+            right = right && fabs(told.up[i] - want) < 50 && fabs(told.down[i] + want) < 50;
+        }
+    }
+    expect("a slow wave of a mono and of a stereo sample", right);
+    // An oscillator's curve is taller than a sample: from row 115 to 344, over the dots that count the layers.
+    fill(0, 110, 1280, 241, 0x171717);
+    for (int x = 0; x < 1280; x++) {
+        int y = 230 - (int)lround(sin(x * .01) * 113);
+        if (y < 230) fill(x, y, 1, 230 - y, 0x2A030D);
+        else fill(x, 230, 1, y - 230, 0x2A030D);
+        fill(x, y - 1, 1, 3, 0xD31145);
+    }
+    for (int i = 0; i < 8; i++) fill(595 + 12 * i, 336, 5, 5, i ? 0x333333 : 0xFFFFFF);
+    struct picture curve = {&page[0][0], 0, 0};
+    struct wave got;
+    fill(300, 110, 40, 241, 0x171717);                     // a part that the MPC has left out
+    wave_copy(&curve, one);
+    right = wave_read(one, WAVE_OSCILLATOR, &got);
+    for (int i = 1; i < WAVE_COLUMNS; i++) right = right && got.up[i] >= -got.down[i - 1] && got.up[i - 1] >= -got.down[i];
+    for (int i = 0; i < WAVE_COLUMNS; i++) right = right && fabs((got.up[i] - got.down[i]) / 2. - sin((i * 1280. / WAVE_COLUMNS + 1) * .01) * 113 * 1000 / 120) < 25;
+    expect("the whole curve of an oscillator, without a gap", right);
+    draw_samples(3, 0, 0);
+    fill(300, 160, 700, 500, 0x2F2F34);
+    struct picture p = {&page[0][0], 0, 0};
+    expect("not with a window over it", wave_page(&p) == 0);
+    int told = 1;
+    for (int oscillator = 0; oscillator < 2; oscillator++) {     // the MPC's message, darker toward the bottom
+        draw_samples(2, oscillator, 0);
+        fill(650, 544, 138, 66, 0xC7CDE1);
+        for (int y = 500; y < 740; y++) for (int x = 0; x < 1280; x++) {
+            uint32_t c = page[y][x], light = (uint32_t)(256 - (y - 500) * 3 / 4);
+            page[y][x] = ((c >> 16 & 255) * light >> 8) << 16 | ((c >> 8 & 255) * light >> 8) << 8 | (c & 255) * light >> 8;
+        }
+        told = told && wave_page(&p) == 2 + 8 * oscillator && wave_switches(&p) == 1;
+    }
+    expect("but with one of the MPC's messages over it", told);
+    draw_samples(2, 0, 0);
+    for (int y = 0; y < 800; y++) for (int x = 0; x < 1280; x++) page[y][x] = page[y][x] >> 2 & 0x3F3F3F;
+    expect("and not behind a popup", wave_page(&p) == 0);
+
+    int on = 5;
+    show_page(1, 0);
+    expect("no layer to tell then", levels_drum_layer(&on) == 0 && on == 0);
+    draw_samples(3, 0, 640);
+    fill(813, 540, 140, 74, 0xC7CDE1);
+    show_page(1, 0);
+    expect("the layer that the script asks for, and that Pad Loop is on", levels_drum_layer(&on) == 3 && on == 2);
+    draw_samples(8, 1, 0);
+    show_page(1, 0);
+    expect("and an oscillator", levels_drum_layer(&on) == 16);
+    draw_samples(3, 0, 640);
+    show_page(1, 0);
+    wave_kind = 1, wave_layer = 3, waves_made = 0, window_number = 700;
+    usleep(700000);
+    expect("the waveform is read", waves_made == 1 && last_wave.start == 232 && last_wave.up[100] == 0 && last_wave.up[300] > 300);
+    draw_samples(3, 0, 320);
+    show_page(0, 0);
+    usleep(400000);
+    expect("and then the MPC's screen is left alone", waves_made == 1 && last_wave.start == 232);
+    window_number = 701;
+    usleep(700000);
+    expect("until the script says that something changed", waves_made == 2 && last_wave.start == 116);
+    window_number = 702;
+    usleep(150000);
+    draw_samples(3, 0, 960);
+    show_page(0, 0);
+    usleep(600000);
+    expect("a change that the MPC draws late is not missed", last_wave.start == 348);
+    waves_made = 0, wave_layer = 2, window_number = 703;
+    usleep(1100000);
+    expect("another layer's waveform is not shown", waves_made == 0 && wave_missing);
+    wave_layer = 3;
+    usleep(900000);
+    expect("the right one is, once it is there", waves_made == 1 && !wave_missing);
+    wave_kind = 0, window_number = 0;
+    usleep(300000);
+    int writable;
+    expect("and after it the buffers go back", borrowed_maps(&writable) == 0);
+}
+
 static void test_thread(void) {
     int writable;
     shared = mmap(NULL, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -760,6 +897,7 @@ static void test_thread(void) {
     expect("the tracks on the Effects tab", read_them && levels_effects_strips(strips) && strcmp(strips[0], "t9") == 0 && strcmp(strips[7], "t16") == 0);
     usleep(300000);
     expect("and the buffers go back", borrowed_maps(&writable) == 0);
+    test_waveform();
     draw_plain_mixer(1);
     show_page(1, 0);
     wanted = 1;
@@ -812,6 +950,30 @@ static void test_thread(void) {
     view.current = 2;
     usleep(150000);
     expect("the Main page is read too", sent[2] == METER_H && sent[8] == METER_H / 2);
+
+    // What the script asks for on its page with the sequences: here the MPC's keyboard is all there is to see.
+    char line[200] = "";
+    remove("/tmp/sequences.lua");
+    fill(0, 0, 1280, 800, 0x171717);
+    show_page(0, 0);
+    said = wanted = 0;
+    sequences_wanted = 5;
+    usleep(400000);
+    int none_there = said == EFFECTS_SEQUENCES;
+    fill(0, 0, 1280, 60, 0x2F2F34);
+    fill(60, 230, 1160, 100, 0xC7CDE1);
+    fill(300, 710, 500, 80, 0x2F2F34);
+    said = 0;
+    show_page(0, 0);
+    usleep(600000);
+    FILE *f = fopen("/tmp/sequences.lua", "r");
+    if (f && !fgets(line, sizeof line, f)) line[0] = 0;
+    if (f) fclose(f);
+    remove("/tmp/sequences.lua");
+    expect("the script hears when the MPC's keyboard opens", none_there && said == EFFECTS_SEQUENCES && strstr(line, "screen = \"keys\""));
+    sequences_wanted = -1;
+    said = 0;
+    wanted = 1;
 
     // The timeline of Arrange, one track after the other.
     draw_arrange(12, 40);

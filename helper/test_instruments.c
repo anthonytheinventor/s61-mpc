@@ -114,7 +114,7 @@ int main(void) {
     free(lua);
     put_file(TRACK_FILE, track, 1);
     lua = notes_command(0) == NOTES_READ ? read_file(NOTES_FILE) : NULL;
-    bad += expect("the arrangement's sequences", lua && strstr(lua, "{key=0,") && !strstr(lua, "{key=1,") && strstr(lua, "{key=2,") && strstr(lua, "0,60,0.5,240,90,2,0,\n"));
+    bad += expect("the arrangement's sequences", lua && strstr(lua, "{key=0,") && strstr(lua, "{key=1,") && strstr(lua, "{key=2,") && strstr(lua, "0,60,0.5,240,90,2,0,\n"));
     free(lua);
     // Modifiers: two at once, pan without level, one without a name, a muted note.
     static const struct { const char *event, *want; } kinds[] = {

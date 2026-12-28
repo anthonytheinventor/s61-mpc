@@ -4,6 +4,8 @@
 //   test_screens PAGES OUT  draws the pages in the text file PAGES ("slot text" lines, "= name"
 //                           ends a page) into OUT/name.ppm
 #include "screens.c"
+#include "wave.c"
+void window_read(uint32_t *to, const uint32_t *from, size_t n) { memcpy(to, from, n * sizeof *to); }
 
 #include <time.h>
 
@@ -78,8 +80,44 @@ static int draw_file(const char *path, const char *folder) {
                     fputc(b5 << 3 | b5 >> 2, o);
                 }
             fclose(o);
+        } else if (strncmp(line, "name ", 5) == 0) {      // "name 3 file": the picture of a sequence's name
+            static struct name_picture name;
+            char *file = strchr(line + 5, ' ');
+            FILE *o = file ? fopen(file + 1, "rb") : NULL;
+            if (o && fread(&name, sizeof name, 1, o) == 1) screens_name(atoi(line + 5), &name);
+            if (o) fclose(o);
+        } else if (strcmp(line, "forget") == 0) {
+            screens_forget_names();
         } else {
             char *space = strchr(line, ' ');
+            if (strncmp(line, "wave ", 5) == 0) {        // "wave FILE", "wave ~FILE" (oscillator) or "wave =FILE" (mono): a picture of the MPC's SAMPLES page
+                static struct wave wave;
+                static uint32_t rows[WAVE_MPC_H * WAVE_MPC_W];
+                static unsigned char rgb[800 * WAVE_MPC_W * 3];
+                int kind = line[5] == '~' ? WAVE_OSCILLATOR : line[5] == '=' ? WAVE_MONO : WAVE_SAMPLE, curve = kind != WAVE_SAMPLE;
+                FILE *p = fopen(line + 5 + curve, "rb");
+                if (!p) { printf("no %s\n", line + 5 + curve); return 1; }
+                int head = fscanf(p, "P6 1280 800 255");
+                fgetc(p);
+                size_t got = fread(rgb, 1, sizeof rgb, p);
+                fclose(p);
+                for (int i = 0; i < WAVE_MPC_H * WAVE_MPC_W; i++) {
+                    const unsigned char *q = rgb + (WAVE_MPC_Y * WAVE_MPC_W + i) * 3;
+                    rows[i] = (uint32_t)(q[0] << 16 | q[1] << 8 | q[2]);
+                }
+                static uint32_t whole[800 * WAVE_MPC_W];
+                for (int i = 0; i < 800 * WAVE_MPC_W; i++) whole[i] = (uint32_t)(rgb[3 * i] << 16 | rgb[3 * i + 1] << 8 | rgb[3 * i + 2]);
+                struct picture of = {whole, 0, 0};
+                int layer = wave_page(&of);
+                struct timespec a, b;
+                clock_gettime(CLOCK_MONOTONIC, &a);
+                int any = wave_read(rows, kind, &wave);
+                clock_gettime(CLOCK_MONOTONIC, &b);
+                printf("  wave %d page %d %d %d: start %d end %d loop %d head %d, %.2f ms, read %zu\n", head, layer, wave_switches(&of), any, wave.start, wave.end, wave.loop, wave.head,
+                       (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6, got);
+                screens_wave(any && layer ? &wave : NULL);
+                continue;
+            }
             if (space) set(atoi(line), space + 1);
         }
     }
@@ -97,22 +135,28 @@ static void random_text(int slot) {
         "1000", "-50", "50", "On", "A name that is much too long for its place", "ff0000", "00aaff", "\xE9t\xE9", "9", "1/16T", "Audio",
         "40 96", "96 1", "e808080", "E00aaff", "w00aaff", "Xff0000", "P00ff00Bass", "r00aaffClip", "pff0000Beat", "q5200ffStabs", "off4400Take", "ff00ff 3 Rhodes", "-999999", "x"};
     static const char *const words[] = {"IN", "AUTO", "OFF", "RECORD ARM", "Monitor", "Always on: you hear what you play or sing."};
-    static const char *const states[] = {"---", "R--", "ow-", "--t", "rwtGRID VIEW", "Owt", "-w-BROWSER", "", "R"};
+    static const char *const states[] = {"----", "R---", "ow--", "--t-", "rwt-GRID VIEW", "Owtc", "-w-cBROWSER", "", "R", "---c", "r-tc"};
     static const char *const rows[] = {"0", "1", "2", "3", "4", "5", "6", ""}, *const sends[] = {"", "0 -INF dB", "501 -6.00dB", "1000 0.00dB", "9999 x"};
     static const char *const lists[] = {"", "0", "1", "2", "3", "7", "-1", "presets", "rack", "folder", "none", "AIR Non-Lin Reverb", "44 PRESETS", "10 60"};
     static const char *const shapes[] = {"", "s 0 20 10 40 50 30 37 37 37 3", "a 0 0 0 100 0 0 89 66 0 -1", "e 0 10 0 5 0 0 50 50 50 1",
-        "s 999 -5 100 100 1000 100 0 100 999 9", "points 0 3", "choose 151 156", "choose 9999 7", "x"};
+        "s 999 -5 100 100 1000 100 0 100 999 9", "points 0 3", "choose 151 156", "choose 9999 7", "x", "wave", "list", "none", "slots"};
+    static const char *const sounds[] = {"wave 5 1", "wave 5 1 250", "wave 5 1 99999", "curve 5 1", "", "2 |AMP|FILTER|PITCH", "so-s----2", "--------1", "SAMPLE|A name that is much too long for its place", "=Remove?", "-TYPE|AHDS", "=SAMPLE PLAYS|One Shot", "A01  Kick", "150 151"};
     static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
     static const char *const songs[] = {"", "1 16 16", "1 32 8", "33 64 200", "1 9999 3", "5 1 9", "0 480", "120 121", "-5 2000", "959", "-3", "5000", "0", "aLead", "cBeat 1", "qBeat 2", "-",
         "ffff0000ffff0000ffff0000ffff0000ffff0000", "8000000000000000000000000000000000000001", "xyz"};
     static const char *const views[] = {"48 13 4 2 1 896 0", "0 16 4 1 3 448 1", "0 1 3 4 1 896 2", "30 43 4 8 1 100 0", "-9 999 0 99 1 9999 0", ""};
     static const char *const rolls[] = {"", "000>0B17000@0@o", "100>5O0000>00", "0000_1000001", "zz~~~~~~", "300", "448 56", "12"};
-    if (within(slot, S_ROLL_VIEW, ROLL_ALL) && rand() % 4)
+    static const char *const places[] = {"", "1 ucfp 8 92.0", "7 x - -", "12 ucprf 128 119.95", "3 un 1 92.0", "128 xcf - -", "0 u 1 1", "5", "-3 u - -",
+        "1 2 4 p 2", "2 128 1 f 0", "3 5 0 - 0", "4 1 9999 pf 9999", "9 0 0 ef 0", "16 300 -5 p 1", "*Rec goes to \x01""02 on track 1", "\x01""22\x01""00\x01zz", "\x01", "400", "-1"};
+    if (slot >= S_SEQ_CARD && rand() % 8) set(slot, places[(size_t)rand() % (sizeof places / sizeof places[0])]);
+    else if (within(slot, S_ROLL_VIEW, ROLL_ALL) && rand() % 4)
         set(slot, slot == S_ROLL_VIEW ? views[(size_t)rand() % (sizeof views / sizeof views[0])] : rolls[(size_t)rand() % (sizeof rolls / sizeof rolls[0])]);
     else if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
     else if (slot == S_POSITION) set(slot, positions[(size_t)rand() % (sizeof positions / sizeof positions[0])]);
     else if (within(slot, S_LEGEND, 36) && rand() % 4) set(slot, rand() % 2 ? "QUANTIZE|Timing Correct" : "|");
     else if (slot == S_KNOB_ROW) set(slot, rows[rand() % 8]);
+    else if ((slot == S_WINDOW || slot == S_TITLE || slot == S_POPUP || slot == S_HINT + 1 || within(slot, S_CHOICE, 8) || within(slot, S_OPTION, 4)) && rand() % 2)
+        set(slot, sounds[(size_t)rand() % (sizeof sounds / sizeof sounds[0])]);
     else if (slot == S_SHAPE) set(slot, shapes[(size_t)rand() % (sizeof shapes / sizeof shapes[0])]);
     else if (within(slot, S_CHOICE, 5) && rand() % 2) set(slot, "32|-100|Pad XY Center Dist|Layer 1 Osc Start Phase");
     else if (within(slot, S_SEND, 4 * COLUMNS)) set(slot, sends[rand() % 5]);
@@ -121,6 +165,16 @@ static void random_text(int slot) {
     else if (slot >= S_FX_NAME && rand() % 2) set(slot, lists[(size_t)rand() % (sizeof lists / sizeof lists[0])]);
     else if (slot >= S_MONITOR && rand() % 2) set(slot, words[(size_t)rand() % (sizeof words / sizeof words[0])]);
     else set(slot, samples[(size_t)rand() % (sizeof samples / sizeof samples[0])]);
+}
+
+// A name as the helper takes it off the MPC's screen.
+static void a_name(int which, int w, int ink) {
+    struct name_picture name;
+    memset(&name, 0, sizeof name);
+    name.w = w;
+    for (int y = 4; y <= NAME_BASE && w > 0; y++)
+        for (int x = 0; x < w; x++) if (x % 9 < 3) name.ink[y][x / 2] |= (unsigned char)(x % 2 ? ink : ink << 4);
+    screens_name(which, &name);
 }
 
 int main(int argc, char **argv) {
@@ -134,6 +188,13 @@ int main(int argc, char **argv) {
         set(S_PAGE, pages[p].name);
         for (int round = 0; round < 500; round++) {
             for (int n = rand() % 6; n >= 0; n--) random_text(1 + rand() % (SLOT_COUNT - 1));
+            if (rand() % 20 == 0) {
+                static struct wave any;
+                for (int i = 0; i < WAVE_COLUMNS; i++) any.up[i] = (short)(rand() % 1000), any.down[i] = (short)(rand() % 1000 - (rand() & 1) * any.up[i]);
+                any.start = rand() % (WAVE_COLUMNS + 1) - 1, any.end = rand() % (WAVE_COLUMNS + 1) - 1, any.head = -1, any.loop = rand() % (WAVE_COLUMNS + 1) - 1;
+                screens_wave(rand() % 4 ? &any : NULL);
+            }
+            if (rand() % 9 == 0) a_name(rand() % 6 ? rand() % 6 : SONG_NAME, rand() % 5 * 60, 15);
             good = good && update();
             if (round % 5) continue;
             screens_redraw_all();                     // the same page, drawn from scratch
@@ -223,8 +284,8 @@ int main(int argc, char **argv) {
 
     // The ways on from the Mixer page: PLUG-IN and SHIFT + MIXER, and MAIN on the main output.
     static const struct { const char *page, *type, *status, *flags; int plug_in, other; } onward[] = {
-        {"mixer", "Audio", "---", "1c", 1, 1}, {"mixer", "MIDI", "---", "1c", 0, 1}, {"mixer", "Output", "---TRACK MIXER", "O1c", 1, 1},
-        {"effects", "Output", "---TRACK MIXER", "", 0, 1}, {"effects", "Output", "---", "", 0, 0}, {"track", "Audio", "---TRACK MIXER", "", 0, 0},
+        {"mixer", "Audio", "----", "1c", 1, 1}, {"mixer", "MIDI", "----", "1c", 0, 1}, {"mixer", "Output", "----TRACK MIXER", "O1c", 1, 1},
+        {"effects", "Output", "----TRACK MIXER", "", 0, 1}, {"effects", "Output", "----", "", 0, 0}, {"track", "Audio", "----TRACK MIXER", "", 0, 0},
     };
     int shown_ways = 1, main_told = 1;
     static uint16_t again[SCREEN_H][CANVAS_W];
@@ -319,7 +380,7 @@ int main(int argc, char **argv) {
         const Status *at = status_places + p;
         set(S_PAGE, at->page);
         for (int round = 0; round < 3; round++) {
-            set(S_STATUS, round == 2 ? "---" : "RwtSTEP SEQUENCER");
+            set(S_STATUS, round == 2 ? "----" : "RwtcSTEP SEQUENCER");
             set(S_MESSAGE, round == 0 ? "" : "A message that is longer than the place it has");
             screens_draw(picture);
             int red = 0, letters = 0;
@@ -499,6 +560,42 @@ int main(int argc, char **argv) {
         }
     }
     bad += expect("a question frames the marked answer", asked);
+
+    // The list of tracks: the color, and what is set, each only where it is so.
+    int rows_right = 1;
+    set(S_PAGE, "tracks");
+    set(S_CHOICE, "12ab34Pmsac|1  Bass");
+    set(S_CHOICE + 1, "12ab34D|2  Kit");
+    screens_draw(picture);
+    for (int i = 0; i < 2; i++) {
+        rows_right = rows_right && picture[72 + i * 28 + 12][13] == to_565(0x12AB34);
+        rows_right = rows_right && (picture[72 + i * 28 + 6][345] == to_565(MUTE)) == (i == 0) && (picture[72 + i * 28 + 6][364] == to_565(SOLO)) == (i == 0);
+        int dot = 0, clips = 0;
+        for (int y = 72 + i * 28; y < 99 + i * 28; y++)
+            for (int x = 380; x < 425; x++) dot += picture[y][x] == to_565(ACCENT), clips += picture[y][x] == to_565(QUEUE);
+        rows_right = rows_right && (dot > 20) == (i == 0) && (clips > 10) == (i == 0);
+    }
+    bad += expect("the list of tracks tells mute, solo, arm and clip", rows_right);
+
+    // A name by letters: one letter has the frame, and moves with its row and place.
+    int spelled = 1;
+    set(S_PAGE, "letters");
+    set(S_OPTION, "Night Dri");
+    set(S_CHOICE, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    set(S_CHOICE + 1, "abcdefghijklmnopqrstuvwxyz");
+    set(S_CHOICE + 2, "0123456789-&+#/.,()'!?");
+    for (int row = 0; row < 3; row++) {
+        set(S_CHOICE_NOW, row == 0 ? "0" : row == 1 ? "1" : "2");
+        for (int at = 0; at < 26; at += 21) {
+            set(S_CHOICE_PICK, at ? "21" : "0");
+            screens_draw(picture);
+            for (int r = 0; r < 3; r++)
+                for (int a = 0; a < 26; a += 21) spelled = spelled && (picture[116 + r * 38 + 5][15 + a * 17] == to_565(0xCCD0E5) || picture[116 + r * 38 + 5][15 + a * 17] == to_565(SELECT)) == (r == row && a == at);
+        }
+    }
+    bad += expect("a name by letters frames the letter", spelled);
+    set(S_OPTION, "");
+    set(S_CHOICE_NOW, "");
     int told_right = 1;
     set(S_ENCODER, "");
     for (int finger = 1; finger >= 0; finger--) {
@@ -641,7 +738,7 @@ int main(int argc, char **argv) {
     set(S_FOCUS, "");
     good = good && update();
     bad += expect("a finger on a knob shows the knobs, and then the copy is back", knobs_there && memcmp(whole, picture, sizeof whole) == 0);
-    set(S_STATUS, "R--");
+    set(S_STATUS, "R---");
     good = good && update();
     bad += expect("recording shows beside the title", memcmp(whole, picture, sizeof whole) != 0 && memcmp(whole[60], picture[60], (SCREEN_H - 60) * sizeof whole[0]) == 0);
     set(S_STATUS, "");
@@ -675,7 +772,7 @@ int main(int argc, char **argv) {
     good = good && update();
     bad += expect("rows of both come over at once", picture[WINDOW_Y + 100][100] == 0xFFFF && memcmp(whole, picture, sizeof whole) == 0);
     set(S_MESSAGE, "Q-Links 9-16");
-    set(S_STATUS, "R--");
+    set(S_STATUS, "R---");
     good = good && update();
     told = memcmp(whole[SCREEN_H - 24], picture[SCREEN_H - 24], 24 * sizeof whole[0]) != 0 && memcmp(whole[10], picture[10], sizeof whole[0]) != 0;
     set(S_MESSAGE, "");
@@ -717,6 +814,130 @@ int main(int argc, char **argv) {
         good = good && (letters > 100) == (i == 0);
     }
     bad += expect("the page tells where a take goes", good);
+    }
+
+    {
+    // The waveform read from the MPC's screen: two channels, the markers with their squares, and where it plays.
+    static uint32_t rows[WAVE_MPC_H * WAVE_MPC_W];
+    static struct wave wave;
+    for (int mono = 0; mono < 2; mono++) {
+        for (int i = 0; i < WAVE_MPC_H * WAVE_MPC_W; i++) {
+            int x = i % WAVE_MPC_W, y = i / WAVE_MPC_W - (WAVE_SAMPLE_Y - WAVE_MPC_Y), middle = mono ? 111 : y < 111 ? 55 : 167, tall = mono ? 80 : 40;
+            int inside = x >= 320 && x <= 960;
+            rows[i] = inside ? 0x222222 : 0x171717;
+            if (abs(y - middle) <= tall && x % 100 < 50) rows[i] = inside ? 0xFF0000 : 0x400000;
+            if (x >= 320 && x < 372 && y >= 17 && y < 69) rows[i] = 0x299B56;
+            if (x > 908 && x <= 960 && y >= 153 && y < 205) rows[i] = 0x9E163A;
+            if (x == 320) rows[i] = 0x2DD06C;
+            if (x == 960) rows[i] = 0xD31145;
+            if (x == 640) rows[i] = 0xFFFFFF;
+            if (x >= 480 && x < 532 && y >= 85 && y < 137) rows[i] = 0x3086BC;
+            if (x == 480) rows[i] = 0x2B698F;
+            if (x >= 480 && x < 960 && y >= 2 && y < 6) rows[i] = 0x36B2FF;
+            if (x >= 480 && x < 960 && y == 6) rows[i] = 0x254051;       // its edge is blended
+            if (y == 111 && !mono) rows[i] = 0;
+        }
+        int found = wave_read(rows, WAVE_SAMPLE, &wave), wrong = 0;
+        for (int i = 1; i < WAVE_COLUMNS - 1; i++) {
+            int from = i * WAVE_MPC_W / WAVE_COLUMNS, to = (i + 1) * WAVE_MPC_W / WAVE_COLUMNS, loud = 0, quiet = 0;
+            for (int x = from; x <= to; x++) loud += x % 100 < 50, quiet += x % 100 >= 50;
+            if (loud && quiet) continue;
+            wrong += loud ? abs(wave.up[i] - (mono ? 720 : 727)) > 25 && abs(wave.down[i] - (mono ? 720 : 727)) > 25 : wave.up[i] > 0 || wave.down[i] > 0;
+        }
+        bad += expect(mono ? "a waveform of one channel is read" : "a waveform of two channels is read", found && wrong == 0);
+        bad += expect("with its start, its end, its loop and where it plays", wave.loop == 480 * WAVE_COLUMNS / WAVE_MPC_W && wave.start == 320 * WAVE_COLUMNS / WAVE_MPC_W && wave.end == 960 * WAVE_COLUMNS / WAVE_MPC_W && wave.head == 640 * WAVE_COLUMNS / WAVE_MPC_W);
+    }
+    for (int i = 0; i < WAVE_MPC_H * WAVE_MPC_W; i++) rows[i] = 0x222222;
+    bad += expect("nothing is read from an empty page", !wave_read(rows, 0, &wave) && wave.start < 0 && wave.end < 0);
+    }
+    // Sequences and the song: a name from the MPC's screen stands on the card and in a line, and no longer than there
+    // is room; the frame follows the encoder; and an empty sequence has no name.
+    {
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        a_name(0, 90, 15);
+        a_name(1, 200, 15);
+        set(S_PAGE, "sequences");
+        set(S_ENCODER, "1");
+        set(S_SEQ_CARD, "1 uc 8 92.0");
+        set(S_SEQ_CARD + 1, "2 uf - -");
+        set(S_SEQ_CARD + 2, "3 x - -");
+        set(S_SEQ_SAY, "Go to \x01""00 now");
+        screens_draw(picture);
+        int ink[4] = {0}, over = 0, line = 0;
+        for (int y = 42; y < 56; y++)
+            for (int x = 0; x < 4 * COLUMN; x++) ink[x / COLUMN] += picture[y][x] == to_565(WHITE) && x % COLUMN > 5 && x % COLUMN < 115;
+        for (int y = 42; y < 56; y++) for (int x = 115; x < 118; x++) over += picture[y][COLUMN + x] == to_565(WHITE);
+        for (int y = SAY_Y; y < SAY_Y + 24; y++) for (int x = 8; x < 300; x++) line += picture[y][x] == to_565(WHITE);
+        bad += expect("a sequence shows its name, and one that is empty has none", ink[0] > 300 && ink[1] > 300 && ink[2] == 0 && ink[3] == 0 && !over && line > 300);
+        bad += expect("the frame is on the encoder's sequence", picture[60][COLUMN + 1] == to_565(WHITE) && picture[60][1] != to_565(WHITE));
+        set(S_PAGE, "song");
+        set(S_SEQ_STEP, "1 1 2 p 1");
+        set(S_SEQ_STEP + 1, "2 2 0 f 0");
+        set(S_SEQ_STEP + 2, "3 0 0 e 0");
+        set(S_SEQ_PROGRESS, "500");
+        screens_draw(picture);
+        int y = STEPS_Y + 48;
+        bad += expect("a step shows how far it is, and the frame", picture[y][20] == to_565(PLAY) && picture[y][100] == to_565(HEADER) &&
+                      picture[STEPS_Y + 20][COLUMN + 1] == to_565(WHITE) && picture[STEPS_Y + 20][3 * COLUMN + 60] == to_565(VOID_FACE));
+    }
+
+    // What the usability review asked for.
+    {
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        static struct name_picture named;
+        named.w = 78;
+        memset(named.ink, 0xFF, sizeof named.ink);
+        screens_name(1, &named);
+        set(S_PAGE, "song");
+        set(S_SEQ_CARD + 1, "2 u 4 120");
+        screens_draw(picture);
+        int without = 0, with = 0;
+        for (int x = COLUMN + 20; x < 2 * COLUMN - 4; x++) without += picture[16][x] == to_565(WHITE);
+        named.w = 40;
+        screens_name(1, &named);
+        screens_draw(picture);
+        for (int x = COLUMN + 20; x < 2 * COLUMN - 4; x++) with += picture[16][x] == to_565(WHITE);
+        bad += expect("a long name of a sequence goes without its number, and is whole", without >= 78 && with >= 40 && with < 60);
+
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        set(S_PAGE, "qlinks");
+        set(S_KNOB_NAME, "SEQUENCE LOOP START POINT");
+        set(S_KNOB_NAME + 1, "PAN");
+        set(S_KNOB_VALUE, "1");
+        const Status *at = status_place();
+        int ink[4] = {0};
+        for (int k = 0; k < 4; k++) {
+            set(S_FOCUS, k == 1 ? "0" : k == 2 ? "1" : k == 3 ? "0" : "");
+            if (k == 3) set(S_MESSAGE, "Undo");
+            good = good && update();
+            for (int y = at->y - 13; y < at->y + 4; y++) for (int x = at->x0; x < at->x1; x++) ink[k] += picture[y][x] == to_565(WHITE);
+        }
+        bad += expect("a finger on a knob tells its full name if that was cut", good && ink[0] == 0 && ink[1] > 200 && ink[2] == 0 && ink[3] > 0 && ink[3] < ink[1]);
+
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        int tags = 1;
+        for (size_t p = 0; p < sizeof status_places / sizeof status_places[0]; p++) {
+            at = status_places + p;
+            set(S_PAGE, at->page);
+            for (int k = 0; k < 2; k++) {
+                set(S_STATUS, k ? "---c" : "----");
+                good = good && update();
+                int yellow = 0;
+                for (int y = at->y - 13; y < at->y + 4; y++) for (int x = at->x0; x < at->x1; x++) yellow += picture[y][x] == to_565(QUEUE);
+                tags = tags && (k ? yellow > 60 : yellow == 0);
+            }
+        }
+        bad += expect("every page tells when Rec goes into a clip", good && tags);
+        set(S_PAGE, "sequences");
+        set(S_KNOB_NAME, "BARS");
+        set(S_KNOB_VALUE, "4");
+        good = good && update();
+        int now = 0, later = 0;
+        for (int y = 245; y < 264; y++) for (int x = 20; x < 100; x++) now += picture[y][x] == to_565(WHITE);
+        set(S_KNOB_VALUE, "\0034");
+        good = good && update();
+        for (int y = 245; y < 264; y++) for (int x = 20; x < 100; x++) later += picture[y][x] == to_565(WHITE);
+        bad += expect("a value that is not set yet is gray", good && now > 10 && later == 0);
     }
 
     // Pictures that are hard to pack.

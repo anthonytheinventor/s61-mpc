@@ -8,6 +8,7 @@
 #include "display.h"
 #include "meters.h"
 #include "screens.h"
+#include "wave.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -50,6 +51,12 @@ static int copy_from = SCREEN_H, copy_to;
 static pthread_mutex_t copy_lock = PTHREAD_MUTEX_INITIALIZER;     /* for these three. Never wait for `lock` with it */
 static unsigned copy_number = 1;             /* counts the windows, or the times one was asked for */
 static int copies;                           /* there is somebody who makes them */
+static struct wave wave;                     /* the waveform of the page sound */
+static int wave_new;                         /* 1 = it is not drawn yet, -1 = there is none any more */
+
+#define NAMES_MAX 20                         /* names of sequences on their way to the thread that draws, under copy_lock */
+static struct { int which; struct name_picture picture; } new_names[NAMES_MAX];
+static int new_name_count, names_forgotten;
 
 static uint16_t picture[SCREEN_H][CANVAS_W], shown[SCREEN_H][CANVAS_W];
 static int have_shown[2];                    /* shown holds what this screen displays */
@@ -180,11 +187,17 @@ static void *run_screens(void *unused) {
         memcpy(new_texts, texts, sizeof texts);
         memcpy(is_new, fresh, sizeof fresh);
         memset(fresh, 0, sizeof fresh);
+        if (wave_new) screens_wave(wave_new > 0 ? &wave : NULL);
+        wave_new = 0;
         pthread_mutex_unlock(&lock);
         pthread_mutex_lock(&copy_lock);
         screens_window(copy_from, copy_to, copy);
         copy_from = SCREEN_H;
         copy_to = 0;
+        if (names_forgotten) screens_forget_names();
+        names_forgotten = 0;
+        for (int i = 0; i < new_name_count; i++) screens_name(new_names[i].which, &new_names[i].picture);
+        new_name_count = 0;
         pthread_mutex_unlock(&copy_lock);
 
         double start = now_ms();
@@ -249,13 +262,14 @@ static void forget_copy(void) {
 
 void display_set(unsigned slot, const char *text, unsigned length) {
     // The levels, the copy and the parts of the song do not come from the script.
-    if (slot >= SLOT_COUNT || (slot >= S_LEVEL && slot <= S_OUT_LEVEL) || slot == S_COPY || slot >= S_SONG_PARTS) return;
+    if (slot >= SLOT_COUNT || (slot >= S_LEVEL && slot <= S_OUT_LEVEL) || slot == S_COPY || (slot >= S_SONG_PARTS && slot < S_SONG_PARTS + 8)) return;
     if (length >= SLOT_SIZE) length = SLOT_SIZE - 1;
     pthread_mutex_lock(&lock);
     // Levels that belong to other tracks go away at once.
     if (set_text(slot, text, length)) {
         if (slot == S_PAGE || slot == S_FIRST_TRACK || slot == S_METERS) forget_levels();
         if (slot == S_WINDOW) forget_copy();
+        if (slot == S_WINDOW && !length) wave_new = -1;
     }
     pthread_mutex_unlock(&lock);
 }
@@ -302,7 +316,7 @@ void display_levels(const struct mixer_view *view, const int levels[9][2]) {
 
 // With the lock held.
 static unsigned window_wanted(void) {
-    int shown = strcmp(texts[S_PAGE], "popup") == 0 || strcmp(texts[S_PAGE], "plugin") == 0;
+    int shown = strcmp(texts[S_PAGE], "popup") == 0 || strcmp(texts[S_PAGE], "plugin") == 0 || strcmp(texts[S_PAGE], "sound") == 0;
     return connected && !gave_up && texts[S_WINDOW][0] && shown ? copy_number : 0;
 }
 
@@ -341,6 +355,27 @@ void display_copy(unsigned number, int from, int to, uint32_t new_picture[SCREEN
     pthread_mutex_unlock(&lock);
 }
 
+int display_wave_wanted(int *layer) {
+    char kind;
+    int n;
+    pthread_mutex_lock(&lock);
+    int wanted = strcmp(texts[S_PAGE], "sound") == 0 && sscanf(texts[S_WINDOW], "%c%*s %d %d", &kind, &n, layer) == 3;
+    pthread_mutex_unlock(&lock);
+    return !wanted ? 0 : kind == 'c' ? WAVE_OSCILLATOR : kind == 'm' ? WAVE_MONO : kind == 's' ? WAVE_STEREO : WAVE_SAMPLE;
+}
+
+void display_wave(unsigned number, const struct wave *new_wave) {
+    pthread_mutex_lock(&lock);
+    if (number && number == window_wanted()) {
+        if (new_wave) wave = *new_wave;
+        wave_new = new_wave ? 1 : -1;
+        waiting = 1;
+        pthread_cond_broadcast(&changed);
+        set_text(S_COPY, new_wave ? "1" : "0", 1);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 void display_copies(int possible) {
     pthread_mutex_lock(&lock);
     copies = possible;
@@ -353,6 +388,41 @@ void display_parts(const struct mixer_view *view, int track, const char *digits)
     pthread_mutex_lock(&lock);
     if (look_at_mixer(&now) && memcmp(&now, view, sizeof now) == 0)
         set_text(S_SONG_PARTS + (unsigned)track, digits, (unsigned)strlen(digits));
+    pthread_mutex_unlock(&lock);
+}
+
+int display_sequences(void) {
+    pthread_mutex_lock(&lock);
+    int wanted = -1;
+    if (connected && !gave_up && strncmp(texts[S_METERS], "sequences ", 10) == 0) wanted = atoi(texts[S_METERS] + 10);
+    pthread_mutex_unlock(&lock);
+    return wanted;
+}
+
+int display_names_free(void) {
+    pthread_mutex_lock(&copy_lock);
+    int room = NAMES_MAX - new_name_count;
+    pthread_mutex_unlock(&copy_lock);
+    return room;
+}
+
+void display_forget_names(void) {
+    pthread_mutex_lock(&copy_lock);
+    names_forgotten = 1;
+    new_name_count = 0;
+    pthread_mutex_unlock(&copy_lock);
+}
+
+void display_name(int which, const struct name_picture *name) {
+    pthread_mutex_lock(&copy_lock);
+    if (new_name_count < NAMES_MAX) {
+        new_names[new_name_count].which = which;
+        new_names[new_name_count++].picture = *name;
+    }
+    pthread_mutex_unlock(&copy_lock);
+    pthread_mutex_lock(&lock);
+    waiting = 1;
+    pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&lock);
 }
 

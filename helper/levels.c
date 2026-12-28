@@ -7,7 +7,11 @@
 // or the picture is not one it knows, the S61 shows no meters.
 //
 // The same thread copies the MPC's open window to the S61's page popup, up to 10 times a second (see
-// window.c), and a plugin's page to its page plugin. Only the rows that changed are drawn and sent.
+// window.c), and a plugin's page to its page plugin. Only the rows that changed are drawn and sent. For its
+// page sound it reads the waveform of a drum pad (see wave.c), only after the script says that it changed.
+//
+// And it reads the sequences and the song off the MPC's screen (see sequences.c): the names for the S61's
+// screens, the rest for the script.
 
 #define _GNU_SOURCE
 #include "levels.h"
@@ -15,6 +19,8 @@
 #include "effects.h"
 #include "meters.h"
 #include "screens.h"
+#include "sequences.h"
+#include "wave.h"
 #include "window.h"
 
 #include <dirent.h>
@@ -58,7 +64,14 @@
 #define SETTLE_MS 6                          /* after a change, look again until it is over, */
 #define SETTLE_MAX 3                         /* at most this often */
 #define MISSING_MS 700                       /* then the S61 shows a page of its own */
+#define WAVE_MS 100                          /* between two readings of a waveform, */
+#define WAVE_SETTLE_MS 300                   /* until two are the same this long after the change */
+#define WAVE_END_MS 1500                     /* or in any case this long after it, when a sound plays */
+#define WAVE_IDLE_MS 50                      /* between two looks whether there is something new */
+#define WAVE_AGAIN_MS 500                    /* and whether the MPC's page is back */
 #define LANE_MS 200                          /* between two tracks of the timeline: all 8 take 1.6 s */
+#define SEQUENCES_MS 250                     /* between two looks at the sequences, */
+#define SEQUENCES_AGAIN_MS 60                /* and while something changes there */
 #define CHECK_MS 1000                        /* between two looks whether the app still uses them */
 
 void logf_(const char *fmt, ...);
@@ -79,7 +92,8 @@ void levels_fault(void) {
     if (looking) siglongjmp(give_up, 1);
 }
 
-static atomic_int strips_wanted, strips_found;   /* levels_effects_strips asks the thread */
+static atomic_int question, answer, switches;          /* another thread asks this one for a look, see ask */
+enum { NO_QUESTION, ASK_STRIPS, ASK_LAYER };
 static char strip_names[METER_STRIPS][METER_STRIP_NAME];
 
 static double now_ms(void) {
@@ -290,24 +304,37 @@ static int read_steady(const struct mixer_view *view, int main_page, int levels[
     return found;
 }
 
-// What the MPC's Effects tab shows. The script has just opened that, so look at the buffers of now.
-static void look_for_strips(void) {
+// What the MPC's Effects tab shows, or its page of a sample. The script may have just opened that, so look at the
+// buffers of now.
+static void look_for_answer(void) {
     if (buffer_count == 0 || !still_used()) borrow_buffers();
     looking = 1;
-    for (int way = 0; way < (upright ? 1 : 2) * buffer_count && !strips_found; way++) {
+    for (int way = 0; way < (upright ? 1 : 2) * buffer_count && !answer; way++) {
         struct picture p = {buffers[way % buffer_count].map, way >= buffer_count, 0};
-        if (!meters_effects_strips(&p, strip_names)) continue;
+        int seen = question == ASK_LAYER ? wave_page(&p) : meters_effects_strips(&p, strip_names);
+        if (!seen) continue;
         upright = way < buffer_count;
-        strips_found = 1;
+        if (question == ASK_LAYER) switches = wave_switches(&p);
+        answer = seen;
     }
     looking = 0;
 }
 
+// Only one thread asks, that of effects.c.
+static int ask(int what) {
+    question = NO_QUESTION;
+    answer = 0;
+    question = what;
+    for (int i = 0; i < 50 && question; i++) sleep_ms(10);
+    return question ? 0 : answer;                        // a late answer waits for the next question
+}
+int levels_drum_layer(int *on) {
+    int page = ask(ASK_LAYER);
+    *on = page ? switches : 0;
+    return page;
+}
 int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) {
-    strips_found = 0;
-    strips_wanted = 1;
-    for (int i = 0; i < 50 && strips_wanted; i++) sleep_ms(10);
-    if (strips_wanted || !strips_found) return 0;        // a late answer waits for the next question
+    if (!ask(ASK_STRIPS)) return 0;
     memcpy(strips, strip_names, sizeof strip_names);
     return 1;
 }
@@ -365,6 +392,51 @@ static int copy_window(unsigned number, double *wait) {
     return 1;
 }
 
+// The waveform for the page sound, page being what wave_page has to say and kind one of wave.h's. Each number is a change on the MPC: read until
+// it has drawn that, and then leave its screen alone. Returns 0 if its page is not on the screen.
+static int read_waveform(unsigned number, int page, int kind) {
+    static uint32_t rows[WAVE_MPC_H * WAVE_MPC_W];
+    static struct wave last, now;
+    static unsigned reading;
+    static int done, shown;
+    static double since, looked;
+    double start = now_ms();
+    if (number != reading) {
+        reading = number;
+        since = start;
+        done = shown = 0;
+    }
+    if (done && (shown || start - looked < WAVE_AGAIN_MS)) {
+        sleep_ms(WAVE_IDLE_MS);
+        return shown;
+    }
+    looked = start;
+    int seen = 0;
+    looking = 1;
+    for (int way = 0; way < (upright ? 1 : 2) * buffer_count && seen != page; way++) {
+        struct picture p = {buffers[way % buffer_count].map, way >= buffer_count, 0};
+        if ((seen = wave_page(&p)) != page) continue;
+        upright = !p.turned;
+        wave_copy(&p, rows);
+    }
+    looking = 0;
+    if (seen == page) {
+        wave_read(rows, kind, &now);
+        now.head = -1;                       // showing where it plays would take reading all the time
+        int same = shown && memcmp(&now, &last, sizeof now) == 0;
+        last = now;
+        if (!same) display_wave(number, &now);
+        done = start - since >= (same ? WAVE_SETTLE_MS : WAVE_END_MS);
+        shown = 1;
+    } else if (!done && start - since > MISSING_MS) {
+        display_wave(number, NULL);
+        done = 1;
+        shown = 0;
+    }
+    sleep_ms(WAVE_MS - (now_ms() - start) > REST_MS ? WAVE_MS - (now_ms() - start) : REST_MS);
+    return seen == page;
+}
+
 // What the next of the S61's tracks has on the MPC's timeline. Returns 0 if the picture does not show it.
 static int read_parts(const struct mixer_view *view) {
     static struct mixer_view last_view;
@@ -403,6 +475,40 @@ static int read_parts(const struct mixer_view *view) {
     return 1;
 }
 
+#ifndef EFFECTS_FOLDER
+#define EFFECTS_FOLDER "/tmp/s61fx"          /* as in effects.c, which makes it */
+#endif
+
+// One look at the sequences or the song. Returns 0 if the MPC shows neither, and how long the next look can wait.
+static int read_sequences(int number, int first, double *wait) {
+    static struct sequence_view view;
+    static int last_number;
+    struct picture p = {NULL, 0, 0};
+    int shown = 0;
+    if (first) view.screen = -1;             // the script knows nothing yet
+    if (number != last_number) {
+        sequences_forget();
+        display_forget_names();
+    }
+    last_number = number;
+    looking = 1;
+    for (int way = 0; way < (upright ? 1 : 2) * buffer_count && !shown; way++) {
+        p = (struct picture){buffers[way % buffer_count].map, way >= buffer_count, 0};
+        shown = sequences_shown(&p);
+        if (shown) upright = !p.turned;
+    }
+    int result = buffer_count > 0 ? sequences_look(&p, &view) : 0;
+    looking = 0;
+    struct name_picture name;
+    for (int which; display_names_free() > 0 && (which = sequences_name(&name)) >= 0; ) display_name(which, &name);
+    if (result & SEQ_CHANGED) {
+        if (sequences_write(EFFECTS_FOLDER "/sequences.lua", &view)) effects_say(EFFECTS_SEQUENCES);
+        else view.screen = -1;               // try again
+    }
+    *wait = result & (SEQ_CHANGED | SEQ_AGAIN) ? SEQUENCES_AGAIN_MS : SEQUENCES_MS;
+    return shown;
+}
+
 static void *run_levels(void *unused) {
     (void)unused;
     // Stay out of the way of the audio: low priority, and off the cores the MPC keeps for it.
@@ -428,12 +534,15 @@ static void *run_levels(void *unused) {
     for (;;) {
         struct mixer_view view;
         double start = now_ms();
-        if (strips_wanted) {
-            look_for_strips();
-            strips_wanted = 0;
+        if (question) {
+            look_for_answer();
+            question = NO_QUESTION;
         }
         unsigned number = display_window();
-        if (!number && !display_mixer(&view)) {
+        static int read_before;
+        int sequences = number ? -1 : display_sequences();
+        if (sequences < 0) read_before = 0;
+        if (!number && sequences < 0 && !display_mixer(&view)) {
             return_buffers();
             found = 0;
             borrowed = -BORROW_MS;
@@ -455,10 +564,22 @@ static void *run_levels(void *unused) {
             borrowed = checked = start;
         }
         if (number) {
+            int layer, kind = display_wave_wanted(&layer);
+            if (kind) {
+                found = read_waveform(number, kind == WAVE_OSCILLATOR ? layer + 8 : layer, kind);
+                continue;
+            }
             double wait = window_picture.turned ? COPY_TURNED_MS : COPY_MS;
             found = copy_window(number, &wait);
             double left = wait - (now_ms() - start);
             sleep_ms(left > REST_MS ? left : REST_MS);
+            continue;
+        }
+        if (sequences >= 0) {
+            double wait;
+            found = read_sequences(sequences, !read_before, &wait);
+            read_before = 1;
+            sleep_ms(wait - (now_ms() - start));
             continue;
         }
         if (strcmp(view.source, "arrange") == 0) {

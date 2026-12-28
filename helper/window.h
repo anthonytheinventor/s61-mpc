@@ -17,6 +17,7 @@
 #define WINDOW_H
 
 #include "meters.h"
+#include <stddef.h>
 #include "screens.h"
 
 #define WINDOW_TITLE_H 22                    /* the title, at the top of the left screen */
@@ -82,5 +83,8 @@ int window_look(struct picture *p, struct window *w);
 // Put what has changed into w->picture. Returns 1 if that changed.
 int window_draw(struct window *w);
 void window_taken(struct window *w);
+
+// Read pixels that lie one after another in the screen memory, in the way that is fastest there.
+void window_read(uint32_t *to, const uint32_t *from, size_t n);
 
 #endif

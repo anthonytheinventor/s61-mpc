@@ -18,7 +18,7 @@
 enum {
     S_PAGE = 0,                              /* qlinks track mixer perform clips steps popup idle setup legend
                                                 effects fxlist plugins keygroups kits types remove
-                                                tracks settings plugin arrange tools */
+                                                tracks settings plugin arrange tools letters sound sequences song */
     S_TRACK_NAME = 1,                        /* 8 * name, empty = no track */
     S_TRACK_COLOR = 9,                       /* 8 * rrggbb */
     S_TRACK_FLAGS = 17,                      /* 8 * letters: c current, m muted, s soloed, a armed,
@@ -87,11 +87,13 @@ enum {
     S_CHOICE_PICK = 234,                     /* 0-11 = the choice marked while choosing, or empty */
     S_HINT = 235,                            /* 2 * a line of explanation */
     S_METERS = 237,                          /* the MPC's page that has level meters: mixer, main or
-                                                empty */
+                                                empty; "sequences" and a number = the helper reads its
+                                                sequences, and forgets the old ones when the number changes */
     S_STATUS = 238,                          /* recording: r = Rec armed, R = recording, o and O = the same for
                                                 Overdub; w = automation is written; t = Timing Correct
-                                                is off; "-" for each that is not so; then the MPC's
-                                                screen, in capitals, or nothing */
+                                                is off; c = Rec goes into a clip; "-" for each
+                                                that is not so; then the MPC's screen, in capitals,
+                                                or nothing */
     S_MESSAGE = 239,                         /* what a button just did, for two seconds */
     S_LEGEND = 240,                          /* 36 * "BUTTON|what it does with Shift", 4 columns of 9 */
     S_KNOB_ROW = 276,                        /* what the knobs move on the Mixer page: 0 = volume, 1 = pan,
@@ -134,7 +136,8 @@ enum {
                                                 1 = type, 2 = preset, keygroup or kit. Timing Correct: 0 = division,
                                                 1 = triplet, 2 = on or off, 3 = swing, 4 = strength */
     S_WINDOW = 377,                          /* popup: the MPC's window to show a copy of, empty = none. The page
-                                                plugin has a copy as well, of the MPC's plugin page */
+                                                plugin has a copy as well, of the MPC's plugin page, and
+                                                sound has a waveform */
     S_COPY = 378,                            /* 1 = there is a copy, 0 = there cannot be one, empty = not
                                                 known yet. The helper sets this itself, see levels.c */
     S_POINTER = 379,                         /* plugin: "x y" on the MPC, where a push touches it, empty = the
@@ -176,8 +179,43 @@ enum {
     S_SONG_PARTS = 425,                      /* 8 * what a track has on the timeline: 40 hex digits, one bit
                                                 for each 6 pixels, empty = not known. The helper sets
                                                 these itself, see levels.c */
-    SLOT_COUNT = 433
+    // The page sound, for a pad of a drum track, has S_BUTTON, S_TAB, S_PAD and the knobs as settings. S_POPUP is the pad and
+    // what it plays: "A01  Kick". S_TITLE the pages of the tab, "2 |AMP|FILTER|PITCH" with the one shown in front. S_HINT
+    // what knobs 5-8 belong to, and after it the 8 layers, - = empty, with the number of the one worked on behind them.
+    // S_SHAPE what is on the left: an envelope, wave, list, or empty for the other eight settings. slots = eight
+    // fields on both screens, each above its knob, with S_HINT over them.
+    // S_CHOICE are the 6 fields on the right or the 7 lines of the list, with S_CHOICE_PICK and S_CHOICE_NOW, and
+    // S_OPTION what stands above the waveform on the left and on the right, what stands in its place, and
+    // "first total" of a list that is longer. S_WINDOW asks for the waveform of a layer: "mono 5 1" or "stereo 5 1"
+    // for layer 1, "wave 5 1" if that is not known, or, of an oscillator, "curve 5 1". Another number before that has it read again, and an empty text takes it away.
+    // Pad Loop adds where the loop begins, from 0 = at the start to 1000 = at the end: "mono 5 1 250".
+    // The pages sequences and song. A name comes from the MPC's screen by itself, see screens_name.
+    S_SEQ_CARD = 433,                        /* 8 * "number letters bars tempo" of a sequence, bars and tempo -
+                                                = not known. Letters: u used, c the current one, f the encoder
+                                                is on it, p plays, r records, n comes next. On the page song
+                                                they are what F1-F8 add. Empty = there is none */
+    S_SEQ_OTHER = 441,                       /* 8 * the same without bars and tempo: the other half of the bank */
+    S_SEQ_STEP = 449,                        /* 16 * "step sequence repeats letters pass": letters f and p as
+                                                above, - = none, e = the end of the song. repeats 0 = HOLD */
+    S_SEQ_SAY = 465,                         /* 4 * a line: 2 under the sequences, a leading * is a red dot; on
+                                                song the name and the length, and then what is in place of the steps */
+    S_SEQ_PROGRESS = 469,                    /* 0-1000 through the sequence that plays, or the step */
+    S_SEQ_AWAY = 470,                        /* 1 = the MPC shows another screen */
+    SLOT_COUNT = 471
 };
+
+// A name that the helper took off the MPC's screen, as a picture: no script can read it. In a text, the byte 1 and two
+// characters, '0' + which / 64 and '0' + which % 64, stand for it. which: a sequence, from 0, or SONG_NAME.
+#define SONG_NAME 128
+#define NAMES 129
+#define NAME_W 296
+#define NAME_H 22
+#define NAME_BASE 16                         /* its letters stand on this row */
+#define NAME_FROM_W 480                      /* the widest text on the MPC that it is made of */
+struct name_picture { int w; unsigned char ink[NAME_H][NAME_W / 2]; };       /* 0-15 each. w 0 = no name */
+int screens_name(int which, const struct name_picture *name);     /* 1 = the page has to be drawn */
+void screens_forget_names(void);
+
 #define ROLL_ALL 30                          /* S_ROLL_VIEW to the last S_ROLL_ITEM */
 #define SLOT_SIZE 48
 #define METER_H 96                           /* the height of the faders and meters */
@@ -188,6 +226,10 @@ int screens_set(unsigned slot, const char *text, unsigned length);
 // The copy of the MPC's window that the page popup shows: its rows from `from` to before `to`, 0xRRGGBB.
 // Rows from WINDOW_ROWS on belong above the others, in place of the captions of F1-F6.
 void screens_window(int from, int to, uint32_t picture[SCREEN_H][CANVAS_W]);
+
+// The waveform that the page sound shows, or NULL.
+struct wave;
+void screens_wave(const struct wave *wave);
 
 // Draw everything again the next time.
 void screens_redraw_all(void);
