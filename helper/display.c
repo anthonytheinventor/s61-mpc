@@ -6,6 +6,7 @@
 
 #define _GNU_SOURCE
 #include "display.h"
+#include "meters.h"
 #include "screens.h"
 
 #include <dirent.h>
@@ -43,6 +44,12 @@ static unsigned connection;                  /* counts connections */
 
 static char texts[SLOT_COUNT][SLOT_SIZE];    /* the newest texts, and which are not drawn yet */
 static unsigned char fresh[SLOT_COUNT];
+
+static uint32_t copy[SCREEN_H][CANVAS_W]; /* of the MPC's window, and its rows that are not drawn yet */
+static int copy_from = SCREEN_H, copy_to;
+static pthread_mutex_t copy_lock = PTHREAD_MUTEX_INITIALIZER;     /* for these three. Never wait for `lock` with it */
+static unsigned copy_number = 1;             /* counts the windows, or the times one was asked for */
+static int copies;                           /* there is somebody who makes them */
 
 static uint16_t picture[SCREEN_H][CANVAS_W], shown[SCREEN_H][CANVAS_W];
 static int have_shown[2];                    /* shown holds what this screen displays */
@@ -174,6 +181,11 @@ static void *run_screens(void *unused) {
         memcpy(is_new, fresh, sizeof fresh);
         memset(fresh, 0, sizeof fresh);
         pthread_mutex_unlock(&lock);
+        pthread_mutex_lock(&copy_lock);
+        screens_window(copy_from, copy_to, copy);
+        copy_from = SCREEN_H;
+        copy_to = 0;
+        pthread_mutex_unlock(&copy_lock);
 
         double start = now_ms();
         for (unsigned slot = 0; slot < SLOT_COUNT; slot++)
@@ -226,23 +238,34 @@ static int set_text(unsigned slot, const char *text, unsigned length) {
 // With the lock held.
 static void forget_levels(void) {
     for (unsigned i = S_LEVEL; i <= S_OUT_LEVEL; i++) set_text(i, "", 0);
+    for (unsigned i = 0; i < 8; i++) set_text(S_SONG_PARTS + i, "", 0);
+}
+
+// With the lock held. Another window: nothing is known about its copy yet.
+static void forget_copy(void) {
+    set_text(S_COPY, "0", copies ? 0 : 1);
+    if (++copy_number == 0) copy_number = 1;
 }
 
 void display_set(unsigned slot, const char *text, unsigned length) {
-    // The levels do not come from the script.
-    if (slot >= SLOT_COUNT || (slot >= S_LEVEL && slot <= S_OUT_LEVEL)) return;
+    // The levels, the copy and the parts of the song do not come from the script.
+    if (slot >= SLOT_COUNT || (slot >= S_LEVEL && slot <= S_OUT_LEVEL) || slot == S_COPY || slot >= S_SONG_PARTS) return;
     if (length >= SLOT_SIZE) length = SLOT_SIZE - 1;
     pthread_mutex_lock(&lock);
     // Levels that belong to other tracks go away at once.
-    if (set_text(slot, text, length) && (slot == S_PAGE || slot == S_FIRST_TRACK || slot == S_METERS))
-        forget_levels();
+    if (set_text(slot, text, length)) {
+        if (slot == S_PAGE || slot == S_FIRST_TRACK || slot == S_METERS) forget_levels();
+        if (slot == S_WINDOW) forget_copy();
+    }
     pthread_mutex_unlock(&lock);
 }
 
 // With the lock held.
 static int look_at_mixer(struct mixer_view *view) {
     memset(view, 0, sizeof *view);
-    int with_meters = strcmp(texts[S_PAGE], "mixer") == 0 || strcmp(texts[S_PAGE], "track") == 0;
+    int with_meters = strcmp(texts[S_PAGE], "mixer") == 0 || strcmp(texts[S_PAGE], "track") == 0 ||
+                      strcmp(texts[S_PAGE], "clips") == 0;
+    if (strcmp(texts[S_METERS], "arrange") == 0) with_meters = strcmp(texts[S_PAGE], "arrange") == 0;
     if (!connected || gave_up || !with_meters || !texts[S_METERS][0]) return 0;
     snprintf(view->source, sizeof view->source, "%.7s", texts[S_METERS]);
     view->first = atoi(texts[S_FIRST_TRACK]);
@@ -250,7 +273,9 @@ static int look_at_mixer(struct mixer_view *view) {
     for (int i = 0; i < 8; i++) {
         view->track[i].used = texts[S_TRACK_NAME + i][0] != 0;
         view->track[i].color = (unsigned)strtoul(texts[S_TRACK_COLOR + i], NULL, 16);
-        if (view->track[i].used && strchr(texts[S_TRACK_FLAGS + i], 'c')) view->current = i;
+        const char *flags = texts[S_TRACK_FLAGS + i];
+        view->track[i].place = view->first > 0 ? meters_place('T', view->first + i) : meters_place(flags[0], flags[0] ? atoi(flags + 1) : 0);
+        if (view->track[i].used && strchr(flags, 'c')) view->current = i;
     }
     return 1;
 }
@@ -275,6 +300,62 @@ void display_levels(const struct mixer_view *view, const int levels[9][2]) {
     pthread_mutex_unlock(&lock);
 }
 
+// With the lock held.
+static unsigned window_wanted(void) {
+    int shown = strcmp(texts[S_PAGE], "popup") == 0 || strcmp(texts[S_PAGE], "plugin") == 0;
+    return connected && !gave_up && texts[S_WINDOW][0] && shown ? copy_number : 0;
+}
+
+unsigned display_window(void) {
+    pthread_mutex_lock(&lock);
+    unsigned wanted = window_wanted();
+    pthread_mutex_unlock(&lock);
+    return wanted;
+}
+
+int display_plugin(int pointer[2]) {
+    pthread_mutex_lock(&lock);
+    int plugin = strcmp(texts[S_PAGE], "plugin") != 0 ? 0 : texts[S_FOCUS][0] ? 2 : 1;
+    if (!plugin || sscanf(texts[S_POINTER], "%d %d", &pointer[0], &pointer[1]) != 2) pointer[0] = pointer[1] = -1;
+    pthread_mutex_unlock(&lock);
+    return plugin;
+}
+
+void display_copy(unsigned number, int from, int to, uint32_t new_picture[SCREEN_H][CANVAS_W]) {
+    if (!number || number != display_window()) return;
+    if (new_picture && from < to) {              // the thread that sends the MIDI must not wait for this
+        pthread_mutex_lock(&copy_lock);
+        memcpy(copy[from], new_picture[from], (size_t)(to - from) * sizeof copy[0]);
+        if (from < copy_from) copy_from = from;
+        if (to > copy_to) copy_to = to;
+        pthread_mutex_unlock(&copy_lock);
+    }
+    pthread_mutex_lock(&lock);
+    if (number == window_wanted()) {
+        if (new_picture && from < to) {
+            waiting = 1;
+            pthread_cond_broadcast(&changed);
+        }
+        set_text(S_COPY, new_picture ? "1" : "0", 1);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+void display_copies(int possible) {
+    pthread_mutex_lock(&lock);
+    copies = possible;
+    forget_copy();
+    pthread_mutex_unlock(&lock);
+}
+
+void display_parts(const struct mixer_view *view, int track, const char *digits) {
+    struct mixer_view now;
+    pthread_mutex_lock(&lock);
+    if (look_at_mixer(&now) && memcmp(&now, view, sizeof now) == 0)
+        set_text(S_SONG_PARTS + (unsigned)track, digits, (unsigned)strlen(digits));
+    pthread_mutex_unlock(&lock);
+}
+
 void display_connect(void) {
     pthread_mutex_lock(&lock);
     if (!connected) {
@@ -282,6 +363,7 @@ void display_connect(void) {
         connection++;
         gave_up = 0;
         forget_levels();                     // they are from before
+        forget_copy();
         waiting = 1;
         pthread_cond_broadcast(&changed);
     }

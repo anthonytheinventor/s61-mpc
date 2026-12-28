@@ -95,18 +95,29 @@ static int expect(const char *name, int ok) {
 static void random_text(int slot) {
     static const char *const samples[] = {"", "Écho: Mute on", "Å: Solo", "0", "1", "2", "5", "7", "128.00", "1 2 03", "12 4 95", "cmsaq", "c", "500", "b250",
         "1000", "-50", "50", "On", "A name that is much too long for its place", "ff0000", "00aaff", "\xE9t\xE9", "9", "1/16T", "Audio",
-        "40 96", "96 1", "r00aaffClip", "pff0000Beat", "q5200ffStabs", "off4400Take", "ff00ff 3 Rhodes", "-999999", "x"};
+        "40 96", "96 1", "e808080", "E00aaff", "w00aaff", "Xff0000", "P00ff00Bass", "r00aaffClip", "pff0000Beat", "q5200ffStabs", "off4400Take", "ff00ff 3 Rhodes", "-999999", "x"};
     static const char *const words[] = {"IN", "AUTO", "OFF", "RECORD ARM", "Monitor", "Always on: you hear what you play or sing."};
     static const char *const states[] = {"---", "R--", "ow-", "--t", "rwtGRID VIEW", "Owt", "-w-BROWSER", "", "R"};
     static const char *const rows[] = {"0", "1", "2", "3", "4", "5", "6", ""}, *const sends[] = {"", "0 -INF dB", "501 -6.00dB", "1000 0.00dB", "9999 x"};
     static const char *const lists[] = {"", "0", "1", "2", "3", "7", "-1", "presets", "rack", "folder", "none", "AIR Non-Lin Reverb", "44 PRESETS", "10 60"};
+    static const char *const shapes[] = {"", "s 0 20 10 40 50 30 37 37 37 3", "a 0 0 0 100 0 0 89 66 0 -1", "e 0 10 0 5 0 0 50 50 50 1",
+        "s 999 -5 100 100 1000 100 0 100 999 9", "points 0 3", "choose 151 156", "choose 9999 7", "x"};
     static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
-    if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
+    static const char *const songs[] = {"", "1 16 16", "1 32 8", "33 64 200", "1 9999 3", "5 1 9", "0 480", "120 121", "-5 2000", "959", "-3", "5000", "0", "aLead", "cBeat 1", "qBeat 2", "-",
+        "ffff0000ffff0000ffff0000ffff0000ffff0000", "8000000000000000000000000000000000000001", "xyz"};
+    static const char *const views[] = {"48 13 4 2 1 896 0", "0 16 4 1 3 448 1", "0 1 3 4 1 896 2", "30 43 4 8 1 100 0", "-9 999 0 99 1 9999 0", ""};
+    static const char *const rolls[] = {"", "000>0B17000@0@o", "100>5O0000>00", "0000_1000001", "zz~~~~~~", "300", "448 56", "12"};
+    if (within(slot, S_ROLL_VIEW, ROLL_ALL) && rand() % 4)
+        set(slot, slot == S_ROLL_VIEW ? views[(size_t)rand() % (sizeof views / sizeof views[0])] : rolls[(size_t)rand() % (sizeof rolls / sizeof rolls[0])]);
+    else if (slot == S_STATUS && rand() % 4) set(slot, states[(size_t)rand() % (sizeof states / sizeof states[0])]);
     else if (slot == S_POSITION) set(slot, positions[(size_t)rand() % (sizeof positions / sizeof positions[0])]);
     else if (within(slot, S_LEGEND, 36) && rand() % 4) set(slot, rand() % 2 ? "QUANTIZE|Timing Correct" : "|");
     else if (slot == S_KNOB_ROW) set(slot, rows[rand() % 8]);
+    else if (slot == S_SHAPE) set(slot, shapes[(size_t)rand() % (sizeof shapes / sizeof shapes[0])]);
+    else if (within(slot, S_CHOICE, 5) && rand() % 2) set(slot, "32|-100|Pad XY Center Dist|Layer 1 Osc Start Phase");
     else if (within(slot, S_SEND, 4 * COLUMNS)) set(slot, sends[rand() % 5]);
     else if (slot == S_FIRST_TRACK && rand() % 2) set(slot, rand() % 2 ? "0" : "9");
+    else if (slot >= S_SONG_SOURCE && rand() % 5) set(slot, songs[(size_t)rand() % (sizeof songs / sizeof songs[0])]);
     else if (slot >= S_FX_NAME && rand() % 2) set(slot, lists[(size_t)rand() % (sizeof lists / sizeof lists[0])]);
     else if (slot >= S_MONITOR && rand() % 2) set(slot, words[(size_t)rand() % (sizeof words / sizeof words[0])]);
     else set(slot, samples[(size_t)rand() % (sizeof samples / sizeof samples[0])]);
@@ -210,6 +221,43 @@ int main(int argc, char **argv) {
     good = good && update();
     bad += expect("returns have no solo button", good && solo_before && picture[65][48] == to_565(PAGE));
 
+    // The ways on from the Mixer page: PLUG-IN and SHIFT + MIXER, and MAIN on the main output.
+    static const struct { const char *page, *type, *status, *flags; int plug_in, other; } onward[] = {
+        {"mixer", "Audio", "---", "1c", 1, 1}, {"mixer", "MIDI", "---", "1c", 0, 1}, {"mixer", "Output", "---TRACK MIXER", "O1c", 1, 1},
+        {"effects", "Output", "---TRACK MIXER", "", 0, 1}, {"effects", "Output", "---", "", 0, 0}, {"track", "Audio", "---TRACK MIXER", "", 0, 0},
+    };
+    int shown_ways = 1, main_told = 1;
+    static uint16_t again[SCREEN_H][CANVAS_W];
+    for (size_t k = 0; k < 2 * sizeof onward / sizeof onward[0]; k++) {
+        size_t c = k % (sizeof onward / sizeof onward[0]);
+        int finger = k >= sizeof onward / sizeof onward[0], y = finger ? KNOB_Y + 47 : strcmp(onward[c].page, "effects") == 0 ? 45 : 37, keys = 0;
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        set(S_PAGE, onward[c].page);
+        set(S_ENCODER, "1");
+        set(S_TOUCH, finger ? "1" : "");
+        set(S_TRACK_NAME + 4, "Strip");
+        screens_draw(picture);
+        set(S_TYPE, onward[c].type);
+        set(S_STATUS, onward[c].status);
+        set(S_FIRST_TRACK, onward[c].flags[0] == 'O' ? "0" : "1");
+        set(S_TRACK_FLAGS + 4, onward[c].flags);
+        screens_draw(picture);
+        screens_redraw_all();
+        screens_draw(again);
+        for (int x = 486, run = 0; x < 954; x++) {       // the faces of the keys, one row above their letters
+            run = picture[y][x] == to_565(FOCUS) ? run + 1 : 0;
+            keys += run == 20;
+        }
+        int masters = onward[c].flags[0] == 'O';
+        shown_ways = shown_ways && memcmp(again, picture, sizeof again) == 0 && (keys > 0) == (onward[c].plug_in || onward[c].other) &&
+                     (strcmp(onward[c].page, "mixer") != 0 || keys == onward[c].plug_in + 1 + (masters && !finger));
+        int letters = 0;
+        for (int px = 4 * COLUMN + 42; px < 4 * COLUMN + 80; px++) letters += picture[65][px] == to_565(LABEL);
+        if (strcmp(onward[c].page, "mixer") == 0) main_told = main_told && (letters > 0) == masters;
+    }
+    bad += expect("the Mixer page shows the ways to the effects, the outputs and back", shown_ways);
+    bad += expect("the main output is called MAIN", main_told);
+
     // The Track page: every knob's value shows, moving one draws only its column, and the meter is that of
     // the current track.
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
@@ -285,10 +333,38 @@ int main(int argc, char **argv) {
     }
     bad += expect("every page tells of a recording, with a message beside it", kept);
 
+    // The settings of a plugin: one of its pages is marked, or none.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "settings");
+    for (int i = 0; i < 3; i++) set(S_BUTTON + i, "PAGE");
+    int marked = 1;
+    for (int now = 0; now < 4; now++) {
+        static const char *const tabs[] = {"0", "2", "", "7"};
+        set(S_TAB, tabs[now]);
+        screens_draw(picture);
+        for (int i = 0; i < COLUMNS; i++) marked = marked && (picture[6][i * COLUMN + 60] == to_565(SELECT)) == (now < 2 && i == now * 2);
+    }
+    bad += expect("the page of a plugin that is shown is marked, and no other", marked);
+
+    // An envelope: where it starts, its highest part, and the level that it holds or ends at.
+    static const struct { const char *text; int full, held; } curves[] = {
+        {"s 0 50 0 50 50 50 50 50 50 -1", SHAPE_X + 40, SHAPE_X + 100}, {"a 0 50 0 100 0 0 50 50 50 -1", SHAPE_X + 40, 0},
+        {"e 0 0 0 50 0 0 50 50 50 -1", SHAPE_X + 300, 0},
+    };
+    int drawn = 1;
+    for (size_t i = 0; i < sizeof curves / sizeof curves[0]; i++) {
+        set(S_SHAPE, curves[i].text);
+        screens_draw(picture);
+        drawn = drawn && picture[SHAPE_Y - 1][curves[i].full] == to_565(ACCENT);
+        if (curves[i].held) drawn = drawn && picture[SHAPE_Y + SHAPE_H / 2][curves[i].held] == to_565(ACCENT);
+    }
+    bad += expect("an envelope reaches its top and holds its level", drawn && bent(370, 37) > 480 && bent(370, 37) < 520 && bent(0, 90) == 0 && bent(1000, 5) == 1000);
+
     // The encoder: a white frame where it is, none while it works the MPC, and what it does under a finger.
     static const struct { const char *page; int x, y; } frames[] = {
         {"mixer", 2 * COLUMN + 60, STRIP_Y - 1}, {"track", 100, 38}, {"effects", FX_W + 60, TRACK_Y}, {"clips", 700, BODY_Y + CLIP_H - 2},
-        {"steps", 50, 39}, {"setup", 200, 74}, {"fxlist", 200, 72}, {"plugins", 200, 72}, {"keygroups", 200, 72}, {"popup", 400, 36},
+        {"steps", 50, 39}, {"setup", 200, 74}, {"fxlist", 200, 72}, {"plugins", 200, 72}, {"keygroups", 200, 72}, {"kits", 200, 72}, {"popup", 400, 36},
+        {"settings", 3 * COLUMN + 60, KNOB_Y + 1}, {"arrange", 500, RULER_Y - 1}, {"matrix", 200, 72},
     };
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
     set(S_TRACK_NAME + 2, "Keys");
@@ -297,9 +373,12 @@ int main(int argc, char **argv) {
     set(S_ROW, "1");
     set(S_OPTION, "Monitor");
     set(S_FX_LIST, "None");
-    int framed = 1, told = 1;
+    set(S_PAD, "3");
+    int framed = 1, told = 1, unframed = 1;
     for (size_t p = 0; p < sizeof frames / sizeof frames[0]; p++) {
-        int silent = p >= 5 && p <= 8;      // they tell it themselves
+        int silent = p >= 5 && p <= 9;      // they tell it themselves
+        set(S_CHOICE, strcmp(frames[p].page, "matrix") == 0 ? "+ Add a point" : "");
+        set(S_CHOICE_PICK, strcmp(frames[p].page, "matrix") == 0 ? "0" : "");
         set(S_PAGE, frames[p].page);
         for (int round = 0; round < 6; round++) {
             int here = round % 2, finger = round / 2 % 2;
@@ -307,11 +386,68 @@ int main(int argc, char **argv) {
             set(S_TOUCH, finger ? "1" : "");
             screens_draw(picture);
             framed = framed && (picture[frames[p].y][frames[p].x] == to_565(WHITE)) == here;
-            uint16_t line = picture[KNOB_Y + 1][940], tag = picture[KNOB_Y + 22][500];
+            uint16_t line = picture[jobs_top() + 1][940], tag = picture[jobs_top() + 22][500];
             told = told && (line == tag && line == to_565(here ? WHITE : ACCENT)) == (finger && !(here && silent));
+        }
+        // A held button has the encoder ("t"): it works the S61, but nothing on the page.
+        for (int finger = 0; finger < 2; finger++) {
+            set(S_ENCODER, "t");
+            set(S_TOUCH, finger ? "1" : "");
+            screens_draw(picture);
+            unframed = unframed && picture[frames[p].y][frames[p].x] != to_565(WHITE);
+            uint16_t line = picture[jobs_top() + 1][940], tag = picture[jobs_top() + 22][500];
+            told = told && (line == tag && line == to_565(WHITE)) == finger;
         }
     }
     bad += expect("a white frame shows where the encoder is, and only then", framed);
+    bad += expect("no frame while a held button has the encoder", unframed);
+    // A plugin track without presets to step through says where they are; other tracks have none.
+    static uint16_t plain[SCREEN_H][CANVAS_W];
+    set(S_PAGE, "track");
+    set(S_ENCODER, "");
+    set(S_TOUCH, "");
+    set(S_TYPE, "Drum");
+    set(S_KNOB_NAME, "");
+    screens_redraw_all();
+    screens_draw(plain);
+    set(S_TYPE, "Plugin");
+    set(S_KNOB_NAME, "PRESET");
+    set(S_PRESET_NUMBER, "");
+    screens_redraw_all();
+    screens_draw(picture);
+    int lines = 0, above = 0;
+    for (int y = 140; y < 180; y++)
+        for (int x = 4; x < COLUMN - 4; x++) {
+            lines += picture[y][x] != to_565(PAGE);
+            above += y < 150 && plain[y][x] != to_565(PAGE);
+        }
+    bad += expect("a plugin without a list of its own says the presets are in the list", lines > 150 && above == 0);
+    set(S_KNOB_NAME, "");
+    set(S_TYPE, "");
+    // The MPC's Tempo window shows the tempo where other windows show the position.
+    static uint16_t window[SCREEN_H][CANVAS_W];
+    set(S_PAGE, "popup");
+    set(S_POPUP, "ERASE");
+    set(S_POSITION, "");
+    set(S_TEMPO, "128.00");
+    screens_redraw_all();
+    screens_draw(window);
+    set(S_POPUP, "TEMPO");
+    screens_redraw_all();
+    screens_draw(picture);
+    set(S_TEMPO, "128.50");
+    screens_draw(picture);
+    screens_redraw_all();
+    screens_draw(plain);
+    int digits = 0, elsewhere = 0;
+    for (int y = 110; y < 170; y++)
+        for (int x = 600; x < 900; x++) {
+            digits += picture[y][x] != to_565(PANEL);
+            elsewhere += window[y][x] != to_565(PANEL);
+        }
+    bad += expect("the Tempo window shows the tempo, also after it changed", digits > 600 && elsewhere == 0 && memcmp(plain, picture, sizeof plain) == 0);
+    set(S_POPUP, "");
+    set(S_TEMPO, "");
 
     // The fields of the Track page and of the Timing Correct window: one frame, where the encoder is.
     static const struct { const char *page; int count, at[5][2]; } fields[] = {
@@ -336,10 +472,25 @@ int main(int argc, char **argv) {
     set(S_FIELD, "");
     bad += expect("one field at a time has the frame", one);
 
+    // A track that can have a kit says so, in the field that opens the list.
+    static const char *const kinds[] = {"Audio", "Drum", "Keygroup", "Plugin"};
+    int asks = 1;
+    set(S_PAGE, "track");
+    set(S_PRESET, "");
+    for (int i = 0; i < 4; i++) {
+        int letters = 0;
+        set(S_TYPE, kinds[i]);
+        screens_draw(picture);
+        for (int y = 44; y < 98; y++)
+            for (int x = 316; x < 470; x++) letters += picture[y][x] == to_565(LABEL);
+        asks = asks && (letters > 20) == (i > 0);
+    }
+    bad += expect("drum, keygroup and plugin tracks have a third field", asks);
+
     // The questions: the marked choice has the frame.
     int asked = 1;
-    for (int p = 0; p < 2; p++) {
-        set(S_PAGE, p == 0 ? "types" : "remove");
+    for (int p = 0; p < 4; p++) {
+        set(S_PAGE, p == 0 ? "types" : p == 1 ? "remove" : p == 2 ? "tracks" : "tools");
         for (int i = 0; i < 2; i++) set(S_CHOICE + i, "Choice");
         for (int now = 0; now < 2; now++) {
             set(S_CHOICE_PICK, now == 0 ? "0" : "1");
@@ -360,6 +511,62 @@ int main(int argc, char **argv) {
     }
     bad += expect("and tells of the MPC while Shift is held", told_right);
     bad += expect("under a finger the screens tell what it works", told);
+
+    // The Notes page: notes where they belong, the marked one framed, and a playhead that leaves nothing behind.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "notes");
+    set(S_ENCODER, "1");
+    set(S_ROLL_VIEW, "60 13 4 2 1 448 0");                          // C3 to C4, two bars, the clip ends after one
+    set(S_ROLL_ITEM, "000>0O" "1@0>5o");                          // C3 at 0, 14 wide; F3 at 64 + 16, marked
+    screens_draw(picture);
+    int low = ROLL_Y + 12 * 10 + 5, high = ROLL_Y + 7 * 10;
+    int right = picture[low][ROLL_X + 5] == to_565(velocity_color(127)) && picture[low][ROLL_X + 20] != picture[low][ROLL_X + 5] &&
+        picture[high][ROLL_X + 85] == to_565(WHITE) && picture[high + 5][ROLL_X + 85] == to_565(velocity_color(127));
+    static uint16_t without[SCREEN_H][CANVAS_W];
+    memcpy(without, picture, sizeof without);
+    set(S_ROLL_HEAD, "300");
+    screens_draw(picture);
+    right = right && picture[100][ROLL_X + 300] == to_565(PLAYHEAD);
+    set(S_ROLL_HEAD, "304");
+    screens_draw(picture);
+    right = right && picture[100][ROLL_X + 300] == without[100][ROLL_X + 300];
+    set(S_ROLL_HEAD, "");
+    screens_draw(picture);
+    bad += expect("notes are where they belong, and the playhead passes", right && memcmp(picture, without, sizeof without) == 0);
+
+    // The arrangement: parts, loop and playhead are where the script says, and a clip in place of the
+    // arrangement takes the encoder's frame to the way back.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "arrange");
+    set(S_TRACK_NAME, "Drums");
+    set(S_TRACK_COLOR, "00aaff");
+    set(S_SONG_VIEW, "1 16 12");
+    set(S_SONG_PARTS, "4000000000000000000000000000000000000000");
+    set(S_SONG_LOOP, "240 480");
+    set(S_LOOP, "1");
+    set(S_ENCODER, "1");
+    good = good && update();
+    int part = picture[LANES_Y + 4][8] == to_565(0x00AAFF) && picture[LANES_Y + 4][3] != to_565(0x00AAFF) && picture[LANES_Y + 4][14] != to_565(0x00AAFF);
+    bad += expect("a part of the song is where it was recorded", part);
+    bad += expect("bars after the end of the song are dark", picture[LANES_Y + 4][719] != 0 && picture[LANES_Y + 4][725] == 0);
+    bad += expect("the loop spans its bars", picture[RULER_Y + 1][241] == to_565(STEP_ON) && picture[RULER_Y + 1][478] == to_565(STEP_ON) && picture[RULER_Y + 1][482] != to_565(STEP_ON));
+    int most_head = 0, at_head = 1;
+    for (int x = 0; x < CANVAS_W; x += 7) {
+        char place[12];
+        snprintf(place, sizeof place, "%d", x);
+        set(S_SONG_HEAD, place);
+        good = good && update();
+        if (bytes_sent > most_head) most_head = bytes_sent;
+        at_head = at_head && picture[LANES_Y + 30][x] == to_565(PLAYHEAD);
+    }
+    printf("      the playhead moves: at most %d bytes\n", most_head);
+    bad += expect("the playhead runs along the song and sends little", good && at_head && most_head < 12000);
+    int around = picture[RULER_Y - 1][500] == to_565(WHITE);
+    set(S_SONG_SOURCE, "cBeat 1");
+    set(S_SONG_AWAY, "1");
+    good = good && update();
+    bad += expect("a clip that plays over the arrangement shows, with the way back", good && around && picture[RULER_Y - 1][500] != to_565(WHITE) &&
+                  picture[SONG_Y + 2][300] == to_565(WHITE) && picture[SOURCE_Y + 2][110] == to_565(QUEUE));
 
     // Meters: moving all of them sends little, so that they can run beside everything else.
     for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
@@ -390,6 +597,127 @@ int main(int argc, char **argv) {
     bad += expect("a meter reaches the top of the scale, a silent one stays at the bottom",
                   picture[FADER_BOTTOM - METER_H + 1][40] == to_565(0x00AAFF) && picture[FADER_BOTTOM - 1][60] == to_565(0x00AAFF) &&
                   picture[FADER_BOTTOM - 2][60] != to_565(0x00AAFF));
+
+    // The copy of the MPC's window. The rows that changed are drawn, and nothing over them but what counts.
+    static uint32_t copy[SCREEN_H][CANVAS_W];
+    for (int y = 0; y < WINDOW_ROWS; y++)
+        for (int x = 0; x < CANVAS_W; x++) copy[y][x] = (uint32_t)(y < 22 ? 0x101010 : (x / 9 * 40 % 256) << 16 | (y / 7 * 30 % 256) << 8 | 0x40);
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "popup");
+    set(S_BUTTON + 3, "CLOSE");
+    set(S_POPUP, "ERASE");
+    set(S_NAME, "Bass");
+    set(S_COPY, "0");
+    set(S_WINDOW, "Erase");
+    good = good && update();
+    memcpy(whole, picture, sizeof whole);
+    set(S_WINDOW, "");
+    good = good && update();
+    bad += expect("without a copy the page is as it was before there were any", memcmp(whole, picture, sizeof whole) == 0);
+    set(S_WINDOW, "Erase");
+    set(S_COPY, "");
+    good = good && update();
+    bad += expect("the title is there before the copy is", memcmp(whole, picture, sizeof whole) != 0);
+    screens_window(0, WINDOW_ROWS, copy);
+    set(S_COPY, "1");
+    good = good && update();
+    int as_copied = 1;
+    for (int y = 0; y < WINDOW_ROWS; y++)
+        for (int x = 0; x < CANVAS_W; x++) as_copied = as_copied && picture[WINDOW_Y + y][x] == to_565(copy[y][x]);
+    bad += expect("the copy fills both screens under the captions", as_copied);
+    good = good && update() && bytes_sent == 0;
+    for (int x = 100; x < 300; x++) copy[90][x] = 0xFFFFFF;
+    screens_window(88, 94, copy);
+    good = good && update();
+    bad += expect("a changed row costs little", bytes_sent > 0 && bytes_sent < 200 && picture[WINDOW_Y + 90][200] == 0xFFFF);
+    set(S_POSITION, "5 1 00");
+    good = good && update();
+    bad += expect("the song position does not disturb it", bytes_sent == 0);
+    memcpy(whole, picture, sizeof whole);
+    set(S_KNOB_NAME + 1, "PAN");
+    set(S_FOCUS, "1");
+    good = good && update();
+    int knobs_there = memcmp(whole, picture, sizeof whole) != 0 && memcmp(whole, picture, KNOB_Y * sizeof whole[0]) == 0;
+    set(S_FOCUS, "");
+    good = good && update();
+    bad += expect("a finger on a knob shows the knobs, and then the copy is back", knobs_there && memcmp(whole, picture, sizeof whole) == 0);
+    set(S_STATUS, "R--");
+    good = good && update();
+    bad += expect("recording shows beside the title", memcmp(whole, picture, sizeof whole) != 0 && memcmp(whole[60], picture[60], (SCREEN_H - 60) * sizeof whole[0]) == 0);
+    set(S_STATUS, "");
+
+    // The copy of a plugin's page has rows for the places above F1-F6, too.
+    static uint32_t plugin[SCREEN_H][CANVAS_W];
+    for (int y = 0; y < SCREEN_H; y++)
+        for (int x = 0; x < CANVAS_W; x++) plugin[y][x] = (uint32_t)(x / 5 * 24 % 256) << 16 | (uint32_t)(y / 3 * 40 % 256) << 8;
+    set(S_BUTTON + 3, "TAB 4");
+    set(S_BUTTON + 7, "TOUCH");
+    set(S_WINDOW, "plugin");
+    set(S_COPY, "0");
+    set(S_PAGE, "plugin");
+    good = good && update();
+    memcpy(whole, picture, sizeof whole);
+    screens_window(0, SCREEN_H, plugin);
+    set(S_COPY, "1");
+    good = good && update();
+    as_copied = memcmp(whole, picture, sizeof whole) != 0;
+    for (int y = 0; y < SCREEN_H; y++)
+        for (int x = 0; x < (y < WINDOW_Y ? 6 * COLUMN : CANVAS_W); x++) as_copied = as_copied && picture[y][x] == to_565(plugin[y < WINDOW_Y ? WINDOW_ROWS + y : y - WINDOW_Y][x]);
+    bad += expect("a plugin's page fills both screens, its tabs above F1-F6", as_copied);
+    for (int x = 0; x < CANVAS_W; x++) plugin[WINDOW_ROWS + 20][x] = plugin[100][x] = 0xFFFFFF;
+    screens_window(WINDOW_ROWS + 18, WINDOW_ROWS + 22, plugin);
+    good = good && update();
+    bad += expect("a tab that changes is drawn alone", bytes_sent > 0 && picture[20][100] == 0xFFFF && picture[20][6 * COLUMN + 5] != 0xFFFF && picture[WINDOW_Y + 100][100] != 0xFFFF);
+    screens_window(100, WINDOW_ROWS + 22, plugin);
+    good = good && update();
+    memcpy(whole, picture, sizeof whole);
+    screens_redraw_all();
+    good = good && update();
+    bad += expect("rows of both come over at once", picture[WINDOW_Y + 100][100] == 0xFFFF && memcmp(whole, picture, sizeof whole) == 0);
+    set(S_MESSAGE, "Q-Links 9-16");
+    set(S_STATUS, "R--");
+    good = good && update();
+    told = memcmp(whole[SCREEN_H - 24], picture[SCREEN_H - 24], 24 * sizeof whole[0]) != 0 && memcmp(whole[10], picture[10], sizeof whole[0]) != 0;
+    set(S_MESSAGE, "");
+    set(S_STATUS, "");
+    good = good && update();
+    bad += expect("what a button did and recording show over it, and go away again", told && memcmp(whole, picture, sizeof whole) == 0);
+
+    {
+    // The clip page: where a take goes, what waits and what records can be told apart, and the meters.
+    for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+    set(S_PAGE, "clips");
+    set(S_ROW, "1");
+    static const char *const cells[] = {"e00aaff", "E00aaff", "w00aaff", "X00aaff", "p00aaffBass", "P00aaffBass", "", "r00aaffBass"};
+    for (int i = 0; i < COLUMNS; i++) {
+        set(S_TRACK_NAME + i, "Track");
+        set(S_CLIP + COLUMNS + i, cells[i]);
+    }
+    set(S_CLIP, "e00aaff");
+    set(S_LEVEL, "96 48");
+    good = good && update();
+    int y = BODY_Y + CLIP_H, marked = 1, letters = 0, plus[2] = {0, 0};
+    for (int i = 0; i < COLUMNS; i++) marked = marked && (picture[y + 11][i * COLUMN + 2] == to_565(WHITE)) == (i == 1 || i == 3 || i == 5);
+    bad += expect("a white edge marks the selected slot, and only that", marked);
+    bad += expect("a recording is red, a waiting slot has a red frame, a playing clip keeps its color",
+                  picture[y + 20][3 * COLUMN + 60] == to_565(ACCENT) && picture[y + 20][2 * COLUMN + 60] == to_565(ACCENT) &&
+                  picture[y + 18][2 * COLUMN + 115] != to_565(ACCENT) && picture[y + 20][4 * COLUMN + 60] == to_565(0x00AAFF));
+    for (int row = 0; row < 2; row++)
+        for (int dy = 2; dy < 20; dy++)
+            for (int x = 50; x < 72; x++) plus[row] += picture[BODY_Y + row * CLIP_H + dy][x] != to_565(PAGE);
+    bad += expect("an empty slot shows a plus in the outlined row alone", plus[0] == 0 && plus[1] > 10);
+    bad += expect("a meter runs along each track button", picture[30][118] == to_565(PLAY) && picture[32][55] == to_565(PLAY) &&
+                  picture[32][65] == to_565(BLACK) && picture[30][COLUMN + 60] == to_565(PANEL));
+    for (int i = 0; i < 2; i++) {
+        set(S_TARGET, i == 0 ? "Bass, row 2" : "");
+        good = good && update();
+        letters = 0;
+        for (int dy = 183; dy < 203; dy++)
+            for (int x = 98; x < 478; x++) letters += picture[dy][x] != to_565(HEADER);
+        good = good && (letters > 100) == (i == 0);
+    }
+    bad += expect("the page tells where a take goes", good);
+    }
 
     // Pictures that are hard to pack.
     for (int kind = 0; kind < 4; kind++) {

@@ -110,6 +110,7 @@ int main(int count, char **names) {
         printf("from track %d (%lu pixels) ", first, p.looks);
         meters_read_mixer(&p, strips);
         printf("%s:", name);
+        for (int s = 0; s < 8; ++s) printf(" %d", strips[s].place);
         for (int s = 0; s < 8; ++s) {
             if (!strips[s].used) { printf("  -"); continue; }
             for (int c = 0; c < 2; ++c) {

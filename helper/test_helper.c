@@ -11,6 +11,7 @@
 #undef waiting
 #define mix screens_mix
 #include "screens.c"
+int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) { (void)strips; return 0; }
 int levels_start(void) { return 1; }           // tested by test_levels.c
 void levels_fault(void) { _exit(42); }        // as if it had been the meters
 #include <sys/stat.h>
@@ -21,7 +22,9 @@ static char sent[8000];
 int snd_seq_event_output_direct(snd_seq_t *h, snd_seq_event_t *ev) {
     (void)h;
     char one[32];
-    if (ev->type == SND_SEQ_EVENT_CONTROLLER)
+    if (ev->source.port == 9)            // the port for Fixed Velocity
+        snprintf(one, sizeof one, "%s%d=%d ", ev->type == SND_SEQ_EVENT_NOTEON ? "play" : "end", ev->data.note.note, ev->data.note.velocity);
+    else if (ev->type == SND_SEQ_EVENT_CONTROLLER)
         snprintf(one, sizeof one, "cc%u=%d ", ev->data.control.param, ev->data.control.value);
     else
         snprintf(one, sizeof one, "%s%d ", ev->type == SND_SEQ_EVENT_NOTEON ? "+" : "-", ev->data.note.note);
@@ -261,7 +264,7 @@ static int check_keys(void) {
     report[31] = 24;
     SEND();
     bad += expect("Octave - does too", GOT_KEYS(sv[1], 12, 7));
-    KEYS(36, 3, 37, 72, 38, 127, 39, 71);
+    KEYS(36, 3, 37, 72, 38, 123, 39, 71);
     read_seq(sv[0]);
     bad += expect("values that are no color stay dark", GOT_KEYS(sv[1], 15, 71));
     queue_sysex("\xF0\x7D" "S61\x04\x07\x07\xF7", 9);
@@ -284,6 +287,75 @@ static int check_keys(void) {
     read_seq(sv[0]);
     bad += expect("tells the script a key went down, and nothing else", strcmp(sent, "cc110=60 ") == 0);
     bad += expect("the wheel and pedal are not taken for lights", nothing_left(sv[1]));
+
+    KEYS(59, 124, 60, 124, 61, 127, 62, 31);
+    read_seq(sv[0]);
+    bad += expect("blue keys, by brightness", GOT_KEYS(sv[1], 35, 44, 36, 44, 37, 47, 38, 31) && nothing_left(sv[1]));
+    queue_played(20, SND_SEQ_EVENT_NOTEON, 60, 100);
+    queue_played(20, SND_SEQ_EVENT_NOTEON, 62, 100);
+    read_seq(sv[0]);
+    bad += expect("a held blue key is violet, another color stays", GOT_KEYS(sv[1], 35, 44, 36, 55, 37, 47, 38, 31) && nothing_left(sv[1]));
+    queue_played(20, SND_SEQ_EVENT_NOTEOFF, 60, 64);
+    queue_played(20, SND_SEQ_EVENT_NOTEON, 62, 0);
+    read_seq(sv[0]);
+    bad += expect("a released key is blue again", GOT_KEYS(sv[1], 35, 44, 36, 44, 37, 47, 38, 31) && nothing_left(sv[1]));
+    #define VELOCITY(byte) queue_sysex("\xF0\x7D" "S61\x08" byte "\xF7", 8)
+    #define DOWN(note, velocity) queue_played(20, SND_SEQ_EVENT_NOTEON, note, velocity)
+    #define UP(note) queue_played(20, SND_SEQ_EVENT_NOTEOFF, note, 64)
+    #define SAYS(text) (read_seq(sv[0]), strcmp(sent, text) == 0 || (fprintf(stderr, "sent: %s\n", sent), 0))
+    memset(held, 0, sizeof held);
+    notes_port = 9;
+    sent[0] = 0;
+    DOWN(60, 50);
+    VELOCITY("\x7F");
+    bad += expect("Fixed Velocity waits while a key is down", SAYS("cc110=60 "));
+    sent[0] = 0;
+    UP(60);
+    bad += expect("and asks for the notes after its release", SAYS("cc113=127 "));
+    sent[0] = 0;
+    DOWN(61, 50);
+    VELOCITY("\x02");
+    bad += expect("a key that came first keeps its own note", SAYS("cc110=61 cc113=0 "));
+    sent[0] = 0;
+    UP(61);
+    VELOCITY("\x02");
+    bad += expect("then it asks again", SAYS("cc113=127 "));
+    sent[0] = 0;
+    DOWN(62, 1);
+    DOWN(64, 90);
+    UP(62);
+    bad += expect("every key plays at 127", SAYS("cc110=62 play62=127 cc110=64 play64=127 end62=0 "));
+    sent[0] = 0;
+    VELOCITY("\x40");
+    DOWN(65, 20);
+    bad += expect("half", SAYS("cc110=65 play65=64 "));
+    sent[0] = 0;
+    VELOCITY("\x00");
+    DOWN(66, 20);
+    UP(64);
+    UP(65);
+    UP(66);
+    bad += expect("off: held notes still end, new ones are the keyboard's own", SAYS("cc113=0 cc110=66 end64=0 end65=0 "));
+    sent[0] = 0;
+    VELOCITY("\x02");
+    bad += expect("a late answer starts nothing", SAYS("") && velocity_now == 0);
+    VELOCITY("\x7F");
+    VELOCITY("\x02");
+    DOWN(67, 20);
+    read_seq(sv[0]);
+    sent[0] = 0;
+    forget_keys();
+    bad += expect("unplugged: the note ends, the tracks get their notes back", strcmp(sent, "end67=0 cc113=0 ") == 0 && velocity_now == 0);
+    velocity_wanted = 0;
+    notes_port = -1;
+    listen_to_keys();
+    connects = 1;
+    while (recv(sv[1], scrap, sizeof scrap, MSG_DONTWAIT) > 0) { }
+    held[60] = 1;
+    KEYS(60, 124);
+    read_seq(sv[0]);
+    bad += expect("a key held before the keys turn blue is violet", GOT_KEYS(sv[1], 36, 55) && nothing_left(sv[1]));
+    held[60] = 0;
 
     COMMAND("\x02");
     read_seq(sv[0]);
@@ -491,6 +563,19 @@ static int check_screens(void) {
                   view.track[2].used && view.track[2].color == 0x00AAFF && !view.track[3].used && strcmp(view.source, "main") == 0);
     display_levels(&view, (const int (*)[2])levels);
     bad += expect("levels are shown", strcmp(texts[S_LEVEL], "10 20") == 0 && !texts[S_LEVEL + 1][0] && strcmp(texts[S_OUT_LEVEL], "5 6") == 0);
+    bad += expect("and their places in the mixer", view.track[2].place == 11);
+    display_set(S_FIRST_TRACK, "0", 1);
+    static const char *const masters[] = {"R1c", "R4", "O1", "O4m", "B1", "B8", "", "c"};
+    static const int places[] = {MASTERS + 9, MASTERS + 12, MASTERS + 13, MASTERS + 16, MASTERS + 1, MASTERS + 8, 0, 0};
+    int placed = 1;
+    for (int i = 0; i < 8; i++) display_set(S_TRACK_FLAGS + (unsigned)i, masters[i], (unsigned)strlen(masters[i]));
+    display_mixer(&other);
+    for (int i = 0; i < 8; i++) placed = placed && other.track[i].place == places[i];
+    bad += expect("returns, outputs and submixes have places of their own", placed && !texts[S_LEVEL][0]);
+    for (int i = 0; i < 8; i++) display_set(S_TRACK_FLAGS + (unsigned)i, i == 2 ? "ca" : "", i == 2 ? 2 : 0);
+    display_set(S_FIRST_TRACK, "9", 1);
+    display_mixer(&view);
+    display_levels(&view, (const int (*)[2])levels);
     display_set(S_FIRST_TRACK, "17", 2);
     bad += expect("other tracks: the old levels go away", !texts[S_LEVEL][0] && !texts[S_OUT_LEVEL][0]);
     display_levels(&view, (const int (*)[2])levels);
@@ -501,6 +586,22 @@ static int check_screens(void) {
     bad += expect("the Track page has meters too, and starts without any", display_mixer(&other) && other.current == 2 && !texts[S_LEVEL][0]);
     display_levels(&other, (const int (*)[2])levels);
     bad += expect("they are shown there", strcmp(texts[S_LEVEL], "10 20") == 0);
+    display_set(S_PAGE, "clips", 5);
+    bad += expect("so has the clip page", display_mixer(&other) && !texts[S_LEVEL][0]);
+    display_set(S_PAGE, "arrange", 7);
+    int none = !display_mixer(&other);
+    display_set(S_METERS, "arrange", 7);
+    display_mixer(&other);
+    display_parts(&other, 2, "0ff0");
+    bad += expect("the Arrange page gets what lies on the timeline", none && strcmp(texts[S_SONG_PARTS + 2], "0ff0") == 0);
+    display_set(S_FIRST_TRACK, "1", 1);
+    display_parts(&other, 2, "0ff0");
+    bad += expect("but not for other tracks", !texts[S_SONG_PARTS + 2][0]);
+    display_set(S_PAGE, "track", 5);
+    bad += expect("and other pages do not", !display_mixer(&other));
+    display_set(S_METERS, "main", 4);
+    display_mixer(&other);
+    display_levels(&other, (const int (*)[2])levels);
     display_set(S_METERS, "", 0);
     bad += expect("the MPC shows another page: no meters", !texts[S_LEVEL][0] && !display_mixer(&other));
     set_text(S_LEVEL, "9 9", 3);
@@ -512,11 +613,44 @@ static int check_screens(void) {
     int reached = 1;
     for (unsigned slot = 1; slot < SLOT_COUNT + 9; slot++) {
         display_set(slot, "7", 1);
-        if (slot < SLOT_COUNT) reached = reached && (strcmp(texts[slot], "7") == 0) == (slot < S_LEVEL || slot > S_OUT_LEVEL);
+        if (slot < SLOT_COUNT) reached = reached && (strcmp(texts[slot], "7") == 0) == ((slot < S_LEVEL || slot > S_OUT_LEVEL) && slot != S_COPY && slot < S_SONG_PARTS);
         if (slot != S_PAGE && slot != S_METERS) display_set(slot, "", 0);
     }
     display_set(S_METERS, "", 0);
     bad += expect("every other text reaches the screens", reached);
+    // The copy of the MPC's window.
+    static uint32_t lines[SCREEN_H][CANVAS_W];
+    display_set(S_WINDOW, "Erase", 5);
+    bad += expect("nobody makes copies: the page shows its own", strcmp(texts[S_COPY], "0") == 0 && !display_window());
+    display_copies(1);
+    bad += expect("no copy on another page", !display_window());
+    display_set(S_PAGE, "popup", 5);
+    unsigned number = display_window();
+    bad += expect("somebody does: a copy is wanted", number && !texts[S_COPY][0]);
+    for (int x = 0; x < CANVAS_W; x++) lines[100][x] = 0xFFFFFF;
+    display_copy(number, 0, WINDOW_ROWS, lines);
+    usleep(120000);
+    bad += expect("it reaches the screens", strcmp(texts[S_COPY], "1") == 0 && shown[WINDOW_Y + 100][5] == 0xFFFF && shown[WINDOW_Y + 100][900] == 0xFFFF);
+    memset(lines, 0, sizeof lines);
+    display_copy(number, 99, 102, lines);
+    usleep(120000);
+    bad += expect("and so does a change", shown[WINDOW_Y + 100][5] == 0);
+    display_copy(number, 0, 0, NULL);
+    bad += expect("it can go away again", strcmp(texts[S_COPY], "0") == 0);
+    display_set(S_WINDOW, "", 0);
+    display_set(S_WINDOW, "Erase", 5);
+    unsigned next = display_window();
+    display_copy(number, 0, WINDOW_ROWS, lines);
+    bad += expect("a window that is opened again gets a new copy, and none from before", next && next != number && !texts[S_COPY][0]);
+    display_disconnect();
+    display_connect();
+    number = next;
+    next = display_window();
+    bad += expect("plugged in again: a new copy", next && next != number && !texts[S_COPY][0]);
+    display_copies(0);
+    bad += expect("if the meters end, so do the copies", strcmp(texts[S_COPY], "0") == 0);
+    display_set(S_WINDOW, "", 0);
+    display_set(S_PAGE, "mixer", 5);
     unlink("/tmp/s61fx/now.xfx");
     int started = effects_start(), answer = 0;
     queue_sysex("\xF0\x7D" "S61\x07N@@\xF7", 10);

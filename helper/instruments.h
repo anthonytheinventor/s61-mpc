@@ -1,18 +1,22 @@
-// The lists of instruments, for a plugin track, and of keygroups, for a keygroup track. See instruments.c.
+// The lists of instruments, for a plugin track, of keygroups, for a keygroup track, and of kits, for a drum
+// track. See instruments.c.
 
 #ifndef INSTRUMENTS_H
 #define INSTRUMENTS_H
 
 // A command from the script, passed on by effects.c, whose thread runs all of this:
-//   I k      open the list: 0 = instruments, 1 = keygroups
+//   I k      open the list: 0 = instruments, 1 = keygroups, 2 = drum kits
 //   P n      take the marked line. path.lua also returns n, so that the script knows a late answer
 //   Y n      write an empty track file of a type, TYPE.xpm in the folder: 0 = Drum, 1 = Keygroup, 2 = Plugin,
 //            3 = MIDI, 4 = CV, 5 = Audio. Loading it changes the type of the current track
+//   J        write projects.lua: a table with the newest projects as { name, path, when, drive, path that is
+//            free for a new version }. now: the one that is open, if known. unsaved: true if it has no file yet
 //   T n, F n, R, L, C   as in the list of effects, see effects.h
 // Returns an answer, or 0.
 int instruments_command(char command, int value);
 int instruments_open(void);                  /* the commands are for this list now */
 void instruments_show(void);
+void projects_start(void);                   /* once, before the MPC opens a project */
 int instruments_work(void);                  /* look at the drives for a moment; 0 = nothing left to do */
 
 // Answers for the script, sent as CC 112 like those in effects.h.
@@ -24,7 +28,9 @@ enum {
     INSTRUMENTS_EFFECTS = 68,                /* E: the track has effects of its own */
     INSTRUMENTS_NO_EFFECTS = 69,
     INSTRUMENTS_WRITTEN = 70,                /* Y's file is there */
-    INSTRUMENTS_TAB = 72                     /* + the tab that the list shows, 0-2 */
+    INSTRUMENTS_TAB = 72,                    /* + the tab that the list shows, 0-2 */
+    PROJECTS_THERE = 88,                     /* J's file is there */
+    PROJECTS_FAILED = 89
 };
 
 #endif

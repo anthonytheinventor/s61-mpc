@@ -3,20 +3,35 @@
 #ifndef DISPLAY_H
 #define DISPLAY_H
 
+#include "screens.h"
+
 int display_start(void);                     /* once, at the start; 0 if it failed */
 void display_set(unsigned slot, const char *text, unsigned length);
 
-// What the Mixer or Track page shows, for the thread that reads the MPC's level meters.
+// What the Mixer, Track or Arrange page shows, for the thread that reads the MPC's screen.
 struct mixer_view {
-    char source[8];                          /* the MPC's page with meters: mixer or main */
+    char source[8];                          /* the MPC's page with meters: mixer or main, or arrange */
     int first;                               /* number of the first track */
     int current;                             /* 0-7 = the MPC's current track, or -1 */
-    struct { int used; unsigned color; } track[8];
+    struct { int used; unsigned color; int place; } track[8];    /* the place in the mixer, see meters.h */
 };
 int display_mixer(struct mixer_view *view);  /* 0 if the S61 shows no page with meters now */
 // Heights of the bars, 0-METER_H; -1 = no meter. 8 tracks and the main output. Dropped if the page
 // has changed since it was looked at.
 void display_levels(const struct mixer_view *view, const int levels[9][2]);
+
+// For the same thread: the number of the MPC's window that the page popup wants a copy of, or 0. Each new
+// one gets a new number.
+unsigned display_window(void);
+// Whether that window is a plugin's page: 0 = no, 1 = yes, 2 = and one of the S61's knobs is in use. The
+// pointer is on it at x and y, or x < 0.
+int display_plugin(int pointer[2]);
+// Rows `from` to before `to` of that copy have changed. picture NULL = there is none, so the page shows its
+// own. Dropped if another window is wanted by now.
+void display_copy(unsigned number, int from, int to, uint32_t picture[SCREEN_H][CANVAS_W]);
+void display_copies(int possible);           /* whether anybody makes copies; at first nobody does */
+// The same for what one of the tracks has on the timeline: 40 hex digits, see S_SONG_PARTS.
+void display_parts(const struct mixer_view *view, int track, const char *digits);
 
 void display_connect(void);                  /* the keyboard's controls are taken over */
 void display_disconnect(void);               /* before they are given back, or the keyboard is gone */

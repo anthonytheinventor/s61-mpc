@@ -4,6 +4,7 @@
 #define LEVELS_TEST
 #include "levels.c"
 #include "meters.c"
+#include "window.c"
 
 #include <signal.h>
 #include <stdarg.h>
@@ -27,6 +28,34 @@ void display_levels(const struct mixer_view *v, const int levels[9][2]) {
     if (sent[0] < lowest) lowest = sent[0];
 }
 
+// The same for the copy of the MPC's window.
+static volatile unsigned window_number;
+static volatile int copies_made, copy_missing, copy_rows, no_copies = 1;
+static uint32_t s61[COPY_ROWS][CANVAS_W];
+static volatile int plugin_page, pointer_x = -1, pointer_y;
+static int said = -1;
+void effects_say(int answer) { said = answer; }
+int display_plugin(int pointer[2]) {
+    pointer[0] = pointer_x, pointer[1] = pointer_y;
+    return plugin_page;
+}
+unsigned display_window(void) { return window_number; }
+void display_copies(int possible) { no_copies = !possible; }
+void display_copy(unsigned number, int from, int to, uint32_t picture[SCREEN_H][CANVAS_W]) {
+    if (number != window_number) return;
+    copy_missing = picture == NULL;
+    if (!picture) return;
+    memcpy(s61[from], picture[from], (size_t)(to - from) * sizeof s61[0]);
+    copy_rows = to - from;
+    copies_made++;
+}
+
+static char parts[8][LANE_CELLS / 4 + 1];
+void display_parts(const struct mixer_view *v, int track, const char *digits) {
+    (void)v;
+    snprintf(parts[track], sizeof parts[track], "%s", digits);
+}
+
 static void expect(const char *name, int ok) {
     printf("%s  %s\n", ok ? "ok  " : "FAIL", name);
     failures += !ok;
@@ -37,6 +66,7 @@ static void fill(int x, int y, int w, int h, uint32_t color) {
         for (int i = x; i < x + w; i++) page[row][i] = color;
 }
 
+static int shifted;                          // the strips stand this far to the right
 static uint32_t color_of(int track) { return 0x900000u + (uint32_t)(track * 37 % 200) * 256 + (uint32_t)(track * 91 % 256); }
 
 static void draw_number(int x, int y, int number, uint32_t ink, uint32_t behind) {
@@ -60,7 +90,7 @@ static void draw_mixer(int first, int count, int current) {
     fill(16, 739, 181, 6, 0xD31145);
     for (int t = 1; t < 5; t++) fill(16 + 213 * t, 739, 181, 6, 0x242428);
     for (int s = 0; s < 8 && s < count; s++) {
-        int x = 3 + 159 * s, track = first + s;
+        int x = 3 + 159 * s + shifted, track = first + s;
         uint32_t color = color_of(track), face = track == current ? color : 0x1E1D1E;
         fill(x, 0, 157, 736, 0x1E1D1E);
         fill(x, 0, 157, 5, color);
@@ -68,6 +98,54 @@ static void draw_mixer(int first, int count, int current) {
         fill(x + 157, 0, 2, 736, 0);
         draw_number(x + 32, NUMBER_Y, track, track == current ? 0xFFFFFF : color, face);
         fill(x + 45, BOTTOM_ROW - 100 - 3 * track, 33, 100 + 3 * track, color);
+        fill(x + 80, BOTTOM_ROW - 3, 33, 3, color);
+    }
+}
+
+// What stands before the number of a submix (B), a return (R) or an output (O).
+static void draw_icon(int s, char kind, uint32_t ink) {
+    int x = 3 + 159 * s + shifted + 11;
+    if (kind == 'O') {
+        fill(x + 6, 19, 2, 3, ink);
+        for (int k = 0; k < 3; k++) fill(x + 6 * k, 21, 2, 3, ink);
+        fill(x, 23, 14, 4, ink);
+        fill(x + 1, 29, 12, 3, ink);
+        return;
+    }
+    fill(x, 18, 14, 2, ink);
+    fill(x + 12, 20, 2, 5, ink);
+    if (kind == 'B') {
+        fill(x, 20, 2, 5, ink);
+        fill(x, 23, 14, 2, ink);
+        fill(x + 6, 25, 2, 7, ink);
+        fill(x + 3, 28, 8, 2, ink);
+    } else {
+        fill(x + 12, 25, 2, 7, ink);
+        for (int k = 0; k < 6; k++) fill(x, 24 + k, 7 - k, 1, ink);
+        fill(x + 4, 28, 3, 1, ink);
+        fill(x + 6, 30, 8, 2, ink);
+    }
+}
+
+// The masters in the order in which the mixer has them: 0-7 = submixes, 8-11 = returns, 12-27 = outputs.
+static char kind_at(int master) { return master < 8 ? 'B' : master < 12 ? 'R' : 'O'; }
+static int number_at(int master) { return master < 8 ? master + 1 : master < 12 ? master - 7 : master - 11; }
+static uint32_t master_color(int master) { return master < 8 ? 0xFF6619 : master < 12 ? 0xE4DE1E : 0xA2A9AD; }
+
+// The mixer with `tracks` tracks from `first` on and then the masters from `master` on. A master's level is
+// 60 + 9 * its place.
+static void draw_masters(int first, int tracks, int master, int current) {
+    draw_mixer(first, tracks, 0);
+    for (int s = tracks; s < 8 && master < 28; s++, master++) {
+        int x = 3 + 159 * s + shifted;
+        uint32_t color = master_color(master), face = master == current ? color : 0x1E1D1E, ink = master == current ? 0 : color;
+        fill(x, 0, 157 - (s == 7 ? shifted : 0), 736, 0x1E1D1E);
+        fill(x, 0, 157 - (s == 7 ? shifted : 0), 5, color);
+        fill(x, 7, 157 - (s == 7 ? shifted : 0), 95, face);
+        if (s < 7) fill(x + 157, 0, 2, 736, 0);
+        draw_icon(s, kind_at(master), ink);
+        draw_number(x + 32, NUMBER_Y, number_at(master), ink, face);
+        fill(x + 45, BOTTOM_ROW - 60 - 9 * master, 33, 60 + 9 * master, color);
         fill(x + 80, BOTTOM_ROW - 3, 33, 3, color);
     }
 }
@@ -82,6 +160,30 @@ static void draw_main(uint32_t color, int left, int right) {
     fill(202, 730 - right, 34, right, 0xA2A9AD);
 }
 
+// The Arrange screen with a lane of h rows for each track, and a note in cell 3 * track + 1.
+static void draw_arrange(int count, int h) {
+    fill(0, 0, 1280, 800, 0x171717);
+    fill(5, 104, 80, 1, 0xD31145);
+    fill(119, 108, 11, 630, 0);
+    for (int x = 131; x < 1272; x++) fill(x, 230, 1, 507, x % 71 == 60 ? 0x757577 : x % 71 % 9 == 0 ? 0x141414 : 0x292929);
+    for (int track = 1; track <= count; track++) {
+        int y = 230 + (track - 1) * (h + 1);
+        if (y + h > 736) break;
+        fill(0, y, 118, h, 0x242428);
+        fill(0, y, 7, h, color_of(track));
+        fill(0, y + h, 118, 1, 0);
+        fill(131 + (3 * track + 1) * 1141 / 160 + 1, y + h / 2, 5, 3, color_of(track));
+    }
+    fill(700, 230, 1, 507, 0xFFFFFF);
+    fill(0, 738, 1280, 62, 0);
+    fill(12, 748, 828, 43, 0x171717);
+}
+
+static int part_at(int track, int cell) {
+    const char *digit = parts[track] + cell / 4;
+    return strlen(parts[track]) == LANE_CELLS / 4 && strtol((char[2]){*digit, 0}, NULL, 16) >> (3 - cell % 4) & 1;
+}
+
 static void show(int first, int count) {
     memset(&view, 0, sizeof view);
     view.first = first;
@@ -89,6 +191,19 @@ static void show(int first, int count) {
     for (int i = 0; i < 8 && i < count; i++) {
         view.track[i].used = 1;
         view.track[i].color = color_of(first + i);
+        view.track[i].place = first + i;
+    }
+}
+
+// A page of the S61 with eight masters, or fewer.
+static void show_masters(const int masters[8]) {
+    memset(&view, 0, sizeof view);
+    view.current = -1;
+    for (int i = 0; i < 8; i++) {
+        if (masters[i] < 0) continue;
+        view.track[i].used = 1;
+        view.track[i].color = master_color(masters[i]);
+        view.track[i].place = meters_place(kind_at(masters[i]), number_at(masters[i]));
     }
 }
 
@@ -200,6 +315,426 @@ static void draw_plain_mixer(int first) {
     }
 }
 
+// ---- windows, drawn as the MPC draws them
+static struct window seen;
+
+static void draw_behind(void) {
+    for (int y = 0; y < 800; y++)
+        for (int x = 0; x < 1280; x++) page[y][x] = (uint32_t)((x / 7 + y / 5) % 9 + 3) * 0x010101;
+}
+static void draw_window(int left, int top, int right, int bottom) {
+    fill(left, top, right - left + 1, bottom - top + 1, EDGE);
+    fill(left + 1, top + 1, right - left - 1, bottom - top - 1, 0x242428);
+    fill(left + 1, top + 1, right - left - 1, HEADER_H, TITLE_BACK);
+    for (int i = 0; i < 9; i++) fill(left + 30 + 14 * i, top + 26, 9, 18, 0xFFFFFF);
+    fill(right - 50, top + 25, 20, 20, 0xFFFFFF);
+}
+// Something like a line of text, and a box like the one around the field with the cursor.
+static void draw_words(int x, int y, int letters, uint32_t color) {
+    for (int i = 0; i < letters; i++) fill(x + 13 * i, y, i % 5 == 4 ? 0 : 3 + i % 6, 22, color);
+}
+static void draw_box(int left, int top, int right, int bottom) {
+    fill(left + 3, top, right - left - 5, 1, CURSOR);
+    fill(left, bottom, right - left + 1, 1, CURSOR);
+    fill(left, top + 3, 1, bottom - top - 5, CURSOR);
+    fill(right, top + 3, 1, bottom - top - 5, CURSOR);
+}
+static int look_at(int turned, uint32_t (*on_its_side)[800]) {
+    struct picture p = {turned ? &on_its_side[0][0] : &page[0][0], turned, 0};
+    return window_look(&p, &seen);
+}
+// Look until all rows had their turn, as the thread does, and draw.
+static void follow(void) {
+    for (int i = 0; i < STEP; i++) look_at(0, NULL);
+    window_draw(&seen);
+}
+static int same_as_new(void) {
+    static struct window fresh;
+    struct picture p = {&page[0][0], 0, 0};
+    window_forget(&fresh);
+    window_look(&p, &fresh);
+    window_draw(&fresh);
+    return memcmp(fresh.picture, seen.picture, sizeof fresh.picture) == 0;
+}
+static int lit(int x0, int x1, uint32_t back) {
+    int n = 0;
+    for (int y = WINDOW_TITLE_H + 1; y < WINDOW_ROWS - 1; y++)
+        for (int x = x0; x < x1; x++) n += seen.picture[y][x] != back;
+    return n;
+}
+
+static void test_windows(void) {
+    static uint32_t on_its_side[1280][800];
+    draw_behind();
+    expect("no window, no copy", look_at(0, NULL) == WINDOW_NONE);
+    draw_mixer(1, 8, 0);
+    expect("the Track Mixer is not a window", look_at(0, NULL) == WINDOW_NONE);
+
+    static const int sizes[][4] = {{214, 55, 1065, 682}, {172, 244, 1107, 493}, {70, 195, 1209, 604}, {32, 5, 1247, 732}, {256, 169, 1023, 568}, {121, 9, 1158, 728}};
+    int found = 1, drawn = 1;
+    for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+        const int *s = sizes[i];
+        draw_behind();
+        draw_window(s[0], s[1], s[2], s[3]);
+        draw_words(s[0] + 40, 380, 20, 0xFFFFFF);
+        window_forget(&seen);
+        found = found && look_at(0, NULL) == WINDOW_CHANGED && seen.left == s[0] && seen.top == s[1] && seen.right == s[2] && seen.bottom == s[3];
+        drawn = drawn && window_draw(&seen) && lit(1, 479, 0x242428) > 200 && look_at(0, NULL) == WINDOW_SAME;
+    }
+    expect("windows of every size are found", found);
+    expect("and drawn", drawn);
+
+    // One line of text fits one screen. The second stays empty.
+    draw_behind();
+    draw_window(172, 244, 1107, 493);
+    draw_words(400, 380, 30, 0xFFFFFF);
+    window_forget(&seen);
+    look_at(0, NULL);
+    window_draw(&seen);
+    expect("a short message is on the left screen", lit(1, 479, 0x242428) > 1000 && lit(481, 959, 0x242428) == 0 && seen.piece[1].to_w * 1000 / seen.piece[1].w > 750);
+
+    // Many fields: the upper half left, the lower half right, not cut through a line of text.
+    draw_behind();
+    draw_window(214, 55, 1065, 682);
+    for (int row = 0; row < 7; row++) draw_words(265, 160 + 72 * row, 55, 0xC0C0C0);
+    window_forget(&seen);
+    look_at(0, NULL);
+    window_draw(&seen);
+    int cut = seen.piece[2].y, clean = 1;
+    for (int row = 0; row < 7; row++) clean = clean && (cut <= 160 + 72 * row || cut >= 182 + 72 * row);
+    expect("a full window is cut between two lines of text", seen.pieces == 3 && !seen.magnified && clean &&
+           seen.piece[1].to_w * 1000 / seen.piece[1].w > 600 && lit(481, 959, 0x242428) > 1000);
+
+    // Wide ones would get too small: all of it left, the field with the cursor right, which follows it.
+    draw_behind();
+    draw_window(90, 55, 1189, 682);
+    for (int row = 0; row < 7; row++) {
+        draw_words(130, 160 + 72 * row, 30, 0xC0C0C0);
+        draw_words(660, 160 + 72 * row, 38, 0xC0C0C0);
+    }
+    draw_box(111, 140, 600, 200);
+    window_forget(&seen);
+    look_at(0, NULL);
+    window_draw(&seen);
+    expect("a wide window shows the field with the cursor larger", seen.magnified && seen.cursor[0] == 111 && seen.cursor[1] == 140 && seen.cursor[2] == 600 &&
+           seen.cursor[3] == 200 && seen.piece[2].to_w * 1000 / seen.piece[2].w > 740);
+    struct piece first = seen.piece[2];
+    draw_words(660, 160, 38, 0xFFFFFF);
+    follow();
+    int stays = memcmp(&first, &seen.piece[2], sizeof first) == 0 && same_as_new();
+    fill(111, 140, 490, 61, 0x242428);
+    draw_box(640, 570, 1170, 640);
+    follow();
+    expect("which stays while the cursor does, and goes with it", stays && seen.piece[2].x <= 640 && seen.piece[2].x + seen.piece[2].w >= 1170 &&
+           seen.piece[2].y <= 570 && seen.piece[2].y + seen.piece[2].h >= 640);
+    expect("the old box is gone", same_as_new());
+
+    // Only changed rows are read, once each, and all changes are found.
+    srand(3);
+    int right = 1;
+    window_taken(&seen);
+    for (int round = 0; round < 60; round++) {
+        int row = rand() % 7, side = rand() % 2;
+        draw_words(side ? 660 : 130, 160 + 72 * row, 28, 0x808080 + (uint32_t)(rand() % 100) * 0x010101);
+        follow();
+        right = right && same_as_new();
+        window_taken(&seen);
+    }
+    expect("a copy that was kept up to date looks like a new one", right);
+    unsigned long before = seen.rows_read;
+    look_at(0, NULL);
+    unsigned long quiet = seen.rows_read - before;
+    draw_words(130, 304, 28, 0xFF8800);
+    before = seen.rows_read;
+    look_at(0, NULL);
+    expect("a quiet window costs a sixth of its rows, a changed line little more", quiet <= 626 / STEP + 1 && seen.rows_read - before < quiet + 40);
+    follow();
+    expect("text is drawn and sent again only where it changed", seen.new_from > 0 && seen.new_to < WINDOW_ROWS && same_as_new());
+
+    window_taken(&seen);
+    int before_bar = seen.piece[2].x;
+    fill(1179, 130, 9, 540, 0x55555A);
+    int unmoved = 1;
+    for (int i = 0; i < STEP; i++) unmoved = unmoved && look_at(0, NULL) == WINDOW_SAME;
+    expect("the scroll bar fades in without a new picture", unmoved && !window_draw(&seen) && seen.piece[2].x == before_bar);
+    fill(1179, 130, 9, 540, 0x242428);
+
+    // The MPC paints what is behind first. The old rows stay until the window is whole again.
+    static uint32_t whole[800][1280];
+    memcpy(whole, page, sizeof whole);
+    memcpy(s61, seen.picture, sizeof s61);
+    fill(60, 300, 1100, 60, 0x00AA00);
+    int torn = look_at(0, NULL) == WINDOW_TORN;
+    window_draw(&seen);
+    expect("a window that is just being drawn does not show through", torn && memcmp(s61, seen.picture, sizeof s61) == 0);
+    memcpy(page, whole, sizeof page);
+    follow();
+    expect("and is right afterwards", same_as_new());
+
+    for (int y = 0; y < 800; y++)
+        for (int x = 0; x < 1280; x++) on_its_side[1279 - x][y] = page[y][x];
+    window_forget(&seen);
+    int turned = look_at(1, on_its_side);
+    window_draw(&seen);
+    expect("a turned picture gives the same copy", turned == WINDOW_CHANGED && same_as_new());
+
+    draw_behind();
+    draw_window(172, 244, 1107, 493);
+    window_forget(&seen);
+    look_at(0, NULL);
+    draw_behind();
+    draw_window(256, 169, 1023, 568);
+    expect("another window: the old one is dropped", look_at(0, NULL) == WINDOW_NONE && look_at(0, NULL) == WINDOW_CHANGED && seen.left == 256);
+    window_draw(&seen);
+    expect("an empty window is drawn too", lit(1, 479, 0x242428) == 0);
+
+    // The windows for saving and exporting fill the screen.
+    fill(0, 0, 1280, 109, PAGE_BACK);
+    fill(0, 109, 1280, 691, 0);
+    draw_words(100, 45, 8, 0xFFFFFF);
+    for (int row = 0; row < 6; row++) draw_words(40, 160 + 90 * row, 70, 0xC0C0C0);
+    draw_words(900, 760, 10, 0xFFFFFF);
+    window_forget(&seen);
+    int page_found = look_at(0, NULL) == WINDOW_CHANGED && seen.full_screen && seen.header == 109;
+    window_draw(&seen);
+    page_found = page_found && seen.pieces == 3 && lit(1, 479, 0) > 1000 && lit(481, 959, 0) > 1000 && look_at(0, NULL) == WINDOW_SAME;
+    fill(300, 340, 50, 22, 0x00FF00);
+    follow();
+    expect("a window that fills the screen is copied too", page_found && same_as_new());
+    draw_mixer(1, 8, 0);
+    expect("and is gone when another page is there", look_at(0, NULL) == WINDOW_NONE && look_at(0, NULL) == WINDOW_NONE);
+
+    // A push on a field opens a list at the left side. Its marked line has the color of a window's edge.
+    draw_behind();
+    draw_window(90, 55, 1189, 682);
+    window_forget(&seen);
+    look_at(0, NULL);
+    draw_behind();
+    fill(0, 0, 640, 110, PAGE_BACK);
+    fill(0, 110, 640, 690, TITLE_BACK);
+    draw_words(56, 45, 4, 0xFFFFFF);
+    for (int line = 0; line < 8; line++) draw_words(56, 140 + 80 * line, 5, 0xC0C0C0);
+    fill(0, 320, 640, 80, EDGE);
+    draw_words(56, 350, 5, 0xFFFFFF);
+    int list_found = look_at(0, NULL) == WINDOW_NONE && look_at(0, NULL) == WINDOW_CHANGED && seen.full_screen == WINDOW_LIST;
+    window_draw(&seen);
+    list_found = list_found && seen.pieces == 3 && lit(1, 479, TITLE_BACK) > 500 && lit(481, 959, TITLE_BACK) > 500;
+    fill(0, 320, 640, 80, TITLE_BACK);
+    draw_words(56, 350, 5, 0xC0C0C0);
+    fill(0, 720, 640, 80, EDGE);
+    draw_words(56, 740, 5, 0xFFFFFF);
+    follow();
+    expect("the list of a field is copied, and its marked line moves", list_found && seen.full_screen == WINDOW_LIST && same_as_new());
+
+    // Or a number pad.
+    draw_behind();
+    fill(0, 0, 800, 110, PAGE_BACK);
+    fill(800, 0, 480, 800, TITLE_BACK);
+    fill(0, 110, 800, 690, 0x030303);
+    draw_words(110, 45, 4, 0xFFFFFF);
+    fill(300, 340, 90, 120, 0xFFFFFF);
+    int pad_found = look_at(0, NULL) == WINDOW_NONE && look_at(0, NULL) == WINDOW_CHANGED && seen.full_screen == WINDOW_PAD;
+    window_draw(&seen);
+    expect("the number of a number pad is copied", pad_found && lit(1, 479, 0x030303) > 1000 && lit(481, 959, 0x030303) == 0);
+    draw_mixer(1, 8, 0);
+
+    // Something behind the window keeps being painted over its edge, even on the row where it is looked for.
+    draw_behind();
+    draw_window(90, 55, 1189, 682);
+    draw_words(300, 300, 30, 0xFFFFFF);
+    int stubborn = 1;
+    for (int side = 0; side < 2; side++) {
+        memcpy(whole, page, sizeof whole);
+        fill(side ? 1172 : 60, 359, 100, 11, 0x1E1D1E);
+        window_forget(&seen);
+        stubborn = stubborn && look_at(0, NULL) == WINDOW_TORN && seen.found && seen.left == 90 && seen.top == 55 && seen.right == 1189 && seen.bottom == 682;
+        window_draw(&seen);
+        fill(300, 560, 200, 22, 0x00FF00);
+        for (int i = 0; i < 4 * STEP; i++) look_at(0, NULL);
+        stubborn = stubborn && seen.copy[570][310] == 0x00FF00 && look_at(0, NULL) == WINDOW_SAME;
+        memcpy(page, whole, sizeof page);
+        follow();
+        stubborn = stubborn && same_as_new();
+    }
+    expect("a window with a scrap over its edge is found and followed", stubborn);
+
+    // Nonsense inside must not hurt.
+    int kept = 1;
+    for (int round = 0; round < 40; round++) {
+        int left = 20 + rand() % 400, top = 2 + rand() % 250, bottom = 480 + rand() % 310;
+        draw_behind();
+        draw_window(left, top, 1279 - left, bottom);
+        for (int i = 0; i < 30; i++) {
+            int x = left + 1 + rand() % (1200 - 2 * left), y = top + 1 + rand() % (bottom - top - 30);
+            fill(x, y, 1 + rand() % (1278 - left - x), 1 + rand() % 28, i % 3 ? CURSOR : (uint32_t)rand() & 0xFFFFFF);
+        }
+        window_forget(&seen);
+        kept = kept && look_at(0, NULL) == WINDOW_CHANGED;
+        follow();
+        kept = kept && same_as_new();
+    }
+    expect("anything can be in a window", kept);
+}
+
+// ---- a plugin's page: any drawing between the header and the tabs, and a box in any color
+static void draw_page(uint32_t header) {
+    fill(0, 0, 1280, 109, header);
+    fill(0, 109, 1280, 691, 0);
+    for (int y = 110; y < 738; y++)
+        for (int x = 0; x < 1280; x++) page[y][x] = (uint32_t)((x / 90 + y / 70) * 11 % 60 + 40) * 0x010101;
+    for (int i = 0; i < 6; i++) fill(16 + 213 * i, 739, 181, 6, i ? 0x242428 : 0xD31145), draw_words(60 + 213 * i, 760, 6, 0xFFFFFF);
+}
+static void draw_ring(int left, int top, int right, int bottom, uint32_t color, int thick) {
+    fill(left, top, right - left + 1, thick, color);
+    fill(left, bottom - thick + 1, right - left + 1, thick, color);
+    fill(left + 40, bottom - thick + 1, 30, thick, color ^ 0x010001);            // something shows through
+    fill(left, top, thick, bottom - top + 1, color);
+    fill(right - thick + 1, top, thick, bottom - top + 1, color);
+}
+static int seen_at(int x, int y, const struct piece *a, uint32_t color) {
+    int px = a->to_x + (x - a->x) * a->to_w / a->w, py = a->to_y + (y - a->y) * a->to_h / a->h;
+    return px >= a->to_x && px < a->to_x + a->to_w && py >= a->to_y && py < a->to_y + a->to_h && seen.picture[py][px] == color;
+}
+static int is_marked(int left, int top, int right, int bottom) {
+    const int *c = seen.cursor;
+    return abs(c[0] - left) < 3 && abs(c[1] - top) < 3 && abs(c[2] - right) < 3 && abs(c[3] - bottom) < 3 && seen_at((left + right) / 2, top, &seen.piece[2], CURSOR);
+}
+static void test_plugin(void) {
+    memset(&seen, 0, sizeof seen);
+    seen.plugin = 1;
+    seen.pointer[0] = seen.pointer[1] = -1;
+    draw_mixer(1, 8, 0);
+    fill(1270, 0, 10, 736, 0x303030);
+    expect("other pages are no plugin's page", look_at(0, NULL) == WINDOW_NONE);
+    draw_page(0x171717);
+    draw_ring(277, 208, 377, 322, PLUGIN_CURSOR, 1);
+    int found = look_at(0, NULL) == WINDOW_CHANGED;
+    window_draw(&seen);
+    window_taken(&seen);
+    expect("a plugin's page is found, with the box of the MPC's own plugins", found && seen.pieces == 3 && is_marked(277, 208, 377, 322));
+    expect("the page fills the left screen, and the tabs go above F1-F6", seen.picture[0][0] && seen.picture[WINDOW_ROWS - 1][SCREEN_W - 1] &&
+           seen.picture[WINDOW_ROWS + 1][60] != 0 && seen.picture[WINDOW_ROWS + 1][700] == seen.picture[WINDOW_ROWS + 1][180]);
+    // On its side, in memory of just that size, so that a look beyond it is noticed.
+    static uint32_t upright_copy[SCREEN_H][CANVAS_W];
+    memcpy(upright_copy, seen.picture, sizeof upright_copy);
+    uint32_t (*on_its_side)[800] = malloc(1280 * sizeof *on_its_side);
+    for (int y = 0; y < 800; y++)
+        for (int x = 0; x < 1280; x++) on_its_side[1279 - x][y] = page[y][x];
+    window_forget(&seen);
+    int turned = look_at(1, on_its_side) == WINDOW_CHANGED;
+    window_draw(&seen);
+    window_taken(&seen);
+    expect("a turned one gives the same copy", turned && memcmp(upright_copy, seen.picture, sizeof upright_copy) == 0);
+    free(on_its_side);
+    window_forget(&seen);
+    static const int rows[][3] = {{0x3F, 0, 0 + 16}, {0x3F, 5, 5 + 8}, {0x01, 0, 0}, {0x3E, 4, 4 + 8 + 16}, {0x1F, 4, 4 + 8 + 16}, {0x1F, -1, 7 + 16}, {0x3E, -1, 7 + 8}, {0x03, 1, 1 + 8}, {0, -1, 7}};
+    int right = 1;
+    for (int i = 0; i < 9; i++) {
+        for (int key = 0; key < 6; key++) {
+            int tab = rows[i][0] >> key & 1, arrow = !tab && ((i == 3 || i == 6) ? key == 0 : (i == 4 || i == 5) && key == 5);
+            fill(key * 213 + 16, 738, 180, 62, arrow ? 0x171717 : 0);
+            fill(key * 213 + 16, 738, 180, 4, rows[i][1] == key ? 0xD31145 : tab ? 0x242428 : 0);
+        }
+        follow();
+        window_taken(&seen);
+        if (window_tabs(&seen) != rows[i][2]) right = 0, printf("tabs %d: %d\n", i, window_tabs(&seen));
+    }
+    expect("the open tab is found, and whether more are beside it", right);
+    static const uint32_t colors[] = {0x00F0FF, 0xFFB23E, 0xE81F40, 0xEEF6F8};
+    int all = 1;
+    for (int i = 0; i < 4; i++) {
+        int x = 80 + 260 * i, y = 180 + 90 * i;
+        draw_page(0x171717);
+        draw_ring(x, y, x + 130, y + 90, colors[i], 1 + i % 2);
+        follow();
+        window_taken(&seen);
+        all = all && is_marked(x, y, x + 130, y + 90);
+        int copied = 1;
+        for (int row = 110; row < 800; row++) copied = copied && memcmp(seen.copy[row], page[row], sizeof page[row]) == 0;
+        all = all && copied;
+    }
+    expect("a box in any color is marked when the cursor moves", all);
+    draw_page(0x171717);
+    follow();
+    window_taken(&seen);
+    draw_ring(300, 200, 430, 330, 0x5BE381, 1);
+    fill(298, 270, 135, 64, page[400][20]);
+    follow();
+    window_taken(&seen);
+    draw_ring(300, 200, 430, 330, 0x5BE381, 1);
+    follow();
+    window_taken(&seen);
+    expect("a box that is drawn in two halves is marked", is_marked(300, 200, 430, 330));
+    draw_page(0x171717);
+    draw_ring(860, 450, 990, 540, colors[3], 2);
+    follow();
+    window_taken(&seen);
+    fill(500, 300, 90, 60, 0x123456);
+    follow();
+    window_taken(&seen);
+    expect("a filled area is no box, and the marked one stays", is_marked(860, 450, 990, 540));
+    draw_page(0x171717);
+    follow();
+    window_taken(&seen);
+    expect("without a box nothing is marked", seen.cursor[0] < 0);
+
+    seen.turning = 1;
+    fill(100, 640, 80, 60, 0x00FF00);
+    follow();
+    window_taken(&seen);
+    const struct piece *part = &seen.piece[2];
+    expect("a knob's change is shown on the right, above the knobs", seen_at(140, 670, part, seen.picture[(670 - part->y) * part->to_h / part->h][SCREEN_W + (140 - part->x) * part->to_w / part->w]) &&
+           part->x <= 100 && part->x + part->w >= 180 && (part->y == HEIGHT - part->h || (700 - part->y) * part->to_h / part->h < WINDOW_ROWS - KNOBS_H));
+    seen.turning = 0;
+    int stays = part->x;
+    fill(1100, 200, 60, 60, 0xFF0000);
+    follow();
+    window_taken(&seen);
+    expect("a change without one moves nothing", seen.piece[2].x == stays);
+
+    int inside = 1;
+    for (int i = 0; i < 40; i++) {
+        seen.pointer[0] = 8 + rand() % 1264, seen.pointer[1] = 118 + rand() % 612;
+        inside = inside && window_draw(&seen) == 1;
+        window_taken(&seen);
+        inside = inside && seen_at(seen.pointer[0] + 9, seen.pointer[1], &seen.piece[2], 0xFFFFFF) + seen_at(seen.pointer[0] - 9, seen.pointer[1], &seen.piece[2], 0xFFFFFF) > 0;
+    }
+    inside = inside && window_draw(&seen) == 0;
+    expect("the pointer is drawn wherever it is, and costs nothing while it rests", inside);
+    seen.pointer[0] = -1;
+    window_draw(&seen);
+    window_taken(&seen);
+
+    // The MPC's large knob covers everything, the header as well.
+    for (int y = 0; y < 800; y++)
+        for (int x = 0; x < 1280; x++) page[y][x] = page[y][x] >> 3 & 0x1F1F1F;
+    fill(420, 230, 440, 380, 0x242428);
+    follow();
+    window_taken(&seen);
+    part = &seen.piece[2];
+    expect("a large knob over the page is still copied", seen.found && seen.covered && part->x + part->w / 2 == 640 && part->y + part->h / 2 >= 390);
+    fill(420, 230, 440, 380, 0x040404);
+    fill(0, 110, 420, 690, 0x121212);
+    fill(0, 480, 414, 74, 0x7F7D7D);
+    fill(40, 500, 120, 30, 0xFFFFFF);
+    follow();
+    window_taken(&seen);
+    part = &seen.piece[2];
+    expect("a list over it is shown around its marked line", seen.covered && part->x == 0 && part->y < 480 && part->y + part->h > 554);
+    draw_page(0x2F2F34);
+    window_forget(&seen);
+    expect("an effect's page is one, too", look_at(0, NULL) == WINDOW_CHANGED);
+    int kept = 1;
+    for (int round = 0; round < 60; round++) {
+        for (int i = 0; i < 12; i++) fill(rand() % 1200, 110 + rand() % 600, 1 + rand() % 80, 1 + rand() % 28, i % 3 ? PLUGIN_CURSOR : (uint32_t)rand() & 0xFFFFFF);
+        seen.turning = round & 1;
+        follow();
+        window_taken(&seen);
+        kept = kept && seen.found && seen.piece[2].x >= 0 && seen.piece[2].x + seen.piece[2].w <= 1280 && seen.piece[2].y >= 110 && seen.piece[2].y + seen.piece[2].h <= 738;
+    }
+    expect("anything can be on a page", kept);
+}
+
 static void test_thread(void) {
     int writable;
     shared = mmap(NULL, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -212,6 +747,21 @@ static void test_thread(void) {
     levels_start();
     usleep(300000);
     expect("nothing is borrowed until meters are wanted", borrowed_maps(&writable) == 0);
+    char strips[METER_STRIPS][METER_STRIP_NAME];
+    expect("the Volume tab does not pass for the Effects tab", !levels_effects_strips(strips));
+    fill(16, 739, 181, 6, 0x242428);
+    fill(16 + 639, 739, 181, 6, 0xD31145);
+    show_page(1, 0);
+    int read_them = levels_effects_strips(strips) && strcmp(strips[0], "t1") == 0 && strcmp(strips[7], "t8") == 0;
+    draw_plain_mixer(9);
+    fill(16, 739, 181, 6, 0x242428);
+    fill(16 + 639, 739, 181, 6, 0xD31145);
+    show_page(1, 0);
+    expect("the tracks on the Effects tab", read_them && levels_effects_strips(strips) && strcmp(strips[0], "t9") == 0 && strcmp(strips[7], "t16") == 0);
+    usleep(300000);
+    expect("and the buffers go back", borrowed_maps(&writable) == 0);
+    draw_plain_mixer(1);
+    show_page(1, 0);
     wanted = 1;
     usleep(400000);
     expect("the thread finds the app's meters", sent[0] == level_of(1) && sent[7] == level_of(8) && sent[8] == -1);
@@ -262,6 +812,30 @@ static void test_thread(void) {
     view.current = 2;
     usleep(150000);
     expect("the Main page is read too", sent[2] == METER_H && sent[8] == METER_H / 2);
+
+    // The timeline of Arrange, one track after the other.
+    draw_arrange(12, 40);
+    show_page(0, 0);
+    show(1, 8);
+    strcpy(view.source, "arrange");
+    usleep(2000000);
+    int right = 1, extra = 0;
+    for (int i = 0; i < 8; i++)
+        for (int cell = 0; cell < LANE_CELLS; cell++)
+            if (part_at(i, cell)) extra += cell != 3 * (i + 1) + 1;
+            else right = right && cell != 3 * (i + 1) + 1;
+    expect("what a track has on the timeline is found, and nothing else", right && extra == 0);
+    show(9, 4);
+    strcpy(view.source, "arrange");
+    memset(parts, 0, sizeof parts);
+    usleep(1000000);
+    expect("tracks further down as well, if the MPC shows them", part_at(0, 28) && part_at(3, 37) && !parts[4][0]);
+    view.track[1].color ^= 0x707070;
+    memset(parts, 0, sizeof parts);
+    usleep(1000000);
+    expect("but not if the lanes are other tracks", !parts[0][0] && !parts[1][0]);
+    show(1, 8);
+    for (int i = 0; i < 8; i++) view.track[i].color = 0x00AAFF;
     strcpy(view.source, "mixer");
 
     // The upright picture shows something else, a turned one still has the mixer. That holds after
@@ -284,6 +858,37 @@ static void test_thread(void) {
     wanted = 0;
     usleep(300000);
     expect("the buffers go back when no meters are wanted", borrowed_maps(&writable) == 0);
+
+    // The same thread and buffers for a window.
+    draw_behind();
+    draw_window(214, 55, 1065, 682);
+    draw_words(300, 300, 30, 0xFFFFFF);
+    show_page(0, 0);
+    window_number = 1;
+    usleep(400000);
+    int first = copies_made;
+    usleep(400000);
+    expect("a window is copied once while nothing changes", first >= 1 && copies_made == first && !copy_missing && copy_rows == WINDOW_ROWS && !no_copies);
+    draw_words(300, 300, 30, 0x00FF00);
+    show_page(0, 0);
+    usleep(250000);
+    expect("a change comes over by itself", copies_made > first && copies_made <= first + 2 && copy_rows < 40);
+    draw_behind();
+    show_page(0, 0);
+    usleep(300000);
+    int patient = !copy_missing;
+    usleep(900000);
+    expect("no window to be found: the S61 is told, after a while", patient && copy_missing);
+    draw_window(172, 244, 1107, 493);
+    show_page(0, 0);
+    window_number = 2;
+    usleep(400000);
+    expect("the next one is copied again", !copy_missing);
+    window_number = 0;
+    usleep(300000);
+    expect("the buffers go back when the window is closed", borrowed_maps(&writable) == 0);
+    draw_plain_mixer(1);
+    show_page(0, 0);
 
     int files = open_files();
     for (int i = 0; i < 6; i++) {
@@ -330,7 +935,7 @@ static void test_thread(void) {
     signal(SIGBUS, on_fault);
     show_page(2, 0);
     usleep(300000);
-    expect("memory that goes away ends the meters and nothing else", before == level_of(1) && sent[0] == -1 && borrowed_maps(&writable) == 0);
+    expect("memory that goes away ends the meters and nothing else", before == level_of(1) && sent[0] == -1 && borrowed_maps(&writable) == 0 && no_copies);
     kill(app, SIGKILL);
     waitpid(app, NULL, 0);
 }
@@ -372,19 +977,73 @@ int main(void) {
     draw_mixer(1, 8, 0);
     show(1, 8);
     for (int s = 3; s < 8; s++) {
-        int x = 3 + 159 * s, returns = s == 5, output = s > 5;
-        if (output) {
-            fill(x + 11, 24, 12, 3, color_of(1 + s));
-            fill(x + 11, 29, 12, 3, color_of(1 + s));
-        } else {
-            fill(x + 9, 18, 14, 2, color_of(1 + s));
-            fill(x + (returns ? 21 : 9), 20, 2, 10, color_of(1 + s));
-        }
+        draw_icon(s, s < 5 ? 'B' : s == 5 ? 'R' : 'O', color_of(1 + s));
     }
     expect("submixes, returns and outputs are not tracks", read_page(0) && levels[2][0] > 0 && levels[3][0] == -1 && levels[5][0] == -1 && levels[7][0] == -1);
+    static const char *const kinds[] = {"t1", "t2", "t3", "s4", "s5", "r6", "o7", "o8"};
+    char names[METER_STRIPS][METER_STRIP_NAME];
+    struct picture effects = {&page[0][0], 0, 0};
+    fill(16, 739, 181, 6, 0x242428);
+    fill(16 + 639, 739, 181, 6, 0xD31145);
+    int named = meters_effects_strips(&effects, names);
+    for (int s = 0; s < 8; s++) named = named && strcmp(names[s], kinds[s]) == 0;
+    for (int y = 0; y < 736; y++) memmove(&page[y][4], &page[y][0], 1276 * sizeof page[0][0]);
+    named = named && meters_effects_strips(&effects, names);
+    for (int s = 0; s < 8; s++) named = named && strcmp(names[s], kinds[s]) == 0;
+    expect("each strip has a name of its own, at the far end too", named);
+    for (int y = 0; y < 736; y++) memmove(&page[y][0], &page[y][6], 1274 * sizeof page[0][0]);
+    named = meters_effects_strips(&effects, names);
+    for (int s = 0; s < 8; s++) named = named && strcmp(names[s], kinds[s]) == 0;
+    expect("and a bit further left", named);
+    fill(0, 0, 160, 736, 0x171717);
+    named = meters_effects_strips(&effects, names) && names[0][0] == '\0';
+    for (int s = 1; s < 8; s++) named = named && strcmp(names[s], kinds[s]) == 0;
+    expect("also after the place for a new track", named);
     draw_mixer(1, 8, 0);
     for (int s = 0; s < 8; s++) fill(3 + 159 * s + 9, 18, 14, 14, color_of(1 + s));
     expect("a track with a square icon is one", read_page(0) && levels[0][0] > 0 && levels[7][0] > 0);
+
+    // Submixes, returns and outputs, wherever the MPC's mixer stands and whichever is current.
+    static const int pages_of_masters[2][8] = {{8, 9, 10, 11, 12, 13, 14, 15}, {0, 1, 2, 3, 4, 5, 6, 7}};
+    int own = 1, no_track = 1;
+    for (int tracks = 0; tracks < 8; tracks++) {
+        for (int master = 0; master <= (tracks ? 0 : 20); master++) {
+            for (int s = 0; s < 8; s++) {
+                shifted = tracks ? 0 : s % 2 * 4;
+                draw_masters(1, tracks, master, s < tracks ? -1 : master + s - tracks);
+                for (int k = 0; k < 2; k++) {
+                    show_masters(pages_of_masters[k]);
+                    own = own && read_page(0);
+                    for (int i = 0; i < 8; i++) {
+                        int m = pages_of_masters[k][i], on = m >= master && m < master + 8 - tracks;
+                        int want = on ? ((60 + 9 * m) * METER_H + METER_FULL / 2) / METER_FULL : -1;
+                        own = own && abs(levels[i][0] - want) <= on;
+                    }
+                }
+                show(1, 8);
+                for (int i = 0; i < 8; i++) view.track[i].color = i < tracks ? color_of(1 + i) : master_color(master + i - tracks);
+                read_page(0);
+                for (int i = 0; i < 8; i++) no_track = no_track && (levels[i][0] >= 0) == (i < tracks);
+            }
+        }
+    }
+    shifted = 0;
+    expect("each submix, return and output has its own meter, and only if the MPC shows it", own);
+    expect("none of them passes for a track with its number and color", no_track);
+    int none = 1;
+    show_masters(pages_of_masters[0]);
+    for (int wrong = 0; wrong < 4; wrong++) {
+        draw_masters(1, 0, 8, -1);
+        if (wrong == 0) draw_number(35, NUMBER_Y, 2, master_color(8), 0x1E1D1E);                  // two returns 2
+        if (wrong == 1) draw_number(35 + 7 * 159, NUMBER_Y, 7, master_color(15), 0x1E1D1E);       // output 7 after 3
+        if (wrong >= 2) fill(12 + 3 * 159, 17, 16, 16, 0x1E1D1E), draw_icon(3, wrong == 2 ? 'B' : 'O', master_color(11));
+        none = none && read_page(0);
+        for (int i = 0; i < 8; i++) none = none && levels[i][0] == -1;
+    }
+    expect("no meters for them if numbers and icons do not agree", none);
+    draw_masters(1, 0, 8, -1);
+    view.track[4].color ^= 0x404040;
+    expect("nor for one with another color", read_page(0) && levels[3][0] > 0 && levels[4][0] == -1 && levels[5][0] > 0);
 
     draw_mixer(9, 8, 0);
     show(9, 8);
@@ -409,6 +1068,8 @@ int main(void) {
     expect("no meters with a window over them", !read_page(1));
     buffer_count = 0;
     upright = 0;
+    test_windows();
+    test_plugin();
     test_thread();
     printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

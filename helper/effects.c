@@ -14,7 +14,9 @@
 #define _GNU_SOURCE
 #include "effects.h"
 #include "instruments.h"
+#include "levels.h"
 #include "library.h"
+#include "notes.h"
 #include "screens.h"
 
 #include <errno.h>
@@ -24,12 +26,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define NOW EFFECTS_FOLDER "/now.xfx"
 #define NEXT EFFECTS_FOLDER "/next.xfx"
 #define KEEP EFFECTS_FOLDER "/keep.xfx"
+#define TRACK EFFECTS_FOLDER "/track.xty"    /* the current track, saved to learn its instrument */
+#define PAGES EFFECTS_FOLDER "/pages.lua"
+#define STRIPS EFFECTS_FOLDER "/strips.lua"
+#define SOUND EFFECTS_FOLDER "/sound.lua"
+#define TRACK_TRIES 40                       /* 50 ms apart, to read a whole track file */
 #define RACKS EFFECTS_ROOT "/usr/share/Akai/SME0/FX Racks"
 
 #define SLOTS 4
@@ -486,16 +495,223 @@ static int any_effects(void) {
     return answer;
 }
 
+// ---------------------------------------------------------------- the pages of a plugin
+static void put_lua(FILE *f, const char *t) {
+    fputc('"', f);
+    for (; *t; t++) fprintf(f, "\\%03u", (unsigned char)*t);
+    fputc('"', f);
+}
+
+// The pages that a plugin has on the MPC, as its skin lists them: the name, the button under the MPC's screen,
+// and which of that button's pages it is, both from 0.
+static void put_pages(FILE *f, const char *folder) {
+    char path[PATH_MAX];
+    char *data = (size_t)snprintf(path, sizeof path, "%s/Plugin Skins/TUI.json", folder) < sizeof path ? read_file(path) : NULL;
+    const char *top = data ? space(data) : NULL, *skin = top && behind(top) ? member(top, "pageData") : NULL;
+    char type[32] = "";
+    string_at(member(member(skin, "info"), "type"), type, sizeof type);
+    const char *p = strcmp(type, "PartialDescription") == 0 ? NULL : member(skin, "tabs");       // that one page repeats
+    if (p && *p == '[') {
+        for (p = space(p + 1); *p == '{'; p = space(p + 1)) {
+            char name[NAME] = "";
+            string_at(member(p, "tabName"), name, sizeof name);
+            fputs("{ ", f);
+            put_lua(f, name);
+            fprintf(f, ", %d, %d }, ", (int)number_at(member(p, "fnKeyIndex"), 0), (int)number_at(member(p, "fnKeySubIndex"), 0));
+            p = space(behind(p));
+            if (*p != ',') break;
+        }
+    }
+    free(data);
+}
+
+// The track that the MPC has saved to TRACK, which is then deleted. Returns where its JSON starts, or NULL. Free
+// data in any case.
+static const char *read_track(char **data) {
+    const char *p = NULL;
+    *data = NULL;
+    struct stat before = {0}, now;
+    // The MPC goes on writing the file after SaveTrack has returned.
+    for (int tries = 0; tries < TRACK_TRIES && !p; tries++) {
+        if (tries) usleep(50000);
+        if (stat(TRACK, &now) != 0 || same_file(&before, &now)) continue;
+        before = now;
+        free(*data);
+        *data = read_file(TRACK);
+        p = *data && strncmp(*data, "ACVS\n", 5) == 0 ? strstr(*data, "\n{") : NULL;
+        p = p && behind(p + 1) ? p + 1 : NULL;
+    }
+    unlink(TRACK);
+    return p;
+}
+
+// Tell the script the name and the pages of the plugin in a slot, or of the current track's instrument (which
+// = SLOTS), which the script has saved to TRACK. No name: there is none, or it could not be read.
+static int tell_pages(int which) {
+    char name[NAME] = "";
+    unsigned id = 0;
+    const Effect *all = effects;
+    int count = effect_count, at = -1;
+    if (which < 0 || which > SLOTS) return 0;
+    if (which < SLOTS) {
+        copy(name, sizeof name, slots[which].name, strlen(slots[which].name));
+        id = slots[which].id;
+    } else {
+        char *data;
+        const char *p = read_track(&data);
+        if (p) {
+            const char *plugin = member(member(member(member(p, "data"), "program"), "plugin"), "plugin");
+            string_at(member(member(plugin, "description"), "name"), name, sizeof name);
+            id = (unsigned)number_at(member(member(plugin, "description"), "uid"), 0);
+        }
+        free(data);
+        if (!instruments) find_effects();
+        all = instruments;
+        count = instrument_count;
+    }
+    for (int i = 0; i < count; i++)
+        if (strcmp(all[i].name, name) == 0 && (at < 0 || all[i].id == id)) at = i;
+    FILE *f = fopen(PAGES ".new", "w");
+    if (!f) return EFFECTS_FAILED;
+    fputs("return { name = ", f);
+    put_lua(f, name);
+    fputs(", pages = { ", f);
+    if (at >= 0 && name[0] && all[at].folder[0]) put_pages(f, all[at].folder);
+    fprintf(f, "} }, %d\n", which);
+    return fclose(f) == 0 && rename(PAGES ".new", PAGES) == 0 ? EFFECTS_PAGES : EFFECTS_FAILED;
+}
+
+static double decimal_at(const char *p, double otherwise) { return p && (*p == '-' || (*p >= '0' && *p <= '9')) ? strtod(p, NULL) : otherwise; }
+
+// Tell the script what a drum or keygroup track has in each pad or keygroup (from 0) that makes a sound or has a
+// point in its Mod Matrix. sound.lua returns { legacy, [number] = { name = of the first
+// sample, layers = how many, layerPlay, samplePlay, poly, muteGroup, kept = { the values
+// that its Q-Links do not tell }, curves = { attack, decay and release of the
+// envelopes amp, filter, pitch, aux }, points = { [1-32] = { source, amount, target, bipolar, min, max, via, its amount,
+// shaper, its amount } } } }. A keygroup track has one Mod Matrix for all its keygroups: points beside legacy.
+// A point that is as the MPC makes it is left out. What the MPC lists goes by its numbers.
+#define POINTS 32
+
+// Write the changed points of a drum pad's list or a keygroup track's table, after the text before if there is one.
+static int put_points(FILE *f, const char *links, const char *before) {
+    static const struct { const char *name; double usual; } fields[] = {
+        {"link.source", 0}, {"link.amount", 1}, {"link.target", 0}, {"link.bipolar", 0}, {"link.min", 0},
+        {"link.max", 1}, {"link.viaSource", 0}, {"link.viaAmount", 1}, {"link.shaper", 0}, {"link.shaperAmount", 1}};
+    enum { FIELDS = sizeof fields / sizeof fields[0] };
+    int count = 0;
+    const char *p = links && *links == '[' ? space(links + 1) : NULL;
+    for (int point = 1; links && point <= POINTS; point++) {
+        if (*links == '{') {
+            char key[24];
+            snprintf(key, sizeof key, "value%d", point - 1);
+            p = member(links, key);
+        }
+        if (!p || *p != '{') break;
+        double value[FIELDS];
+        int changed = 0;
+        for (int i = 0; i < FIELDS; i++) {
+            const char *at = member(p, fields[i].name);
+            value[i] = true_at(at) ? 1 : decimal_at(at, fields[i].usual);
+            changed |= value[i] != fields[i].usual;
+        }
+        if (changed) {
+            if (!count++) fputs(before, f);
+            fprintf(f, "[%d] = { ", point);
+            for (int i = 0; i < FIELDS; i++) fprintf(f, "%.4g, ", value[i]);
+            fputs("}, ", f);
+        }
+        if (*links == '[') p = *(p = space(behind(p))) == ',' ? space(p + 1) : NULL;
+    }
+    return count;
+}
+
+// shared: the settings that all keygroups of a track have, or NULL if each has its own.
+static void put_sound(FILE *f, int number, const char *part, const char *shared) {
+    static const char *const envelopes[] = {"ampEnvelope", "filterEnvelope", "pitchEnvelope", "auxEnvelope"};
+    static const char *const curves[] = {"AttackCurve", "DecayCurve", "ReleaseCurve"};
+    char name[NAME] = "", osc[NAME], before[48];
+    int layers = 0;
+    const char *p = member(part, "layersv");
+    for (p = p && *p == '[' ? space(p + 1) : NULL; p && *p == '{'; p = space(p + 1)) {
+        string_at(member(p, "sampleName"), osc, sizeof osc);
+        if (true_at(member(p, "oscillatorMode"))) string_at(member(p, "OscillatorType"), osc, sizeof osc);
+        if (osc[0] && !layers++) copy(name, sizeof name, osc, strlen(osc));
+        if (*(p = space(behind(p))) != ',') break;
+    }
+    snprintf(before, sizeof before, "[%d] = { points = { ", number);
+    int points = put_points(f, member(part, "modLinks"), before);
+    if (!points && !layers) return;
+    if (!points) fputs(before, f);
+    fprintf(f, "}, layers = %d, layerPlay = %lld, samplePlay = %lld, poly = %lld, muteGroup = %lld, name = ", layers,
+        number_at(member(part, "zonePlayTime"), 0), number_at(member(part, "triggerMode"), 0),
+        number_at(member(part, "polyphony"), 0), number_at(member(part, "whichMuteGroup"), 0));
+    put_lua(f, name);
+    const char *synth = member(part, "synthSection"), *ramps = member(synth, "rampData"), *counters = member(part, "noteCounters");
+    fprintf(f, ", kept = { %.4g, %.4g, %lld, %lld, %.4g, ", decimal_at(member(ramps, "value0"), 0), decimal_at(member(ramps, "value1"), 0),
+        number_at(member(counters, "value0"), 2), number_at(member(counters, "value1"), 2), decimal_at(member(synth, "driftSpeed"), 0));
+    for (int i = 0; i < 2; i++) {
+        const char *lfo = member(member(synth, "lfoData"), i ? "value1" : "value0");
+        fprintf(f, "%.4g, %lld, %.4g, %lld, %.4g, ", decimal_at(member(lfo, "lfoDelay"), 0), number_at(member(lfo, "lfoDelaySync"), 0),
+            decimal_at(member(lfo, "lfoFadein"), 0), number_at(member(lfo, "lfoFadeinSync"), 0), decimal_at(member(lfo, "lfoLevel"), 1));
+        if (i) fprintf(f, "%lld, %.4g, %lld, %d ", number_at(member(lfo, "lfoWaveformType"), 0), decimal_at(member(lfo, "lfoRate"), 0.5),
+            number_at(member(lfo, "lfoSync"), 0), true_at(member(lfo, "lfoReset")));
+    }
+    fputs("}, curves = { ", f);
+    if (shared) synth = shared;
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 3; k++)
+            fprintf(f, "%.4g, ", decimal_at(member(member(member(synth, envelopes[i]), curves[k]), "value0"), 0.375));
+    fputs("} },\n", f);
+}
+
+static int tell_sound(void) {
+    char *data;
+    const char *program = member(member(read_track(&data), "data"), "program"), *drum = member(program, "drum");
+    const char *p = member(drum, "instruments");             // a keygroup track has its keygroups there, too
+    const char *keygroups = member(program, "keygroup"), *links = member(keygroups, "modlinksData");
+    int legacy = true_at(member(keygroups, "legacyMode"));      // each keygroup has its own envelopes only then
+    FILE *f = fopen(SOUND ".new", "w");
+    if (f) {
+        fprintf(f, "return { ok = %s, legacy = %s,\n", p ? "true" : "false",
+                legacy ? "true" : "false");
+        if (put_points(f, links, "points = { ")) fputs("},\n", f);
+        int number = 0;
+        for (p = p && *p == '[' ? space(p + 1) : NULL; p && *p == '{'; p = space(p + 1)) {
+            put_sound(f, number++, p, legacy ? NULL : member(keygroups, "synthSection"));
+            if (*(p = space(behind(p))) != ',') break;
+        }
+        fputs("}\n", f);
+    }
+    free(data);
+    return f && fclose(f) == 0 && rename(SOUND ".new", SOUND) == 0 ? EFFECTS_SOUND : EFFECTS_FAILED;
+}
+
+// Tell the script what the columns of the MPC's Track Mixer are.
+static int tell_strips(void) {
+    char strips[METER_STRIPS][METER_STRIP_NAME];
+    int shown = levels_effects_strips(strips);
+    FILE *f = fopen(STRIPS ".new", "w");
+    if (!f) return EFFECTS_FAILED;
+    fputs("return {", f);
+    for (int i = 0; shown && i < METER_STRIPS; i++) fprintf(f, " \"%s\",", strips[i]);
+    fputs(" }\n", f);
+    return fclose(f) == 0 && rename(STRIPS ".new", STRIPS) == 0 ? EFFECTS_STRIPS : EFFECTS_FAILED;
+}
+
 // Carry out a command. Returns an answer, or 0.
 static int carry_out(char command, int a, int b) {
     if (command == 'E') return any_effects();
+    if (command == 'V') return tell_pages(a);
+    if (command == 'U') return tell_strips();
+    if (command == 'W') return notes_command(64 * a + b);
+    if (command == 'D') return tell_sound();
     if (command == 'I') {
         a = instruments_command(command, a);
         match_slots();                       // it has read the plugins again
         return a;
     }
     if (command == 'Y' || (instruments_open() && command == 'P')) unlink(KEEP);          // the script has it written again
-    if (command == 'Y') return instruments_command(command, a);
+    if (command == 'Y' || command == 'J') return instruments_command(command, a);
     if (instruments_open() && strchr("TFRLPC", command)) return instruments_command(command, a);
     if (command == 'O') {
         if (instruments_open()) instruments_command('C', 0);
@@ -535,6 +751,7 @@ static int answers[2] = {-1, -1};            /* a pipe */
 
 static void *run(void *unused) {
     (void)unused;
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);    // a whole track can take a while to read
     for (;;) {
         pthread_mutex_lock(&lock);
         while (queued == 0) {
@@ -564,6 +781,8 @@ int effects_start(void) {
     if (!load_zlib()) return 0;
     if (mkdir(EFFECTS_FOLDER, 0700) != 0 && errno != EEXIST) return 0;
     if (pipe2(answers, O_CLOEXEC | O_NONBLOCK) != 0) return 0;
+    notes_start();
+    projects_start();
     carry_out('X', 0, 0);
     list.folder = -1;
     if (pthread_create(&thread, NULL, run, NULL) == 0) return 1;
@@ -587,6 +806,11 @@ void effects_command(const unsigned char *bytes, unsigned n) {
         logf_("effects: too many commands");
     }
     pthread_mutex_unlock(&lock);
+}
+
+void effects_say(int answer) {
+    unsigned char byte = (unsigned char)answer;
+    if (answers[1] >= 0 && write(answers[1], &byte, 1) != 1) logf_("effects: answer lost");
 }
 
 int effects_fd(void) { return answers[0]; }

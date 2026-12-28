@@ -85,6 +85,7 @@
 #define KEY_CC 110
 #define STRIP_CC 111
 #define EFFECTS_CC 112
+#define SWALLOW_CC 113               /* 127: the script takes the keys' notes away from the tracks, 0: no more */
 #define FIRST_OPTION_CC 70
 #define OPTIONS_SENT_CC 90
 #define OPTION_COUNT 20
@@ -105,6 +106,10 @@
 #define NOTE_COUNT 128
 #define LAST_COLOR (17 * 4 + 3)
 #define MODE_REPORT_ID 0xA0
+#define BLUE (11 * 4)                 /* the keyboard's colors, dimmest */
+#define VIOLET (13 * 4 + 3)          /* brightest */
+#define BLUE_KEY 124                 /* a key light from the script, to 127: BLUE by brightness, VIOLET while held */
+#define NOTES_NAME "S61 Fixed Velocity"
 #define KEYS_CLIENT "KOMPLETE KONTROL S61 MK2"
 
 static snd_seq_t *seq;
@@ -113,6 +118,17 @@ static unsigned char lights[LIGHT_REPORT_SIZE] = {LIGHT_REPORT_ID};
 static int lights_changed;
 static unsigned char note_lights[NOTE_COUNT];                       /* what the script asked for */
 static unsigned char key_lights[KEY_REPORT_SIZE] = {KEY_REPORT_ID}; /* what the keyboard shows */
+static unsigned char held[NOTE_COUNT];                              /* notes whose key is down */
+
+/* Fixed Velocity. The keyboard leaves it to the program that has its controls, and the MPC's Full Level
+   is for pads only. So the script takes the keys' own notes away from the tracks, and the helper plays
+   them again on a port of its own, all at one velocity. */
+static snd_seq_t *notes_seq;
+static int notes_port = -1;
+static int velocity_wanted;          /* what the script asked for, 0 = as played */
+static int velocity_now;             /* what the helper plays with, 0 = it plays nothing */
+static int swallow_asked;            /* the script was asked to take the notes away, no answer yet */
+static unsigned char played[NOTE_COUNT];                            /* notes that the helper started */
 static int first_key = 36;           /* the note that the lowest key plays */
 static int keys_client = -1;         /* the keyboard's own MIDI port, while the helper listens to it */
 
@@ -195,6 +211,27 @@ static int open_seq(void) {
     return port >= 0;
 }
 
+// The port for Fixed Velocity belongs to a client of its own, so the MPC lists it by its own name.
+static void open_notes(void) {
+    if (snd_seq_open(&notes_seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) { notes_seq = NULL; return; }
+    snd_seq_set_client_name(notes_seq, NOTES_NAME);
+    notes_port = snd_seq_create_simple_port(notes_seq, NOTES_NAME, SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ,
+                                            SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
+}
+
+static void play(int note, int velocity) {
+    if (notes_port < 0) return;
+    snd_seq_event_t ev;
+    snd_seq_ev_clear(&ev);
+    if (velocity > 0) snd_seq_ev_set_noteon(&ev, 0, note, velocity);
+    else snd_seq_ev_set_noteoff(&ev, 0, note, 0);
+    snd_seq_ev_set_source(&ev, notes_port);
+    snd_seq_ev_set_subs(&ev);
+    snd_seq_ev_set_direct(&ev);
+    snd_seq_event_output_direct(notes_seq, &ev);
+    played[note] = velocity > 0;
+}
+
 static void send_event(snd_seq_event_t *ev) {
     snd_seq_ev_set_source(ev, port);
     snd_seq_ev_set_subs(ev);
@@ -217,6 +254,48 @@ static void send_cc(int cc, int value) {
     send_event(&ev);
 }
 
+static int keys_down(void) {
+    for (int note = 0; note < NOTE_COUNT; note++) if (held[note]) return 1;
+    return 0;
+}
+
+// Bring Fixed Velocity to what the script asked for. A note must end the way it began, or it would sound on:
+// the script only takes the notes away while no key is down. The helper's own notes it ends itself.
+static void settle_velocity(void) {
+    if (velocity_wanted == 0 || keys_client < 0) {
+        if (velocity_now != 0 || swallow_asked) send_cc(SWALLOW_CC, 0);
+        velocity_now = swallow_asked = 0;
+    } else if (velocity_now != 0) {
+        velocity_now = velocity_wanted;
+    } else if (!swallow_asked && notes_port >= 0 && !keys_down()) {
+        swallow_asked = 1;
+        send_cc(SWALLOW_CC, 127);
+    }
+}
+
+// The script has taken the notes away. A key that went down in the meantime reached its track: wait for its release.
+static void swallowed(void) {
+    if (!swallow_asked) return;
+    swallow_asked = 0;
+    if (keys_down()) send_cc(SWALLOW_CC, 0);
+    else velocity_now = velocity_wanted;
+}
+
+static void key_played(int note, int down) {
+    held[note] = (unsigned char)down;
+    if (down && velocity_now != 0) play(note, velocity_now);
+    else if (!down && played[note]) play(note, 0);
+    if (!down) settle_velocity();
+}
+
+// The keyboard is gone: no key is down any more.
+static void forget_keys(void) {
+    keys_client = -1;
+    for (int note = 0; note < NOTE_COUNT; note++) if (played[note]) play(note, 0);
+    memset(held, 0, sizeof held);
+    settle_velocity();
+}
+
 // Listen to the keyboard's own MIDI port, next to the MPC. Port 0 carries the keys. The port can
 // appear a moment after the HID device, so this is called again until it is there.
 static void listen_to_keys(void) {
@@ -229,6 +308,7 @@ static void listen_to_keys(void) {
         if (snd_seq_connect_from(seq, port, id, 0) < 0) continue;
         keys_client = id;
         logf_("listening to the keys");
+        settle_velocity();
     }
 }
 
@@ -281,12 +361,19 @@ static void send_lights(int fd) {
     if (taken_fd >= 0) write_report(fd, lights, sizeof lights, "lights");
 }
 
+// Blue keys turn violet while they are held, as on a keyboard that nothing controls. The helper hears
+// the keys itself, so this does not wait for the script.
+static unsigned char key_color(int note) {
+    unsigned char value = note_lights[note];
+    return value < BLUE_KEY ? value : held[note] ? VIOLET : (unsigned char)(BLUE + value - BLUE_KEY);
+}
+
 // Show the script's key lights on the keys that play those notes now. Sends nothing if the keyboard
 // already shows them.
 static void send_key_lights(int fd) {
     unsigned char now[KEY_REPORT_SIZE] = {KEY_REPORT_ID};
     for (int key = 0; key < KEY_COUNT && first_key + key < NOTE_COUNT; key++)
-        now[1 + key] = note_lights[first_key + key];
+        now[1 + key] = key_color(first_key + key);
     if (taken_fd < 0 || memcmp(now, key_lights, sizeof now) == 0) return;
     if (write_report(fd, now, sizeof now, "key lights")) memcpy(key_lights, now, sizeof now);
 }
@@ -303,6 +390,7 @@ static void take_over(int fd) {
     send_lights(fd);
     send_key_lights(fd);
     display_connect();
+    velocity_wanted = velocity_now = swallow_asked = 0;    // the script lets the notes through and asks anew
     send_cc(TAKEN_CC, 127);
 }
 
@@ -319,7 +407,14 @@ static void give_back(void) {
 }
 
 // On a request to stop and after a crash, so the keyboard is usable again.
+static volatile sig_atomic_t stopping;
 static void on_stop(int s) {
+    // On a request to stop, the main loop ends what still sounds first. Should it hang, the alarm comes.
+    if ((s == SIGTERM || s == SIGINT || s == SIGHUP) && !stopping) {
+        stopping = 1;
+        alarm(2);
+        return;
+    }
     if (s == SIGSEGV || s == SIGBUS) levels_fault();
     char line[] = "stopped by signal 00\n";
     line[18] = (char)('0' + s / 10 % 10);
@@ -473,7 +568,7 @@ static void handle_sysex(int fd) {
         const unsigned char *value = sysex + sizeof id + 1;
         if (sysex_length != sizeof id + 1 + NOTE_COUNT + 1) return;
         for (int note = 0; note < NOTE_COUNT; note++)
-            note_lights[note] = color(value[note]);
+            note_lights[note] = value[note] >= BLUE_KEY && value[note] < 128 ? value[note] : color(value[note]);
         if (fd >= 0) send_key_lights(fd);
     } else if (command == 5) {
         const unsigned char *value = sysex + sizeof id + 1;
@@ -491,8 +586,14 @@ static void handle_sysex(int fd) {
         send_options();
         want_takeover = 1;
         if (fd >= 0) take_over(fd);
+    } else if (command == 8 && sysex_length == sizeof id + 3) {
+        int value = sysex[sizeof id + 1];
+        if (value == 2) swallowed();
+        else { velocity_wanted = value > 2 ? value : 0; settle_velocity(); }
     } else if (command == 2) {
         want_takeover = 0;
+        velocity_wanted = 0;
+        settle_velocity();
         give_back();
     }
 }
@@ -512,12 +613,17 @@ static void read_sysex(int fd, const unsigned char *data, unsigned n) {
 
 // Apply the script's messages waiting on the sequencer port. With no keyboard (fd < 0) only
 // remember them. Several lights that change together go out in one report. What the keyboard plays
-// arrives here too; only the keys going down matter, for the script.
+// arrives here too: the script hears of keys going down, and blue keys show which ones are held.
 static void read_seq(int fd) {
     snd_seq_event_t *ev;
+    int keys_changed = 0;
     while (snd_seq_event_input(seq, &ev) >= 0 && ev) {
         if (keys_client >= 0 && ev->source.client == keys_client) {
-            if (ev->type == SND_SEQ_EVENT_NOTEON && ev->data.note.velocity > 0) send_cc(KEY_CC, ev->data.note.note & 127);
+            if (ev->type != SND_SEQ_EVENT_NOTEON && ev->type != SND_SEQ_EVENT_NOTEOFF) continue;
+            int note = ev->data.note.note & 127, down = ev->type == SND_SEQ_EVENT_NOTEON && ev->data.note.velocity > 0;
+            if (down) send_cc(KEY_CC, note);
+            if (ev->data.note.channel == 0) key_played(note, down);
+            keys_changed = 1;
             continue;
         }
         if (ev->type == SND_SEQ_EVENT_SYSEX) read_sysex(fd, ev->data.ext.ptr, ev->data.ext.len);
@@ -529,6 +635,7 @@ static void read_seq(int fd) {
         lights_changed = 1;
     }
     if (lights_changed && fd >= 0) send_lights(fd);
+    if (keys_changed && fd >= 0) send_key_lights(fd);
 }
 
 // Send a note for every flag that differs between two states.
@@ -649,6 +756,12 @@ static void run(int fd, unsigned char *flags) {
         n += snd_seq_poll_descriptors(seq, pfd + n, (unsigned)nseq, POLLIN);
         pfd[n] = (struct pollfd){.fd = effects_fd(), .events = POLLIN};    // -1 is skipped
 
+        if (stopping) {
+            forget_keys();
+            give_back();
+            logf_("stopped");
+            _exit(0);
+        }
         if (fd >= 0 && keys_client < 0) listen_to_keys();
         long long left = until - now_ms_();
         if (fd < 0 && left <= 0) return;   // time to look for the keyboard again
@@ -676,7 +789,7 @@ static void use_keyboard(int fd) {
     // The script hears first that the keyboard is gone, so it does not take the releases for taps.
     int was_taken = taken_fd >= 0;
     taken_fd = -1;
-    keys_client = -1;
+    forget_keys();
     first_key = 36;
     memset(key_lights + 1, 0, sizeof key_lights - 1);    // dark when it comes back
     if (was_taken) send_cc(TAKEN_CC, 0);
@@ -687,7 +800,7 @@ static void use_keyboard(int fd) {
 int main(int argc, char **argv) {
     int detached = argc > 1 && strcmp(argv[1], "--detach") == 0;
     if (detached) detach();
-    static const int stops[] = {SIGTERM, SIGINT, SIGHUP, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL};
+    static const int stops[] = {SIGTERM, SIGINT, SIGHUP, SIGALRM, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL};
     for (size_t i = 0; i < sizeof stops / sizeof stops[0]; i++) signal(stops[i], on_stop);
     if (!claim_single_instance()) {
         logf_("already running");
@@ -698,6 +811,8 @@ int main(int argc, char **argv) {
         logf_("could not open the ALSA sequencer");
         return 1;
     }
+    open_notes();
+    if (notes_port < 0) logf_("no Fixed Velocity: no port for its notes");
     find_options();
     if (!display_start()) logf_("the screens stay off: no thread");
     else if (!levels_start()) logf_("no meters: no thread");

@@ -1,9 +1,14 @@
-// Shows the MPC's level meters on the S61's Mixer and Track pages, on a thread of its own.
+// Shows the MPC's level meters on the S61's Mixer and Track pages, and the MPC's windows on its page popup,
+// on a thread of its own.
 
 #ifndef LEVELS_H
 #define LEVELS_H
 
+#include "meters.h"
+
 int levels_start(void);                      /* once, at the start; 0 if it failed */
+int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]);
+                                             /* meters_effects_strips for the MPC's screen. Takes up to half a second */
 void levels_fault(void);                     /* on SIGSEGV and SIGBUS; does not return if it was the meters */
 
 #endif

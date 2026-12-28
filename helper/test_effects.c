@@ -72,6 +72,29 @@ static void take_next(void) {
     send('N', 0, 0);
 }
 
+static int mixer_shown;
+int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) {
+    static const char shown[METER_STRIPS][METER_STRIP_NAME] = {"t12", "", "s1", "s2", "r1", "r2", "o1", "o10"};
+    if (mixer_shown) memcpy(strips, shown, sizeof shown);
+    return mixer_shown;
+}
+
+// What a file for the script says, with its texts readable.
+static int file_is(const char *path, const char *expected) {
+    char *data = read_file(path), text[1000];
+    size_t n = 0;
+    for (const char *p = data ? data : ""; *p && n < sizeof text - 1; p++) {
+        if (*p == '\\') { text[n++] = (char)((p[1] - '0') * 100 + (p[2] - '0') * 10 + p[3] - '0'); p += 3; }
+        else text[n++] = *p;
+    }
+    text[n] = 0;
+    free(data);
+    if (strcmp(text, expected) == 0) return 1;
+    printf("      %s: %s\n", path, text);
+    return 0;
+}
+static int pages_are(const char *expected) { return file_is(PAGES, expected); }
+
 int main(void) {
     char folder[] = "/tmp/s61effectsXXXXXX";
     int bad = 0;
@@ -269,6 +292,56 @@ int main(void) {
     Text none = {0};
     alike = alike && !put_state(&none, "<state64>AB?D</state64>") && !put_state(&none, "<state>3.\n</state>") && !put_state(&none, "<a/>");
     bad += expect("settings in base 64", alike);
+
+    // The pages of a plugin.
+#define PAGE(name, button, place) "{\"version\": 3, \"tabName\": \"" name "\", \"fnKeyIndex\": " button ", \"fnKeySubIndex\": " place ", \"qlinkBoundsData\": [\"1 2 3 4\"]}"
+    put_file("root/usr/share/Akai/Content/Synths/AIR - MPC - AIR Reverb/Plugin Skins/TUI.json",
+        "{\"pageData\": {\"componentDefinitions\": {\"tabs\": [1]}, \"info\": {\"type\": \"CompleteDescription\"}, \"tabs\": [" PAGE("ROOM", "0", "0") ",\n" PAGE("A \\\"B\\\"", "0", "1") "," PAGE("MIX", "3", "0") "]}}", 0);
+    put_file("root/usr/share/Akai/Content/Synths/AIR - MPC - TubeSynth/Plugin Skins/TUI.json",
+        "{\"pageData\": {\"info\": {\"type\": \"PartialDescription\"}, \"tabs\": [" PAGE("X", "0", "0") "]}}", 0);
+    put_file(NOW, FILE_OF(UNKNOWN "," REVERB), 1);
+    send('N', 0, 0);
+    bad += expect("the pages of an effect", send('V', 2, 0) == EFFECTS_PAGES &&
+        pages_are("return { name = \"AIR Reverb\", pages = { { \"ROOM\", 0, 0 }, { \"A \"B\"\", 0, 1 }, { \"MIX\", 3, 0 }, } }, 2\n"));
+    bad += expect("an unknown effect and an empty slot have none", send('V', 0, 0) == EFFECTS_PAGES && pages_are("return { name = \"Mystery\", pages = { } }, 0\n") &&
+        send('V', 1, 0) == EFFECTS_PAGES && pages_are("return { name = \"\", pages = { } }, 1\n") && send('V', 5, 0) == 0 && send('V', -1, 0) == 0);
+#define TRACK_OF(name) "ACVS\n3.11.0.12\nSerialisableTrackData\njson\nLinux\n{\n \"data\": {\"program\": {\"mixable\": {\"plugin\": 1}, \"plugin\": {\"version\": 2, \"plugin\": {\"description\": {\"name\": \"" name "\", \"uid\": 1}}}}}}"
+    put_file(TRACK, TRACK_OF("TubeSynth"), 1);
+    bad += expect("the instrument of a track", send('V', 4, 0) == EFFECTS_PAGES && pages_are("return { name = \"TubeSynth\", pages = { } }, 4\n") && access(TRACK, F_OK) != 0);
+    put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\"", 1);
+    bad += expect("a track file that ends too early", send('V', 4, 0) == EFFECTS_PAGES && pages_are("return { name = \"\", pages = { } }, 4\n"));
+
+    // The sound of a drum track: pad 1 has a sample and a changed point, pad 2 nothing, pad 3 an oscillator.
+#define VALUE(name, value) "\"" name "\": {\"value0\": " value "}"
+#define PART(sample, on, osc, points) "{\"layersv\": [{\"sampleName\": \"" sample "\", \"oscillatorMode\": " on ", \"OscillatorType\": \"" osc "\"}, {\"sampleName\": \"\"}], \"triggerMode\": 2, " \
+    "\"noteCounters\": {\"value1\": 9}, \"synthSection\": {\"rampData\": {\"value0\": 0.5}, \"lfoData\": {\"value1\": {\"lfoDelay\": 0.25, \"lfoDelaySync\": 3, \"lfoWaveformType\": 5, \"lfoReset\": true}}, \"ampEnvelope\": {" VALUE("AttackCurve", "0.5") ", " VALUE("DecayCurve", "0.25") "}}, \"modLinks\": [" points "]}"
+#define POINT(source, amount, on) "{\"link.source\": " source ", \"link.target\": 0, \"link.min\": 0.0, \"link.max\": 1.0, \"link.amount\": " amount ", \"link.bipolar\": " on "}"
+    put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" PART("A \\\"b\\\"", "false", "Sine", POINT("0", "1.0", "false") "," POINT("11", "-0.5", "true")) ",\n"
+        PART("", "false", "Sine", POINT("0", "1.0", "false")) "," PART("", "true", "Sine", "") "]}}}}", 1);
+#define KEPT "kept = { 0.5, 0, 2, 9, 0, 0, 0, 0, 0, 1, 0.25, 3, 0, 0, 1, 5, 0.5, 0, 1 }, "
+#define REST "0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, "
+    int sounds = send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = true, legacy = false,\n[0] = { points = { [2] = { 11, -0.5, 0, 1, 0, 1, 0, 1, 0, 1, }, }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"A \"b\"\", " KEPT "curves = { 0.5, 0.25, 0.375, " REST "} },\n"
+        "[2] = { points = { }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"Sine\", " KEPT "curves = { 0.5, 0.25, 0.375, " REST "} },\n}\n");
+    bad += expect("the pads of a drum track and their points of the Mod Matrix", sounds);
+    put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" PART("", "false", "Sine", "") "]}, \"keygroup\": {\"modlinksData\": {\"value0\": "
+        POINT("0", "1.0", "false") ", \"value1\": " POINT("23", "0.25", "true") "}, \"legacyMode\": true}}}}", 1);
+    bad += expect("a keygroup track has one Mod Matrix", send('D', 0, 0) == EFFECTS_SOUND &&
+        file_is(SOUND, "return { ok = true, legacy = true,\npoints = { [2] = { 23, 0.25, 0, 1, 0, 1, 0, 1, 0, 1, }, },\n}\n"));
+    put_file(TRACK, "ACVS\nx\n{\"data\": {\"program\": {\"drum\": {\"instruments\": [" PART("A", "false", "Sine", "") "]}, \"keygroup\": {\"legacyMode\": false, "
+        "\"synthSection\": {\"ampEnvelope\": {" VALUE("AttackCurve", "0.75") "}}}}}}", 1);
+    bad += expect("the envelopes that all keygroups share", send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = true, legacy = false,\n"
+        "[0] = { points = { }, layers = 1, layerPlay = 0, samplePlay = 2, poly = 0, muteGroup = 0, name = \"A\", " KEPT "curves = { 0.75, 0.375, 0.375, " REST "} },\n}\n"));
+    put_file(TRACK, TRACK_OF("TubeSynth"), 1);
+    bad += expect("a track with no pads", send('D', 0, 0) == EFFECTS_SOUND && file_is(SOUND, "return { ok = false, legacy = false,\n}\n") && access(TRACK, F_OK) != 0);
+
+    int tells = 1;
+    for (mixer_shown = 0; mixer_shown < 2; mixer_shown++) {
+        tells = tells && send('U', 0, 0) == EFFECTS_STRIPS;
+        char *strips = read_file(STRIPS);
+        tells = tells && strips && strcmp(strips, mixer_shown ? "return { \"t12\", \"\", \"s1\", \"s2\", \"r1\", \"r2\", \"o1\", \"o10\", }\n" : "return { }\n") == 0;
+        free(strips);
+    }
+    bad += expect("the columns of the MPC's mixer", tells);
 
     // The thread and its answers.
     bad += expect("it starts", effects_start());

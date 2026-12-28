@@ -1,15 +1,21 @@
-// Reads the MPC's level meters off its screen and gives them to the S61's Mixer and Track pages.
+// Reads the MPC's level meters off its screen and gives them to the S61's Mixer and Track pages, and what the
+// tracks have on the timeline of its Arrange screen to the Arrange page.
 //
 // A script cannot read levels. While the S61 shows one of those and the MPC its Track Mixer or
 // Main page, this borrows the MPC app's display buffers, maps them read-only and looks at the bars
 // 20 times a second (see meters.c). It changes nothing in the app. Where the buffers cannot be had,
 // or the picture is not one it knows, the S61 shows no meters.
+//
+// The same thread copies the MPC's open window to the S61's page popup, up to 10 times a second (see
+// window.c), and a plugin's page to its page plugin. Only the rows that changed are drawn and sent.
 
 #define _GNU_SOURCE
 #include "levels.h"
 #include "display.h"
+#include "effects.h"
 #include "meters.h"
 #include "screens.h"
+#include "window.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -19,6 +25,7 @@
 #include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +50,15 @@
 #define BORROW_MS 3000                       /* at least this long between two searches for buffers */
 #define AGAIN_MS 4                           /* before another look after a sudden fall, */
 #define AGAIN_MAX 3                          /* at most this often */
+#define COPY_MS 100                          /* between two looks at a window; */
+#define COPY_TURNED_MS 250                   /* a turned picture has to be read as a whole */
+#define POINTER_MS 40                        /* the S61's pointer on a plugin's page moves smoother, */
+#define COPY_IDLE_MS 200                     /* and a page where nothing moves */
+#define COPY_IDLE_AFTER_MS 3000              /* for this long can wait */
+#define SETTLE_MS 6                          /* after a change, look again until it is over, */
+#define SETTLE_MAX 3                         /* at most this often */
+#define MISSING_MS 700                       /* then the S61 shows a page of its own */
+#define LANE_MS 200                          /* between two tracks of the timeline: all 8 take 1.6 s */
 #define CHECK_MS 1000                        /* between two looks whether the app still uses them */
 
 void logf_(const char *fmt, ...);
@@ -63,12 +79,16 @@ void levels_fault(void) {
     if (looking) siglongjmp(give_up, 1);
 }
 
+static atomic_int strips_wanted, strips_found;   /* levels_effects_strips asks the thread */
+static char strip_names[METER_STRIPS][METER_STRIP_NAME];
+
 static double now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 
+#define REST_MS 15                           /* the least between two copies: a page that moves all the time takes long */
 static void sleep_ms(double ms) {
     if (ms <= 0) return;
     struct timespec t = {(time_t)(ms / 1e3), (long)((ms - 1e3 * (int)(ms / 1e3)) * 1e6)};
@@ -99,7 +119,11 @@ static int find_mpc(void) {
 static int find_mpc(void);
 #endif
 
+static struct window window;                 /* the MPC's, as last seen, */
+static struct picture window_picture;        /* and the buffer it was seen in */
+
 static void return_buffers(void) {
+    window_forget(&window);
     while (buffer_count > 0) munmap(buffers[--buffer_count].map, PICTURE_BYTES);
     if (process >= 0) close(process);
     process = -1;
@@ -177,17 +201,18 @@ static void borrow_buffers(void) {
     if (!said++) logf_("meters: %d display buffers%s%s", buffer_count, error ? ", " : "", error ? strerror(error) : "");
 }
 
-static int shown_in(int buffer, int turned, int main_page, struct picture *p) {
+enum { MIXER_PAGE, MAIN_PAGE, ARRANGE_PAGE };
+static int shown_in(int buffer, int turned, int which, struct picture *p) {
     *p = (struct picture){buffers[buffer].map, turned, 0};
-    return main_page ? meters_main_shown(p) : meters_mixer_shown(p);
+    return which == ARRANGE_PAGE ? meters_arrange_shown(p) : which == MAIN_PAGE ? meters_main_shown(p) : meters_mixer_shown(p);
 }
 
 // Find the picture with the meters. Where the app keeps an upright picture, the turned ones are copies
 // that can be older, so they do not count.
-static int find_picture(int main_page, struct picture *p) {
+static int find_picture(int which, struct picture *p) {
     for (int way = 0; way < (upright ? 1 : 2) * buffer_count; way++) {
         int turned = way >= buffer_count;
-        if (!shown_in(way % buffer_count, turned, main_page, p)) continue;
+        if (!shown_in(way % buffer_count, turned, which, p)) continue;
         upright = !turned;
         return 1;
     }
@@ -204,8 +229,8 @@ static void set_level(int level[2], const struct strip *strip) {
     for (int side = 0; side < 2; side++) level[side] = (strip->level[side] * METER_H + METER_FULL / 2) / METER_FULL;
 }
 
-// The levels for the S61's eight tracks and the main output. A track gets a meter only if both its
-// number and its color fit.
+// The levels for the S61's eight tracks and the main output. A track gets a meter only if its place in
+// the mixer and its color both fit.
 static void read_levels(struct picture *p, const struct mixer_view *view, int main_page, int levels[9][2]) {
     struct strip strips[METER_STRIPS];
     if (main_page) {
@@ -214,14 +239,10 @@ static void read_levels(struct picture *p, const struct mixer_view *view, int ma
         if (view->current >= 0 && same_color(strips[0].color, view->track[view->current].color)) set_level(levels[view->current], &strips[0]);
         return;
     }
-    int first = meters_first_track(p);
-    if (first == 0 || view->first <= 0) return;
     meters_read_mixer(p, strips);
-    for (int i = 0; i < 8; i++) {
-        int s = view->first + i - first;
-        if (s < 0 || s >= METER_STRIPS || !strips[s].used || !view->track[i].used) continue;
-        if (same_color(strips[s].color, view->track[i].color)) set_level(levels[i], &strips[s]);
-    }
+    for (int i = 0; i < 8; i++)
+        for (int s = 0; s < METER_STRIPS && view->track[i].used && view->track[i].place; s++)
+            if (strips[s].place == view->track[i].place && same_color(strips[s].color, view->track[i].color)) set_level(levels[i], &strips[s]);
 }
 
 // One look at the picture. Returns 0 if it does not show the meters.
@@ -269,6 +290,119 @@ static int read_steady(const struct mixer_view *view, int main_page, int levels[
     return found;
 }
 
+// What the MPC's Effects tab shows. The script has just opened that, so look at the buffers of now.
+static void look_for_strips(void) {
+    if (buffer_count == 0 || !still_used()) borrow_buffers();
+    looking = 1;
+    for (int way = 0; way < (upright ? 1 : 2) * buffer_count && !strips_found; way++) {
+        struct picture p = {buffers[way % buffer_count].map, way >= buffer_count, 0};
+        if (!meters_effects_strips(&p, strip_names)) continue;
+        upright = way < buffer_count;
+        strips_found = 1;
+    }
+    looking = 0;
+}
+
+int levels_effects_strips(char strips[METER_STRIPS][METER_STRIP_NAME]) {
+    strips_found = 0;
+    strips_wanted = 1;
+    for (int i = 0; i < 50 && strips_wanted; i++) sleep_ms(10);
+    if (strips_wanted || !strips_found) return 0;        // a late answer waits for the next question
+    memcpy(strips, strip_names, sizeof strip_names);
+    return 1;
+}
+
+// ---- the MPC's window
+// One look at the window, or for it.
+static int look_at_window(void) {
+    int seen = WINDOW_NONE;
+    if (window.found) seen = window_look(&window_picture, &window);
+    for (int way = 0; way < (upright ? 1 : 2) * buffer_count && seen == WINDOW_NONE; way++) {
+        window_picture = (struct picture){buffers[way % buffer_count].map, way >= buffer_count, 0};
+        seen = window_look(&window_picture, &window);
+        if (seen != WINDOW_NONE) upright = !window_picture.turned;
+    }
+    return seen;
+}
+
+// Send what has changed to the S61. Returns 0 if there is no window.
+static int copy_window(unsigned number, double *wait) {
+    static unsigned last;
+    static int tabs;                         // the ones the script knows
+    static double last_seen, last_new;
+    if (number != last) {
+        window_forget(&window);
+        last_seen = last_new = now_ms();
+        last = number;
+        tabs = -1;
+    }
+    int plugin = display_plugin(window.pointer);
+    window.plugin = plugin > 0;
+    window.turning = plugin == 2;
+    looking = 1;
+    int seen = look_at_window();
+    // The MPC may be drawing just now: wait for the rest rather than show half of it.
+    for (int i = 0; i < SETTLE_MAX && (seen == WINDOW_CHANGED || seen == WINDOW_TORN); i++) {
+        sleep_ms(SETTLE_MS);
+        seen = look_at_window();
+    }
+    looking = 0;
+    if (!window.found) {
+        if (now_ms() - last_seen > MISSING_MS) display_copy(number, 0, 0, NULL);
+        return 0;
+    }
+    last_seen = now_ms();
+    if (window_draw(&window)) {
+        display_copy(number, window.new_from, window.new_to, window.picture);
+        last_new = last_seen;
+    }
+    window_taken(&window);
+    if (window.plugin && window_tabs(&window) != tabs) {
+        tabs = window_tabs(&window);
+        effects_say(PLUGIN_TABS + tabs);
+    }
+    if (window.plugin && !window_picture.turned) *wait = window.pointer[0] >= 0 ? POINTER_MS : last_seen - last_new > COPY_IDLE_AFTER_MS ? COPY_IDLE_MS : COPY_MS;
+    return 1;
+}
+
+// What the next of the S61's tracks has on the MPC's timeline. Returns 0 if the picture does not show it.
+static int read_parts(const struct mixer_view *view) {
+    static struct mixer_view last_view;
+    static unsigned char last[8][LANE_CELLS];
+    static int turn, odd;
+    struct lane lanes[LANES_MAX];
+    struct picture p;
+    unsigned char cells[LANE_CELLS];
+    char digits[LANE_CELLS / 4 + 1] = "";
+    if (memcmp(&last_view, view, sizeof last_view) != 0) memset(last, 0, sizeof last), turn = 0;
+    last_view = *view;
+    for (int i = 0; i < 8 && !view->track[turn].used; i++) turn = (turn + 1) % 8;
+    int track = turn, found = 0, shown = 0;
+    looking = 1;
+    shown = find_picture(ARRANGE_PAGE, &p);
+    if (shown && view->first > 0) {
+        // The MPC's first lane is track 1. Only if every color fits are they the tracks we think.
+        int count = meters_find_lanes(&p, lanes), at = view->first - 1 + track;
+        found = at < count;
+        for (int i = 0; i < 8 && view->first - 1 + i < count; i++)
+            found = found && (!view->track[i].used || same_color(lanes[view->first - 1 + i].color, view->track[i].color));
+        if (found) meters_read_lane(&p, &lanes[at], odd, cells);
+    }
+    looking = 0;
+    if (++turn == 8) turn = 0, odd ^= 1;
+    if (!found) return shown;
+    // The MPC clears what it draws again. So a part is gone only if two readings do not have it.
+    for (int k = 0; k < LANE_CELLS / 4; k++) {
+        int digit = 0;
+        for (int bit = 0; bit < 4; bit++) digit = digit << 1 | (cells[4 * k + bit] || last[track][4 * k + bit]);
+        digits[k] = "0123456789abcdef"[digit];
+    }
+    digits[LANE_CELLS / 4] = 0;
+    memcpy(last[track], cells, sizeof cells);
+    display_parts(view, track, digits);
+    return 1;
+}
+
 static void *run_levels(void *unused) {
     (void)unused;
     // Stay out of the way of the audio: low priority, and off the cores the MPC keeps for it.
@@ -285,21 +419,27 @@ static void *run_levels(void *unused) {
         struct mixer_view view;
         looking = 0;
         return_buffers();
+        display_copies(0);
         if (display_mixer(&view)) display_levels(&view, none);
-        logf_("meters: the MPC's picture went away; no more meters");
+        logf_("meters: the MPC's picture went away; no more meters and windows");
         return NULL;
     }
+    display_copies(1);
     for (;;) {
         struct mixer_view view;
         double start = now_ms();
-        if (!display_mixer(&view)) {
+        if (strips_wanted) {
+            look_for_strips();
+            strips_wanted = 0;
+        }
+        unsigned number = display_window();
+        if (!number && !display_mixer(&view)) {
             return_buffers();
             found = 0;
             borrowed = -BORROW_MS;
             sleep_ms(IDLE_MS);
             continue;
         }
-        int levels[9][2], main_page = strcmp(view.source, "main") == 0;
         if (buffer_count > 0 && start - checked >= CHECK_MS) {
             checked = start;
             if (!still_used()) {
@@ -314,6 +454,19 @@ static void *run_levels(void *unused) {
             borrow_buffers();
             borrowed = checked = start;
         }
+        if (number) {
+            double wait = window_picture.turned ? COPY_TURNED_MS : COPY_MS;
+            found = copy_window(number, &wait);
+            double left = wait - (now_ms() - start);
+            sleep_ms(left > REST_MS ? left : REST_MS);
+            continue;
+        }
+        if (strcmp(view.source, "arrange") == 0) {
+            found = read_parts(&view);
+            sleep_ms(LANE_MS - (now_ms() - start));
+            continue;
+        }
+        int levels[9][2], main_page = strcmp(view.source, "main") == 0;
         found = read_steady(&view, main_page, levels);
         display_levels(&view, (const int (*)[2])levels);
         sleep_ms(READ_MS - (now_ms() - start));

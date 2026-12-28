@@ -1,6 +1,7 @@
 #include "meters.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #define WIDTH 1280
@@ -10,6 +11,7 @@
 #define COLOR_ROW 3                          /* beside the handle that hangs into strips 4 and 5 */
 #define BOTTOM_ROW 651                       /* the row under the bars */
 #define TAB_ROW 741
+#define SHIFT_MAX 8
 
 static const int columns[2] = { 64, 99 };    /* inside the first strip's two bars */
 
@@ -36,22 +38,36 @@ static int has_track(uint32_t color) {
     return red(color) > 60 || green(color) > 60 || blue(color) > 60;
 }
 
-int meters_mixer_shown(struct picture *p) {
-    // The red line over the first tab, the gray ones over the second and third, black between them.
-    if (!near(look(p, 100, TAB_ROW), 211, 17, 69) || !near(look(p, 320, TAB_ROW), 36, 36, 40) ||
-        !near(look(p, 530, TAB_ROW), 36, 36, 40) || !near(look(p, 212, TAB_ROW), 0, 0, 0)) {
+// 1 if a tab of the Track Mixer, 0-3, is the one marked, with nothing over it.
+static int tab_marked(struct picture *p, int tab) {
+    // The red line over that tab, the gray ones over the others, black between them.
+    if (!near(look(p, 212, TAB_ROW), 0, 0, 0)) {
         return 0;
     }
-    // Two black pixels to the right of each track, a pixel or two apart from page to page. While the
-    // mixer is being dragged sideways they are somewhere else.
+    for (int t = 0; t < 4; ++t) {
+        uint32_t line = look(p, 106 + 213 * t, TAB_ROW);
+        if (t == tab ? !near(line, 211, 17, 69) : !near(line, 36, 36, 40)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// 1 if the strips stand in their places. gaps: there can be an empty place before a strip.
+static int in_place(struct picture *p, int gaps) {
+    // Two black pixels to the right of each track, a pixel or two apart from page to page, and 5 further right
+    // at the end, where the outputs are. While the mixer is being dragged sideways they are somewhere else.
     int tracks = 0;
     for (int s = 0; s < METER_STRIPS - 1; ++s) {
         if (!has_track(look(p, COLOR_COLUMN + s * STRIP_STEP, COLOR_ROW))) {
+            if (gaps) {
+                continue;
+            }
             break;
         }
         ++tracks;
         int black = 0;
-        for (int x = 158; x <= 164; ++x) {
+        for (int x = 158; x <= 167; ++x) {
             black += look(p, x + s * STRIP_STEP, 400) == 0;
         }
         if (black < 1 || black > 4) {
@@ -60,6 +76,8 @@ int meters_mixer_shown(struct picture *p) {
     }
     return tracks > 0;
 }
+
+int meters_mixer_shown(struct picture *p) { return tab_marked(p, 0) && in_place(p, 0); }
 
 // How high a bar reaches. The fader's line can cross it and a peak line can hang over it, but both
 // are thinner than 6 rows, so two rows 6 apart that have the color belong to the bar. The search
@@ -80,48 +98,6 @@ static int bar_level(struct picture *p, int x, int bottom, uint32_t color) {
     // The 3 rows that are always drawn are the "inf" line.
     int level = bottom - top;
     return level <= 3 ? 0 : level > METER_FULL ? METER_FULL : level;
-}
-
-// Submixes, returns and outputs are numbered from 1 as well, but have icons of their own: the first two
-// a line on top with little below it, the last a line at the bottom with a gap above it.
-#define ICON_X 10                            /* where an icon can be */
-#define ICON_W 21
-static int is_other(struct picture *p, int s) {
-    enum { TOP, MIDDLE, GAP, BASE, ROWS };
-    static const int rows[ROWS] = { 19, 22, 28, 30 };
-    int shade[ROWS][ICON_W], most = 0, count[ROWS] = { 0 }, longest[ROWS] = { 0 };
-    uint32_t behind = look(p, s * STRIP_STEP + 100, 12);
-    for (int row = 0; row < ROWS; ++row) {
-        for (int x = 0; x < ICON_W; ++x) {
-            shade[row][x] = distance(look(p, s * STRIP_STEP + ICON_X + x, rows[row]), behind);
-            most = shade[row][x] > most ? shade[row][x] : most;
-        }
-    }
-    if (most < 60) {
-        return 0;
-    }
-    for (int row = 0; row < ROWS; ++row) {
-        for (int x = 0, run = 0; x < ICON_W; ++x) {
-            int lit = shade[row][x] * 3 >= most;
-            count[row] += lit;
-            run = lit ? run + 1 : 0;
-            longest[row] = run > longest[row] ? run : longest[row];
-        }
-    }
-    return (longest[TOP] >= 12 && count[MIDDLE] <= 5) || (longest[BASE] >= 11 && count[GAP] == 0);
-}
-
-void meters_read_mixer(struct picture *p, struct strip strips[METER_STRIPS]) {
-    // The tracks come first, so all strips left of a track are tracks.
-    for (int s = METER_STRIPS - 1, tracks = 0; s >= 0; --s) {
-        struct strip *strip = &strips[s];
-        strip->color = look(p, COLOR_COLUMN + s * STRIP_STEP, COLOR_ROW);
-        strip->used = has_track(strip->color) && (tracks || !is_other(p, s));
-        tracks = tracks || strip->used;
-        for (int side = 0; side < 2; ++side) {
-            strip->level[side] = strip->used ? bar_level(p, columns[side] + s * STRIP_STEP, BOTTOM_ROW, strip->color) : 0;
-        }
-    }
 }
 
 // ---------------------------------------------------------------- track numbers
@@ -196,13 +172,22 @@ static int read_digit(int shade[DIGIT_H][NUMBER_W], int from, int end) {
     return best_off <= WORST_MATCH && next_off - best_off >= BEST_LEAD ? best : -1;
 }
 
+// How far the strips are to the right of their usual place: 4 at the end of the mixer, where the outputs are.
+static int strips_shift(struct picture *p) {
+    int x = 158;
+    while (x < 167 && look(p, x, 400) != 0) {
+        ++x;
+    }
+    return x >= 164 ? 4 : 0;
+}
+
 // The number in a strip's header, or 0. It has the track's color, or black or white on the track's color.
 static int read_number(struct picture *p, int s) {
-    int shade[DIGIT_H][NUMBER_W], most = 0, number = 0, from = -1;
+    int shade[DIGIT_H][NUMBER_W], most = 0, number = 0, from = -1, left = NUMBER_X + strips_shift(p);
     uint32_t behind = look(p, s * STRIP_STEP + 100, 12);
     for (int y = 0; y < DIGIT_H; ++y) {
         for (int x = 0; x < NUMBER_W; ++x) {
-            shade[y][x] = distance(look(p, s * STRIP_STEP + NUMBER_X + x, NUMBER_Y + y), behind);
+            shade[y][x] = distance(look(p, s * STRIP_STEP + left + x, NUMBER_Y + y), behind);
             most = shade[y][x] > most ? shade[y][x] : most;
         }
     }
@@ -237,6 +222,130 @@ int meters_first_track(struct picture *p) {
     return first;
 }
 
+// ---------------------------------------------------------------- strips
+// Submixes, returns and outputs are numbered from 1 as well, but have icons of their own. Five rows tell them
+// apart:       submix           return           output
+//   19         a line           a line           the tip of a crown
+//   22         its two ends     its right end    three tips
+//   24         a line           an arrow's head  a line
+//   28         an arrow         its shaft        nothing
+//   30         the arrow's tip  a line           a line
+#define ICON_X 10                            /* where an icon can be */
+#define ICON_W 22
+static char kind_of(struct picture *p, int s) {
+    enum { TOP, UPPER, MIDDLE, GAP, BASE, ROWS };
+    static const int rows[ROWS] = { 19, 22, 24, 28, 30 };
+    int shade[ROWS][ICON_W], most = 0, count[ROWS] = { 0 }, longest[ROWS] = { 0 };
+    uint32_t behind = look(p, s * STRIP_STEP + 100, 12);
+    for (int row = 0; row < ROWS; ++row) {
+        for (int x = 0; x < ICON_W; ++x) {
+            shade[row][x] = distance(look(p, s * STRIP_STEP + ICON_X + x, rows[row]), behind);
+            most = shade[row][x] > most ? shade[row][x] : most;
+        }
+    }
+    if (most < 60) {
+        return 'T';
+    }
+    for (int row = 0; row < ROWS; ++row) {
+        for (int x = 0, run = 0; x < ICON_W; ++x) {
+            int lit = shade[row][x] * 3 >= most;
+            count[row] += lit;
+            run = lit ? run + 1 : 0;
+            longest[row] = run > longest[row] ? run : longest[row];
+        }
+    }
+    int line_on_top = longest[TOP] >= 12 && count[UPPER] <= 5;
+    int line_below = longest[BASE] >= 11 && count[GAP] == 0;
+    if (line_on_top && !line_below && longest[MIDDLE] >= 12 && longest[BASE] <= 5 && count[UPPER] >= 3) {
+        return 'B';
+    } else if (line_on_top && !line_below && longest[MIDDLE] >= 4 && longest[MIDDLE] <= 9 && longest[BASE] >= 7 && count[UPPER] <= 3) {
+        return 'R';
+    } else if (line_below && !line_on_top && longest[MIDDLE] >= 12 && count[TOP] <= 4) {
+        return 'O';
+    }
+    return line_on_top || line_below ? '?' : 'T';
+}
+
+// The submixes, returns and outputs from strip s on. They always come in the same order, so the numbers of
+// the first and the last strip and the icons of all have to agree. If they do not, none has a place.
+static void place_masters(struct picture *p, struct strip strips[METER_STRIPS], const char kinds[METER_STRIPS], int s) {
+    int last = s;
+    while (last + 1 < METER_STRIPS && strips[last + 1].used) {
+        ++last;
+    }
+    int first_place = meters_place(kinds[s], read_number(p, s));
+    if (first_place == 0 || (last > s && meters_place(kinds[last], read_number(p, last)) != first_place + last - s)) {
+        return;
+    }
+    for (int i = s; i <= last; ++i) {
+        int place = first_place + i - s;
+        if (kinds[i] != (place <= MASTERS + 8 ? 'B' : place <= MASTERS + 12 ? 'R' : 'O')) {
+            return;
+        }
+    }
+    for (int i = s; i <= last; ++i) {
+        strips[i].place = first_place + i - s;
+    }
+}
+
+void meters_read_mixer(struct picture *p, struct strip strips[METER_STRIPS]) {
+    // The tracks come first, so all strips left of a track are tracks.
+    char kinds[METER_STRIPS];
+    int tracks = 0;
+    for (int s = METER_STRIPS - 1; s >= 0; --s) {
+        struct strip *strip = &strips[s];
+        strip->color = look(p, COLOR_COLUMN + s * STRIP_STEP, COLOR_ROW);
+        strip->used = has_track(strip->color);
+        strip->place = 0;
+        kinds[s] = !strip->used ? 0 : tracks ? 'T' : kind_of(p, s);
+        tracks = tracks ? tracks : kinds[s] == 'T' ? s + 1 : 0;
+    }
+    int first = tracks > 1 ? meters_first_track(p) : tracks ? read_number(p, 0) : 0;
+    for (int s = 0; s < tracks && first; ++s) {
+        strips[s].place = strips[s].used ? first + s : 0;
+    }
+    for (int s = tracks; s < METER_STRIPS; ++s) {        // after the tracks can be the place for a new one
+        if (strips[s].used) {
+            place_masters(p, strips, kinds, s);
+            break;
+        }
+    }
+    for (int s = 0; s < METER_STRIPS; ++s) {
+        for (int side = 0; side < 2; ++side) {
+            strips[s].level[side] = strips[s].used ? bar_level(p, columns[side] + s * STRIP_STEP, BOTTOM_ROW, strips[s].color) : 0;
+        }
+    }
+}
+
+int meters_effects_strips(struct picture *p, char strips[METER_STRIPS][METER_STRIP_NAME]) {
+    if (!tab_marked(p, 3)) {
+        return 0;
+    }
+    // At its far end the mixer stands a few pixels further right than among the tracks, at the submixes further left.
+    int shift = -SHIFT_MAX, first = 0;
+    while (first < METER_STRIPS - 2 && !has_track(look(p, COLOR_COLUMN + first * STRIP_STEP, COLOR_ROW))) {
+        ++first;
+    }
+    while (shift < SHIFT_MAX && look(p, (first + 1) * STRIP_STEP + 2 + shift, 400) != 0) {
+        ++shift;
+    }
+    struct picture moved = *p;
+    moved.pixels = p->turned ? p->pixels - shift * HEIGHT : p->pixels + shift;
+    p = &moved;
+    if (!in_place(p, 1)) {
+        return 0;
+    }
+    for (int s = 0; s < METER_STRIPS; ++s) {
+        int number = has_track(look(p, COLOR_COLUMN + s * STRIP_STEP, COLOR_ROW)) ? read_number(p, s) : 0;
+        strips[s][0] = '\0';
+        char kind = number > 0 && number < 1000 ? kind_of(p, s) : '?';
+        if (kind != '?') {
+            snprintf(strips[s], METER_STRIP_NAME, "%c%d", kind == 'T' ? 't' : kind == 'B' ? 's' : kind == 'R' ? 'r' : 'o', number);
+        }
+    }
+    return 1;
+}
+
 // ---------------------------------------------------------------- the Main page
 #define MAIN_CAP_ROW 120                     /* the colored line on top of each of the two meters */
 #define MAIN_BOTTOM_ROW 730                  /* the row under the bars */
@@ -260,6 +369,60 @@ void meters_read_main(struct picture *p, struct strip strips[2]) {
         strips[m].color = look(p, main_caps[m], MAIN_CAP_ROW);
         for (int side = 0; side < 2; ++side) {
             strips[m].level[side] = bar_level(p, main_columns[m][side], MAIN_BOTTOM_ROW, strips[m].color);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Arrange
+#define ARRANGE_X0 130                       /* the timeline */
+#define ARRANGE_X1 1272
+#define ARRANGE_Y0 230
+#define ARRANGE_Y1 736
+#define LANE_COLOR_X 3                       /* the track's color, left of its name */
+
+int meters_arrange_shown(struct picture *p) {
+    // The red line under the first tab, the bar below it, and the buttons at the bottom. A window dims them all.
+    return near(look(p, 40, 104), 211, 17, 69) && near(look(p, 300, 90), 23, 23, 23) && near(look(p, 1200, 104), 23, 23, 23) &&
+           near(look(p, 850, 770), 0, 0, 0) && near(look(p, 30, 770), 23, 23, 23) && near(look(p, 640, 742), 0, 0, 0);
+}
+
+int meters_find_lanes(struct picture *p, struct lane lanes[LANES_MAX]) {
+    int count = 0;
+    // One black row between two lanes. A name can reach into the colored edge at the right, not at the left.
+    for (int y = ARRANGE_Y0, start = -1; y <= ARRANGE_Y1; ++y) {
+        uint32_t color = y < ARRANGE_Y1 ? look(p, LANE_COLOR_X, y) : 0;
+        int line = !has_track(color) || (start >= 0 && distance(color, look(p, LANE_COLOR_X, y - 1)) > 60 && y - start > 8);
+        if (line && start >= 0) {
+            if (y - start >= 8 && count < LANES_MAX) {
+                lanes[count++] = (struct lane){ start, y - start, look(p, LANE_COLOR_X, (start + y) / 2) };
+            }
+            start = -1;
+        } else if (!line && start < 0) {
+            start = y;
+        }
+    }
+    return count;
+}
+
+// The timeline and its grid are gray, the lines of the loop and the playhead white and one pixel wide. What lies on
+// it has the track's color; on a gray or white track only its width tells.
+static int is_colored(uint32_t c) {
+    int high = red(c) > green(c) ? red(c) : green(c), low = red(c) < green(c) ? red(c) : green(c);
+    return (blue(c) > high ? blue(c) : high) - (blue(c) < low ? blue(c) : low) > 40;
+}
+
+void meters_read_lane(struct picture *p, const struct lane *lane, int odd, unsigned char cells[LANE_CELLS]) {
+    int colored = is_colored(lane->color);
+    for (int cell = 0; cell < LANE_CELLS; ++cell) {
+        int from = ARRANGE_X0 + 1 + cell * (ARRANGE_X1 - ARRANGE_X0 - 1) / LANE_CELLS;
+        int to = ARRANGE_X0 + 1 + (cell + 1) * (ARRANGE_X1 - ARRANGE_X0 - 1) / LANE_CELLS;
+        cells[cell] = 0;
+        // The thinnest note is 3 rows high.
+        for (int x = from + odd; x < to && !cells[cell]; x += 2) {
+            for (int y = lane->y + 2; y < lane->y + lane->h - 2 && !cells[cell]; y += 2) {
+                uint32_t c = look(p, x, y);
+                cells[cell] = colored ? is_colored(c) : red(c) > 130 && red(look(p, x + 1, y)) > 130 && red(look(p, x + 2, y)) > 130;
+            }
         }
     }
 }

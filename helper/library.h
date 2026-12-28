@@ -6,6 +6,7 @@
 
 #include <limits.h>
 #include <stddef.h>
+#include <sys/stat.h>
 
 #ifndef EFFECTS_FOLDER
 #define EFFECTS_FOLDER "/tmp/s61fx"          /* must match the script */
@@ -21,7 +22,11 @@ void logf_(const char *fmt, ...);
 int load_zlib(void);                         /* before any of the rest; 0 if it is missing */
 int is_folder(const char *path);
 char *read_file(const char *path);           /* unpacked if it is gzip, with a 0 after it, or NULL */
+int same_file(const struct stat *a, const struct stat *b);
 int read_start(const char *path, char *to, unsigned size);
+void *open_packed(const char *path);          /* to read bit by bit what can be megabytes: NULL if it is not there */
+int read_packed(void *file, char *to, unsigned size);            /* how many bytes: 0 at the end, -1 if it is broken */
+void close_packed(void *file);
 int write_file(const char *path, const char *data, size_t size);
 void look_in(const char *folder, void (*look)(const char *));    /* each folder in it */
 

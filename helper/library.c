@@ -107,6 +107,16 @@ char *read_file(const char *path) {
     return data;
 }
 
+// Whether nobody has written to a file since the last look.
+int same_file(const struct stat *a, const struct stat *b) {
+    return a->st_ino == b->st_ino && a->st_size == b->st_size && a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
+           a->st_mtim.tv_nsec == b->st_mtim.tv_nsec;
+}
+
+void *open_packed(const char *path) { return gz_open(path, "rb"); }
+int read_packed(void *file, char *to, unsigned size) { return gz_read(file, to, size); }
+void close_packed(void *file) { gz_close(file); }
+
 int write_file(const char *path, const char *data, size_t size) {
     void *f = gz_open(path, "wb1");
     if (!f) return 0;

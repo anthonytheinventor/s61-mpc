@@ -1,6 +1,8 @@
 // Tests instruments.c on a PC with a folder that looks like an MPC's drives. Run helper/test.sh.
 #include "library.c"
 #include "instruments.c"
+#include "notes.c"
+#include <fcntl.h>
 #include <unistd.h>
 
 static char shown[SLOT_COUNT][SLOT_SIZE];
@@ -65,6 +67,20 @@ static int tells(const char *path) {
     return 0;
 }
 
+// projects.lua with its numbers as letters again.
+static char *projects_text(void) {
+    char *text = read_file(PROJECTS_FILE), *to = text;
+    if (!text) return strdup("");
+    unlink(PROJECTS_FILE);
+    for (const char *p = text; *p;) {
+        unsigned c;
+        if (*p == '\\' && sscanf(p + 1, "%3u", &c) == 1) { *to++ = (char)c; p += 4; }
+        else *to++ = *p++;
+    }
+    *to = 0;
+    return text;
+}
+
 int main(void) {
     char folder[] = "/tmp/s61instrumentsXXXXXX";
     int bad = 0;
@@ -78,6 +94,54 @@ int main(void) {
     instrument("AIR - MPC - AIR Compressor", "000-Init", "name=\"AIR Compressor\" format=\"MPC\" file=\"MPC:AIR Compressor\" isInstrument=\"1\"");
     put_file("root/media/My Card/VST2 Plugins/me - VST - Keys/plugin.json", "{\"name\": \"Keys \\\"A\\\" & B\", \"manufacturer\": \"me <x>\", \"kind\": \"instrument\", \"uid\": \"AcKy\"}", 0);
     put_file("root/media/My Card/VST2 Plugins/me - VST - Wob/plugin.json", "{\"name\": \"Wob\", \"manufacturer\": \"me\", \"kind\": \"effect\", \"uid\": \"AcWb\"}", 0);
+
+    // The notes and automation of a clip. The file is as the MPC 3.11 writes it, without what is not read.
+#define NOTE(time, n, v, more) "{\"version\": 2, \"time\": " time ", \"type\": 3, \"muted\": false, \"invented\": false, \"note\": {\"note\": " n ", \"velocity\": " v ", \"length\": 240, \"probability\": 90, \"ratchet\": 2, \"modifierValue0\": 0.5, \"modifierActiveState0\": " more "}}"
+#define CLIP(key, events) "{\"key\": " key ", \"value\": {\"startPulses\": 0, \"endPulses\": 7680, \"loopStartPulses\": 0, \"loopEndPulses\": 3840, \"eventList\": {\"events\": [" events "]}, " \
+    "\"timeSignatureList\": {\"timeSignatures\": [{\"beatsPerBar\": 3, \"beatLength\": 960, \"barStart\": 0}]}}}"
+#define AUTOMATION(time, value, invented) "{\"time\": " time ", \"type\": 2, \"invented\": " invented ", \"automation\": {\"note\": 257, \"value\": " value ", \"parameter\": 7}}"
+    static const char track[] = "ACVS\n3.11.0.12\nSerialisableTrackData\njson\nLinux\n{\"data\": {\"name\": \"x\", \"program\": {\"type\": 0, \"customisable\": {\"mapping\": "
+        "[{\"parameterIndex\": \"0 0 0\", \"automationIndex\": 3, \"value\": 0.0, \"name\": \"A \\\"1\\\"\"}]}, \"padNoteMap\": {\"noteForPad\": {\"value0\": 36, \"value1\": 38}}}, "
+        "\"arrangementClipMap\": [" CLIP("0", "") ", " CLIP("1", "") ", " CLIP("2", NOTE("0", "60", "0.5", "false")) "], "
+        "\"sharedClipMap\": [" CLIP("70", NOTE("960", "61", "0.30000001192092896", "true") ", " AUTOMATION("0", "0.75", "true") ", {\"time\": 5, \"type\": 9}") "]}}";
+    notes_start();
+    bad += expect("no track file", notes_command(0) == NOTES_FAILED && access(NOTES_FILE, F_OK) != 0);
+    put_file(TRACK_FILE, track, 1);
+    char *lua = notes_command(70) == NOTES_READ ? read_file(NOTES_FILE) : NULL;
+    bad += expect("a clip's notes", lua && strstr(lua, "{type=0,pads={36,38,-1,") && strstr(lua, "names={3,\"\\065\\032\\034\\049\\034\",}") &&
+        strstr(lua, "clips={{key=70,from=0,to=7680,loopFrom=0,loopTo=3840,beats=3,beat=960,\nnotes={960,61,0.30000001192092896,240,90,2,\"0=0.5;\",\n}") &&
+        strstr(lua, "automation={0,2,257,7,0.75,1,\n},others=1}") && access(TRACK_FILE, F_OK) != 0);
+    free(lua);
+    put_file(TRACK_FILE, track, 1);
+    lua = notes_command(0) == NOTES_READ ? read_file(NOTES_FILE) : NULL;
+    bad += expect("the arrangement's sequences", lua && strstr(lua, "{key=0,") && !strstr(lua, "{key=1,") && strstr(lua, "{key=2,") && strstr(lua, "0,60,0.5,240,90,2,0,\n"));
+    free(lua);
+    // Modifiers: two at once, pan without level, one without a name, a muted note.
+    static const struct { const char *event, *want; } kinds[] = {
+        {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue2\": 0.25, \"modifierActiveState2\": true, \"modifierValue14\": 1e-05, \"modifierActiveState14\": true, \"EnumCerealisationWrapper(selectedModifierType)\": \"Cutoff\"}", "0,60,1,9,100,1,\"14=1e-05;2=0.25;\",\n"},
+        {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue2\": 0.25, \"modifierActiveState2\": true, \"EnumCerealisationWrapper(selectedModifierType)\": \"Tuning (coarse)\"}", "0,60,1,9,100,1,2,\n"},
+        {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue15\": 0.5, \"modifierActiveState15\": true}", "0,60,1,9,100,1,2,\n"},
+        {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue5\": 0.5, \"modifierActiveState5\": true}", "0,60,1,9,100,1,2,\n"},
+        {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue5\": 0.5, \"modifierActiveState5\": true, \"modifierValue6\": 1.0, \"modifierActiveState6\": true, \"EnumCerealisationWrapper(selectedModifierType)\": \"Level\"}", "0,60,1,9,100,1,\"5=0.5;6=1.0;\",\n"},
+        {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue11\": 0.5, \"modifierActiveState11\": true}", "0,60,1,9,100,1,2,\n"},
+        {"\"muted\": true, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue2\": 0.5, \"modifierActiveState2\": true}", "0,60,1,9,100,1,1,\n"},
+    };
+    for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+        char one[2000];
+        snprintf(one, sizeof one, "ACVS\n{\"data\": {\"program\": {\"type\": 3}, \"arrangementClipMap\": [], \"sharedClipMap\": [{\"key\": 70, \"value\": {\"startPulses\": 0, \"endPulses\": 7680, "
+            "\"eventList\": {\"events\": [{\"time\": 0, \"type\": 3, %s}]}}}]}}", kinds[i].event);
+        put_file(TRACK_FILE, one, 1);
+        lua = notes_command(70) == NOTES_READ ? read_file(NOTES_FILE) : NULL;
+        bad += expect("a note's modifiers", lua && strstr(lua, kinds[i].want));
+        free(lua);
+    }
+    put_file(TRACK_FILE, track, 1);
+    bad += expect("no such clip", notes_command(3) == NOTES_FAILED && access(NOTES_FILE, F_OK) != 0);
+    char *half = strdup(track);
+    half[sizeof track - 40] = 0;
+    put_file(TRACK_FILE, half, 1);
+    bad += expect("half a file", notes_command(70) == NOTES_FAILED);
+    free(half);
 
     // Instruments.
     bad += expect("the instruments open", send('I', 0) == INSTRUMENTS_TAB + SYNTH && instruments_open());
@@ -133,7 +197,7 @@ int main(void) {
     bad += expect("the marked one shows what it has", is(S_FX_NOTE, "2 KEYGROUPS") & is(S_FX_ITEM, "alto") & is(S_FX_ITEM + 1, "Cello") & is(S_FX_ITEM + 2, ""));
     bad += expect("a push opens it", send('P', 0) == INSTRUMENTS_OPENED && is(S_FX_LIST_SLOT, "Strings & Co") & is(S_FX_LIST, "alto") & is(S_FX_LIST + 1, "Cello") & is(S_FX_SIDE, "1") & is(S_FX_ROW, "0"));
     finish();
-    bad += expect("samples beside a new keygroup", is(S_FX_KIND, "keygroup") & is(S_FX_ITEM, "2") & is(S_FX_ITEM + 1, "0.1 MB") && facts.bytes == 3);
+    bad += expect("samples beside a new keygroup", is(S_FX_KIND, "keygroup") & is(S_FX_ITEM, "2, 1 missing") & is(S_FX_ITEM + 1, "0.1 MB") && facts.bytes == 3);
     send('T', 9);
     finish();
     bad += expect("samples of an older one, each once", is(S_FX_TITLE, "Cello") & is(S_FX_ITEM, "2") && facts.bytes == 15);
@@ -170,18 +234,89 @@ int main(void) {
     finish();
     bad += expect("so does an expansion", is(S_FX_LIST, "") & is(S_FX_KIND, "none") & is(S_FX_LIST_SLOT, "Keygroup track") && send('P', 0) == INSTRUMENTS_OPENED);
 
+    // Drum kits: the same lists, of the other files. What a file was is remembered from the look for keygroups.
+    if (rename("gone2", "root/storage/Expansions") != 0) return 1;
+    #define FACTORY_FOLDER "root/usr/share/Akai/SME0/Factory Tracks/"
+    put_file(FACTORY_FOLDER "First-Kit.xtd", JSON("0", "\"sampleFile\": \"kick.wav\""), 1);
+    put_file(FACTORY_FOLDER "First-Kit_[TrackData]/kick.wav", "1234567", 0);
+    put_file(FACTORY_FOLDER "first-keys.xty", "ACVS\n", 1);
+    put_file(PACK "com.x.drums/More/New.xpm", JSON("0", "\"sampleFile\": \"a.wav\", \"sampleFile\": \"a.wav\""), 1);
+    put_file(PACK "com.x.drums/More/New_[ProgramData]/a.wav", "123", 0);
+    put_file("root/storage/MPC Documents/Mine/Beat.xtd", "ACVS\n", 1);
+    send('F', 0);
+    send('C', 0);
+    size_t known = seen_count;
+    bad += expect("the kits open on tabs of their own", send('I', 2) == INSTRUMENTS_TAB + EXPANSIONS && is(S_FX_LIST_SLOT, "Drum track"));
+    finish();
+    bad += expect("only expansions with kits, and the MPC's own", is(S_FX_LIST, "/com.x.drums") & is(S_FX_LIST + 1, "/Factory Tracks") & is(S_FX_LIST + 2, "/Strings & Co") & is(S_FX_LIST + 3, "") & is(S_FX_NOTE, "2 KITS") & is(S_FX_ITEM, "Kit") & is(S_FX_ITEM + 1, "New"));
+    bad += expect("files looked at before are not read again", seen_count == known + 1);
+    send('P', 0);
+    finish();
+    bad += expect("an old kit", is(S_FX_LIST_SLOT, "com.x.drums") & is(S_FX_KIND, "kit") & is(S_FX_NOTE, "KIT") & is(S_FX_ITEM, "0") & is(S_FX_ITEM + 1, "-"));
+    send('T', 1);
+    finish();
+    bad += expect("a new one with its samples, each once", is(S_FX_TITLE, "New") & is(S_FX_ITEM, "1") && facts.bytes == 3);
+    bad += expect("which loads", send('P', 9) == INSTRUMENTS_LOAD && tells(PACK "com.x.drums/More/New.xpm") && told_number == 9);
+    send('L', 0);
+    send('T', 1);
+    send('P', 0);
+    finish();
+    bad += expect("a track file is a kit too, with its samples", is(S_FX_LIST_SLOT, "Factory Tracks") & is(S_FX_LIST, "First-Kit") & is(S_FX_LIST + 1, "") & is(S_FX_ITEM, "1") && facts.bytes == 7);
+    send('F', 1);
+    bad += expect("the user's own", is(S_FX_LIST, "/Mine") & is(S_FX_LIST + 1, "") & is(S_FX_ITEM, "Beat"));
+    send('F', 2);
+    send('R', 0);
+    send('R', 0);
+    finish();
+    int in_kits = is(S_FX_LIST_SLOT, "Expansions") & is(S_FX_NOTE, "FOLDER");
+    send('T', 2);
+    send('C', 0);
+    send('I', 1);
+    bad += expect("the keygroups keep their own place", in_kits && is(S_FX_GROUP, "0") & is(S_FX_LIST_SLOT, "Keygroup track"));
+    send('F', 2);
+    bad += expect("and start at the top of a folder", is(S_FX_LIST_SLOT, "Expansions") & is(S_FX_ROW, "0"));
+    send('L', 0);
+    send('L', 0);
+    send('F', 0);
+    send('C', 0);
+
+    // A long kit is read in pieces: names on their edges count, and another line stops it.
+    Text big = {0};
+    put(&big, "ACVS\n{\"data\": {\"type\": 0,\n");
+    for (int i = 0; i < 9000; i++) {
+        char entry[200];
+        snprintf(entry, sizeof entry, "\"sampleFile\":%*s\"Sample \\\"%d\\\" long name.wav\", \"x\": \"%0*d\",\n", i % 5, "", i % 700, i % 97 + 1, i);
+        put(&big, entry);
+    }
+    put(&big, "}}\n");
+    put_file(PACK "com.x.drums/Huge.xpm", big.data, 1);
+    start_facts(PACK "com.x.drums/Huge.xpm");
+    int pieces = 0;
+    while (reading.path[0]) read_facts_on(), pieces++;
+    bad += expect("a long kit is read in pieces", facts.samples == 700 && pieces == (int)(big.size / PIECE) + 2);
+    free(big.data);
+    start_facts(PACK "com.x.drums/Huge.xpm");
+    read_facts_on();
+    start_facts(PACK "com.x.drums/More/New.xpm");
+    while (reading.path[0]) read_facts_on();
+    bad += expect("another line stops that", facts.samples == 1 && strstr(facts.path, "New.xpm"));
+    start_facts(PACK "com.x.drums/Huge.xpm");
+    send('C', 0);
+    bad += expect("so does closing the list", !reading.file && !reading.path[0]);
+    if (rename("root/storage/Expansions", "gone2") != 0) return 1;
+
     // What is found while the user looks goes above the line marked. A push means the one on the screen.
     put_file(PACK "Mid/M.xpm", XML("Keygroup", ""), 0);
     put_file(PACK "Early/E.xpm", XML("Keygroup", ""), 0);
     put_file(PACK "Early/Folder.xty/Inside.xpm", XML("Keygroup", ""), 0);
     put_file(PACK "Early/Broken.xpm", "\x1f\x8b\x08nonsense", 0);
-    for (int i = 0; i < 2; i++) clear_place(&places[i]);
+    for (int i = 0; i < 2 * KINDS; i++) clear_place(&places[i / 2][i % 2]);
     looked = 0;
     send('C', 0);
     send('I', 1);
-    found_keygroup(PACK "Mid", EXPANSIONS, PACK "Mid/M.xpm");
+    found_file(KEYGROUPS, PACK "Mid", EXPANSIONS, PACK "Mid/M.xpm");
     instruments_show();
-    found_keygroup(PACK "Early", EXPANSIONS, PACK "Early/E.xpm");
+    found_file(KEYGROUPS, PACK "Early", EXPANSIONS, PACK "Early/E.xpm");
     bad += expect("a push opens the folder on the screen", is(S_FX_TITLE, "Mid") && send('P', 0) == INSTRUMENTS_OPENED && is(S_FX_LIST_SLOT, "Mid"));
     look_on();
     send('C', 0);
@@ -203,6 +338,53 @@ int main(void) {
     send('F', 0);
     if (rename("root/storage/Expansions", "gone3") != 0) return 1;
 
+    // Before the MPC opened a project, its file tells of the time before.
+    put_file("root/data/Settings/MPC/CurrentProject", "<VALUE name=\"lastProjectPath\" val=\"/sdcard/Songs/808.xpj\"/>", 0);
+    projects_start();
+
+    // Projects: the newest first, each with a free name for a new version.
+    const char *const songs[] = {"root/sdcard/Songs/Alpha.xpj", "root/sdcard/Songs/Alpha 2.xpj", "root/storage/MPC Documents/Projects/Old & \"new\".xpj"};
+    for (int i = 0; i < 3; i++) {
+        put_file(songs[i], "x", 0);
+        struct timespec at[2] = {{1700000000 + i * 60, 0}, {1700000000 + i * 60, 0}};
+        if (utimensat(AT_FDCWD, songs[i], at, 0) != 0) return 1;
+    }
+    put_file("root/sdcard/Songs/Alpha 2_[ProjectData]/Kick.xpj", "x", 0);
+    put_file("root/sdcard/Songs/Alpha 7_[ProjectData]/Kick.wav", "x", 0);
+    put_file("root/sdcard/Songs/Alphabet 9.xpj", "x", 0);
+    put_file("root/sdcard/Songs/808.xpj", "x", 0);
+    int listed = send('J', 0) == PROJECTS_THERE;
+    char *all = projects_text();
+    const char *first = strstr(all, "\"Alphabet 9\""), *second = strstr(all, "\"Old & \"new\"\""), *third = strstr(all, "\"Alpha 2\""), *last = strstr(all, "\"Alpha\"");
+    bad += expect("the newest projects come first", listed && first && second && third && last && first < second && second < third && third < last && !strstr(all, "Kick"));
+    bad += expect("the next version is one that nothing has", third && strstr(third, "\"/sdcard/Songs/Alpha 8.xpj\"") < last && last && strstr(last, "\"/sdcard/Songs/Alpha 8.xpj\""));
+    bad += expect("a number is only a version after a name", strstr(all, "\"/sdcard/Songs/808 2.xpj\"") && strstr(all, "\"/sdcard/Songs/Alphabet 10.xpj\"") && strstr(all, "new\" 2.xpj\""));
+    bad += expect("an old note of the open project does not count", !strstr(all, "now =") && !strstr(all, "unsaved"));
+    free(all);
+    put_file("root/data/Settings/MPC/CurrentProject", "<VALUE name=\"lastProjectPath\" val=\"/storage/MPC Documents/Projects/Old &amp; &quot;new&quot;.xpj\"/>", 0);
+    struct timespec later[2] = {{1900000000, 0}, {1900000000, 0}};
+    if (utimensat(AT_FDCWD, "root/data/Settings/MPC/CurrentProject", later, 0) != 0) return 1;
+    send('J', 0);
+    all = projects_text();
+    bad += expect("the open project is told", strstr(all, "now = { \"Old & \"new\"\"") && !strstr(all, "unsaved"));
+    free(all);
+    put_file("root/sdcard/Songs/Full 9998.xpj", "x", 0);
+    put_file("root/sdcard/Songs/Full 9999.xpj", "x", 0);
+    send('J', 0);
+    all = projects_text();
+    const char *full = strstr(all, "\"Full 9998\"");
+    bad += expect("no version rather than one that is there", full && strstr(full, "\"\" },"));
+    unlink("root/sdcard/Songs/Full 9998.xpj");
+    unlink("root/sdcard/Songs/Full 9999.xpj");
+    free(all);
+    put_file("root/data/Settings/MPC/CurrentProject", "<VALUE name=\"lastProjectPath\" val=\"\"/>", 0);
+    later[0].tv_sec = later[1].tv_sec = 1900000060;
+    if (utimensat(AT_FDCWD, "root/data/Settings/MPC/CurrentProject", later, 0) != 0) return 1;
+    send('J', 0);
+    all = projects_text();
+    bad += expect("and that it has no file yet", !strstr(all, "now =") && strstr(all, "unsaved = true"));
+    free(all);
+
     // Many of them.
     for (int i = 0; i < 1500; i++) {
         char path[PATH_MAX];
@@ -216,7 +398,7 @@ int main(void) {
     int rows = line_count();
     bad += expect("a scroll bar for a long list", rows == 40 && is(S_FX_ROW, "6") & is(S_FX_LIST + 6, "/Pack 39") & is(S_FX_BAR, "160 33"));
 
-    for (int i = 0; i < 2; i++) clear_place(&places[i]);
+    for (int i = 0; i < 2 * KINDS; i++) clear_place(&places[i / 2][i % 2]);
     clear_list(&disks.rows);
     char command[PATH_MAX + 20];
     snprintf(command, sizeof command, "rm -r '%s'", folder);

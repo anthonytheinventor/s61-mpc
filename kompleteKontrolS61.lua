@@ -17,9 +17,13 @@
 -- While the MPC shows its Track Mixer they work the Mixer page: the 8 tracks in the group of 8 that
 -- holds the current track (tracks 1-8, 9-16, ...). After the last tracks come two more groups: returns
 -- 1-4 with the first 4 outputs, and the submixes. The knobs move one row at a time: Volume, Pan,
--- Monitor or Send 1-4. A page button goes back to the page that was there before.
--- In Clip Launch they move the same row for the 8 tracks shown, and in the Step Sequencer the
--- velocities of 8 steps. With Shift held they move values in small steps. Their speed and the page that comes up
+-- Monitor or Send 1-4. A page button goes back to the page that was there before. Plug-in goes to the
+-- Effects page for the track selected there, and Mixer comes back.
+-- On the Arrange page they do what ARRANGE in kompleteKontrolS61Controls.lua says.
+-- On the clip page they move the same row for the 8 tracks shown, and in the Step Sequencer the
+-- velocities of 8 steps. While the MPC shows the settings of an effect or an instrument and
+-- kompleteKontrolS61Controls.lua has opened them, they move those, and the page buttons switch between
+-- settings 1-8 and 9-16. With Shift held they move values in small steps. Their speed and the page that comes up
 -- first are options (Setup, see kompleteKontrolS61Controls.lua).
 --
 -- The knobs have no end stops, so nothing jumps when the page or the track changes. Keys, wheels
@@ -112,7 +116,8 @@ end
 local loaded = false;
 local takenOver = false;                   -- the helper has the knobs
 local currentPage = 1;                     -- 1-5
-local mixerShown = false;                  -- the Mixer page is there instead, because of the Track Mixer
+local mixerShown = false;                  -- the Mixer page is there instead, because of the Track Mixer, or the
+                                           -- number of the Arrange page: that one, because of Arrange
 local view = nil;                          -- "clips" or "steps" while such a screen has the knobs
 local stepPage = 0;                        -- 0 = steps 1-8, 1 = steps 9-16
 local fine = false;                        -- Shift is held
@@ -135,6 +140,7 @@ local function resetState()
     takenOver = false;
     currentPage = 1;
     mixerShown = false;
+    kompleteKontrolS61.settingsPage = nil;
     view = nil;
     stepPage = 0;
     fine = false;
@@ -142,6 +148,8 @@ local function resetState()
     normalGroup = 1;
     masterGroup = nil;
     mastersFound = nil;
+    kompleteKontrolS61.trackBefore = 0;
+    kompleteKontrolS61.pageBefore = nil;
     followed = {};
     settleFrom = nil;
     timerRunning = false;
@@ -320,6 +328,16 @@ local function findMasterGroups()
         return;
     end
     mastersFound = count;
+    kompleteKontrolS61.masterTags = {};
+    for kind, letter in pairs({ Send = "R", Output = "O", Submix = "B" }) do
+        local number = 0;
+        for index = 0, count - 1 do
+            if masters[index].Type.value == kind then
+                number = number + 1;
+                kompleteKontrolS61.masterTags[index] = letter .. number;
+            end
+        end
+    end
     local first, second = {}, {};
     for _, kind in ipairs({ "Send", "Output", "Submix" }) do
         local group = kind == "Submix" and second or first;
@@ -345,6 +363,7 @@ local function shownGroup()
     local groups = math.max(1, (count + groupSize - 1) // groupSize);
     if index >= 0 and index < count then
         normalGroup, masterGroup = index // groupSize + 1, nil;
+        kompleteKontrolS61.trackBefore = index;          -- the way back from the outputs
     else
         for number, group in ipairs(masterGroups) do
             for _, master in ipairs(group) do
@@ -401,7 +420,13 @@ local function turnPreset(clicks)
     for _ = 1, math.abs(items) do
         if items > 0 then current.NextPluginPreset() else current.PrevPluginPreset() end
     end
-    show(current.Name.value, current.PluginPresetName.value);
+    local text = kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.PresetText ~= nil and
+        kompleteKontrolS61Controls.PresetText() or current.PluginPresetName.value;
+    if text ~= current.PluginPresetName.value then
+        announce(current.Name.value, text);              -- the screens tell where the presets are
+        return;
+    end
+    show(current.Name.value, text);
 end
 
 local function turnMixer(slot, clicks)
@@ -422,7 +447,14 @@ end
 local function turnTrackPage(slot, clicks)
     local row = slot - trackPageFirstSlot;               -- 0 = Preset
     local track = kompleteKontrolS61.CurrentTrack();
-    if row == 0 then
+    if track ~= nil and track.Type.value == "Audio" and (row == 0 or row == monitorRow) and
+        kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.TurnAudio ~= nil then
+        -- An audio track has no preset, and its Monitor is another one: Input and Monitor of the MPC's Main page.
+        local items = itemsFrom("audio " .. row .. " " .. mpc.tracks.currentTrack.Index.value, clicks);
+        if items ~= 0 then
+            kompleteKontrolS61Controls.TurnAudio(row == 0 and 1 or 2, items);
+        end
+    elseif row == 0 then
         turnPreset(clicks);
     elseif track == nil then
         return;
@@ -479,6 +511,9 @@ end
 
 -- The slot a knob (0-7) has now.
 local function slotOf(knob)
+    if kompleteKontrolS61.settingsPage ~= nil then
+        return kompleteKontrolS61.settingsPage * knobsPerPage + knob;
+    end
     if view == "steps" then
         return stepFirstSlot + stepPage * knobsPerPage + knob;
     end
@@ -541,6 +576,20 @@ function kompleteKontrolS61.SetTakenOver(on)
     clicksLeft = {};
 end
 
+-- Take the notes of all keys away from the tracks, or let them through again (see fullLevel.send).
+function kompleteKontrolS61.SwallowKeys(on)
+    local script = kompleteKontrolS61.mappings.script;
+    if on == (kompleteKontrolS61.unheard ~= nil) then return; end
+    kompleteKontrolS61.unheard = on and 0 or nil;        -- notes taken away since the helper last told of a key
+    for note = 0, 127 do
+        if on then script.AddNoteToScript(0, note); else script.RemoveNoteToScript(0, note); end
+    end
+end
+
+function kompleteKontrolS61.KeyHeard()
+    kompleteKontrolS61.unheard = kompleteKontrolS61.unheard and 0;
+end
+
 function kompleteKontrolS61.SetSpeed(factor)
     speed = factor;
     partsLeft = {};
@@ -564,12 +613,48 @@ function kompleteKontrolS61.SetView(name)
     end
 end
 
+-- The knobs move the settings of a plugin that the MPC shows: 0 = the first 8 Q-Links, 1 = the others, nil =
+-- they are back to their page.
+kompleteKontrolS61.settingsPage = nil;
+function kompleteKontrolS61.ShowSettings(page)
+    if kompleteKontrolS61.settingsPage ~= page then
+        kompleteKontrolS61.settingsPage = page;
+        kompleteKontrolS61.ForgetQLinks();
+    end
+end
+
+-- The Q-Links move something else now, so where the knobs had them counts no more.
+function kompleteKontrolS61.ForgetQLinks()
+    for slot = 0, 2 * knobsPerPage - 1 do
+        followed[slot] = nil;
+    end
+    partsLeft = {};
+    clicksLeft = {};
+end
+
 -- Show the Mixer page, or the page that was there before it.
 function kompleteKontrolS61.ShowMixer(on)
+    if kompleteKontrolS61.pageBefore ~= nil then
+        currentPage, kompleteKontrolS61.pageBefore = kompleteKontrolS61.pageBefore, nil;
+    end
     if mixerShown ~= on then
         mixerShown = on;
         clicksLeft = {};
     end
+end
+
+-- From the Mixer page to the Effects page. ShowMixer goes back, also to the page from before the Mixer page.
+function kompleteKontrolS61.ShowEffects()
+    kompleteKontrolS61.pageBefore = currentPage;
+    currentPage = effectsFirstSlot // knobsPerPage + 1;
+    mixerShown = false;
+    clicksLeft = {};
+end
+
+-- The same for the Arrange page. Its knobs are the first slots after the steps.
+kompleteKontrolS61.arrangePage = 9;
+function kompleteKontrolS61.ShowArrange(on)
+    kompleteKontrolS61.ShowMixer(on and kompleteKontrolS61.arrangePage);
 end
 
 -- 0 = steps 1-8, 1 = steps 9-16.
@@ -586,7 +671,7 @@ end
 
 -- The page, and how many the page buttons switch between. The Mixer page comes after those.
 function kompleteKontrolS61.GetPage()
-    return mixerShown and mixerPage or currentPage, #pageNames;
+    return mixerShown == true and mixerPage or mixerShown or currentPage, #pageNames;
 end
 
 -- The number of the group of 8 shown, and how many there are.
@@ -626,6 +711,11 @@ function kompleteKontrolS61.GetStrip(column)
     return nil;
 end
 
+-- What a master track is, by the index that currentTrack gives: R1-R4 = returns, O1 = the main output, B1 = submix 1.
+function kompleteKontrolS61.MasterTag(index)
+    return kompleteKontrolS61.masterTags[index - mpc.tracks.normalTracks.Count.value] or "";
+end
+
 -- The current track, normal or master, or nil.
 function kompleteKontrolS61.CurrentTrack()
     return trackAt(mpc.tracks.currentTrack.Index.value);
@@ -652,6 +742,24 @@ function kompleteKontrolS61.StepTrackGroup(direction)
         kompleteKontrolS61.SelectTrack((target - 1) * groupSize);
     elseif target > normalGroups and view == nil and masterGroups[target - normalGroups] ~= nil then
         kompleteKontrolS61.SelectTrack(count + masterGroups[target - normalGroups][1]);
+    end
+end
+
+-- Select the first output, which is the main one, or go back to the normal track that was selected last.
+function kompleteKontrolS61.SwapMasters()
+    local index = nil;
+    local count = mpc.tracks.normalTracks.Count.value;
+    if kompleteKontrolS61.MastersShown() then
+        index = count > 0 and math.min(kompleteKontrolS61.trackBefore, count - 1) or nil;
+    else
+        local masters = mpc.tracks.masterTracks;
+        for master = masters.Count.value - 1, 0, -1 do
+            index = masters[master].Type.value == "Output" and count + master or index;
+        end
+    end
+    if index ~= nil then
+        kompleteKontrolS61.SelectTrack(index);
+        announce(index < count and "Track " .. index + 1 or "Mixer", trackAt(index).Name.value);
     end
 end
 
@@ -715,16 +823,17 @@ end
 
 -- A page button went down: -1 = the page before, 1 = the page after.
 function kompleteKontrolS61.PageStepped(direction)
+    if kompleteKontrolS61.settingsPage ~= nil then
+        kompleteKontrolS61.ShowSettings(clamp(kompleteKontrolS61.settingsPage + direction, 0, 1));
+        return;
+    end
     if view == "steps" then
         stepPage = clamp(stepPage + direction, 0, 1);
         return;
     end
-    if view == "clips" then
-        kompleteKontrolS61.StepTrackGroup(direction);
-        return;
-    end
-    if mixerShown then
-        mixerShown = false;                              -- back to the page before it
+    kompleteKontrolS61.pageBefore = nil;
+    if mixerShown or view == "clips" then
+        mixerShown, view = false, nil;                   -- back to the page before it
     else
         currentPage = clamp(currentPage + direction, 1, #pageNames);
     end
@@ -748,7 +857,9 @@ end
 -- the same setting of another track or pad. The knobs that pick the track stay the same.
 function kompleteKontrolS61.GetTarget(knob)
     local slot = slotOf(knob);
-    if slot >= mixerFirstSlot and slot < stepFirstSlot then
+    if slot >= stepFirstSlot + 2 * knobsPerPage then
+        return "arrange " .. knob;
+    elseif slot >= mixerFirstSlot and slot < stepFirstSlot then
         local _, index = kompleteKontrolS61.GetStrip(slot - mixerFirstSlot);
         return mixerRows[mixerRow].name .. " of " .. tostring(index);
     end
@@ -779,7 +890,12 @@ function kompleteKontrolS61.KnobTurned(knob, clicks, exact)
         end
     end
     local slot = slotOf(knob);
-    if slot < trackPageFirstSlot or slot >= stepFirstSlot then
+    if slot >= stepFirstSlot + 2 * knobsPerPage then
+        local items = itemsFrom(slot, clicks);
+        if items ~= 0 then
+            kompleteKontrolS61Controls.TurnArrange(knob, items);
+        end
+    elseif slot < trackPageFirstSlot or slot >= stepFirstSlot then
         turnQLink(slot, clicks);
     elseif slot >= mixerFirstSlot then
         turnMixer(slot, clicks);
@@ -799,6 +915,9 @@ function kompleteKontrolS61.GetKnob(knob, other)
     local slot = slotOf(knob);
     if other then
         slot = slot ~ knobsPerPage;
+    end
+    if slot >= stepFirstSlot + 2 * knobsPerPage then
+        return kompleteKontrolS61Controls.ArrangeKnob(knob);
     end
     if slot < trackPageFirstSlot or slot >= stepFirstSlot then
         local qlink = qlinkOf(slot);
@@ -823,7 +942,11 @@ function kompleteKontrolS61.GetKnob(knob, other)
     end
 
     local current = mpc.tracks.currentTrack;
-    if slot >= effectsFirstSlot and slot < trackSlot then
+    if current.Type.value == "Audio" and (slot == trackPageFirstSlot or slot == trackPageFirstSlot + monitorRow) and
+        kompleteKontrolS61Controls ~= nil and kompleteKontrolS61Controls.AudioKnob ~= nil then
+        local name, value = kompleteKontrolS61Controls.AudioKnob(slot == trackPageFirstSlot and 1 or 2);
+        return name, value, nil;
+    elseif slot >= effectsFirstSlot and slot < trackSlot then
         return "", "", nil;                             -- the helper knows them
     elseif slot == trackSlot then
         return "TRACK", current.Name.value, nil;
@@ -843,7 +966,11 @@ end
 --------------------------- REQUIRED FUNCTIONS -------------------------
 ---------------------------- Called from MPC ---------------------------
 
+-- Only while SwallowKeys is on. Should the helper be gone, nobody plays these notes: let them through again.
 function kompleteKontrolS61.HandleMIDINoteOn(channel, note, velocity)
+    if kompleteKontrolS61.unheard == nil or velocity == 0 then return; end
+    kompleteKontrolS61.unheard = kompleteKontrolS61.unheard + 1;
+    if kompleteKontrolS61.unheard > 16 then kompleteKontrolS61.SwallowKeys(false); end
 end
 
 function kompleteKontrolS61.HandleMIDINoteOff(channel, note, velocity)
@@ -873,6 +1000,7 @@ end
 function kompleteKontrolS61.OnUnload()
     loaded = false;
     askForControls(false);
+    kompleteKontrolS61.SwallowKeys(false);
     kompleteKontrolS61.timer.Stop();
     timerRunning = false;
 end

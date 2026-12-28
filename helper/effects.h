@@ -20,7 +20,16 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   C        the list is closed
 //   E        does the track have any effects? The MPC has saved them to keep.xfx, which a keygroup replaces
 //   I k      open the list of instruments or keygroups, see instruments.h. T, F, R, L, P and C are for it then
+//   V s      which pages does the plugin in slot s have on the MPC? 4 = the instrument of the current track, which
+//            the MPC has saved to track.xty. pages.lua returns { name = "", pages = { { name, button, place }, ... } }
+//            and s
+//   U        what are the columns of the Effects tab in the MPC's Track Mixer? strips.lua returns 8 texts, see
+//            meters_effects_strips, or none if the tab is not on the screen
+//   D        what is in the current track, a drum or keygroup one, which the MPC has saved to track.xty? sound.lua
+//            returns the pads or keygroups and their points of the Mod Matrix, see tell_sound
 //   Y n      write an empty track file of a type, see instruments.h
+//   W a b    read the notes of a clip, see notes.h
+//   J        list the projects, see instruments.h
 void effects_command(const unsigned char *bytes, unsigned n);
 
 // Answers for the script, sent as CC 112.
@@ -32,10 +41,15 @@ enum {
     EFFECTS_FAILED = 5,
     EFFECTS_OPENED = 6,                      /* P opened a folder, or there is nothing to choose */
     EFFECTS_UNREAD = 7,                      /* there is no now.xfx to show */
+    EFFECTS_PAGES = 8,                       /* V's answer is in pages.lua */
+    EFFECTS_STRIPS = 9,                      /* U's in strips.lua */
+    EFFECTS_SOUND = 14,                      /* D's in sound.lua */
     EFFECTS_SHOWN = 16,                      /* + 1, 2, 4 and 8 for the slots that have an effect */
-    EFFECTS_GROUP = 32                       /* + the type that the list shows */
+    EFFECTS_GROUP = 32,                      /* + the type that the list shows */
+    PLUGIN_TABS = 96                         /* + window_tabs, see window.h: when a plugin's page is copied */
 };
 int effects_fd(void);                        /* readable while there is an answer, or -1 */
+void effects_say(int answer);                /* from another thread */
 int effects_answer(void);                    /* the next one, or 0 */
 
 #endif
