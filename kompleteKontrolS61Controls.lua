@@ -208,8 +208,7 @@ local slots = {
     trackPan = 41, knobName = 49, knobValue = 57, knobBar = 65, focus = 73, otherName = 74,
     otherValue = 82, firstTrack = 90, number = 91, name = 92, color = 93, type = 94, preset = 95,
     position = 96, playing = 97, tempo = 98, division = 99, swing = 100, progress = 101, loop = 102,
-    bars = 103, knobPage = 104, presetNumber = 105, presetList = 106, trackList = 111,
-    trackListRow = 116, firstRow = 117, row = 118, button = 119, clip = 128, step = 176,
+    knobPage = 104, presetNumber = 105, presetList = 106, firstRow = 117, row = 118, button = 119, clip = 128, step = 176,
     stepNow = 192, stepPage = 193, pad = 194, parameter = 195, popup = 196, correct = 197,
     strength = 198, monitor = 199, tab = 207, title = 208, titleColor = 209, option = 210,
     optionValue = 215, optionRow = 220, choice = 221, choiceNow = 233, choicePick = 234, hint = 235,
@@ -218,10 +217,12 @@ local slots = {
     field = 376, window = 377, pointer = 379, target = 380, rollView = 381, rollHead = 382, rollPlace = 383,
     rollMark = 384, rollClip = 385, rollInfo = 386, rollItem = 387, shape = 411,
     songSource = 412, songView = 420, songHead = 421, songLoop = 422, songPunch = 423, songAway = 424,
-    sequenceCard = 433, sequenceOther = 441, sequenceStep = 449, sequenceSay = 465, sequenceProgress = 469, sequenceAway = 470, pages = 482,
+    sequenceCard = 433, sequenceOther = 441, sequenceStep = 449, sequenceSay = 465, sequenceProgress = 469, sequenceAway = 470, pages = 482, strip = 483,
+    ways = 484,
 };
 
-local knobPages = { "qlinks", "qlinks", "track", "effects", "perform", "mixer", [9] = "arrange" };
+local knobPages = { "track", "effects", "qlinks", "qlinks", [6] = "mixer", [9] = "arrange" };
+knobPages.names = "|TRACK|EFFECTS|Q-LINKS 1-8|Q-LINKS 9-16";                -- of the first four, for the screens
 local messagesPerTick = 4;                 -- the MPC drops messages when a long burst comes at once
 
 local playheadColor = "{00ff00}";          -- of the MPC's step buttons
@@ -305,7 +306,7 @@ local sentStrip = nil;                     -- the strip's lights last sent
 -- Tell something on the S61's screens, for two seconds.
 local messageTicks = 40;
 function kompleteKontrolS61Controls.ShowMessage(primary, secondary)
-    message.text = (secondary == nil or string.find(primary, "^Page %d:")) and primary or primary .. ": " .. secondary;
+    message.text = secondary == nil and primary or primary .. ": " .. secondary;
     message.ticks = messageTicks;
 end
 
@@ -460,6 +461,7 @@ local jobs = {
     clips = { "Row", "Launch row", "Knob row", "Track" },
     steps = { "Pad", "MPC enter", "MPC cursor", "Bar" },
     mixer = { "Track", "Volume row", "Knob row", "8 tracks" },
+    qlinks = { "Track", "Track list", "8 tracks", "" },
     touch = { "Data wheel", "Touch", "Finger", "Finger" },
     effects = { "Slot", "Open list", "", "Track" },
     noEffects = { "", "", "", "Track" },
@@ -503,7 +505,7 @@ function encoder.home()
     if page == "arrange" then
         return mode == "Arrange" and page or nil;
     end
-    return (page == "track" or page == "mixer" or page == "effects" and effects.connected) and not encoder.lists[mode] and page or nil;
+    return (page ~= "effects" or effects.connected) and not encoder.lists[mode] and page or nil;
 end
 
 -- The same now.
@@ -1301,7 +1303,7 @@ end
 local display = {};
 (function()
 
-local lastSlot = 482;                      -- the helper fills in 309-341, 348-369, 378, 425-432 and 471-481 itself
+local lastSlot = 485;                      -- the helper fills in 309-341, 348-369, 378, 425-432 and 471-481 itself
 local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
@@ -1323,7 +1325,7 @@ local popupKeys = {
     ["Save"] = { "NEW FOLDER", nil, nil, nil, "CANCEL", "SAVE" },
     ["MPC 2 Import"] = { [3] = "CANCEL", [4] = "DO IT" },    -- "MPC Dialogue" to scripts, see readPopup
     ["Progress"] = {},                     -- saving or loading: leave it alone
-    ["Q-Links"] = { "Q-LINK EDIT", [6] = "Q-LINKS STATUS", [8] = "CLOSE" },
+    ["Q-Links"] = { "Q-LINK EDIT", "SCREEN", "TRACK", "PROJECT", "PAD SCENE", "Q-LINKS STATUS", [8] = "CLOSE" },
     ["Project"] = { "DELETE", "SAVE", "RENAME", "EDIT", "PURGE", "AUDITION", [8] = "CLOSE" },
     ["Clip Settings"] = { [3] = "-", [4] = "+", [6] = "CLOSE" },
     ["Insert Clip Row"] = { "CLOSE", [5] = "REPLACE", [6] = "INSERT" },
@@ -1651,7 +1653,18 @@ local screenModeX, screenModeY = 500, 668;
 local drawnTicks, tapEvery, liftAfter, tapsMax = 4, 12, 2, 4;     -- the MPC misses a tap now and then
 local windowTicks = 40;                                  -- for the window to come or go
 local covered;                                           -- another window came over ours: what is under ours then, or nil
+local lifts;                                             -- where F2-F5 have a finger on a mode: { x, y, ticks }, or nil
 local switch;                                            -- { ready, after, under, step, ticks }: "opens", "taps" or "closes", or nil
+
+local function toMode(x, y)
+    return function()
+        if switch == nil and lifts == nil and not display.finger.isDown then
+            display.finger.down(x, y);
+            lifts = { x = x, y = y, ticks = liftAfter };
+        end
+    end;
+end
+display.modeKeys = { ["SCREEN"] = toMode(screenModeX, screenModeY), ["TRACK"] = toMode(230, 492), ["PROJECT"] = toMode(230, 404), ["PAD SCENE"] = toMode(230, 580) };
 
 function display.isSwitching()
     return switch ~= nil;
@@ -1681,6 +1694,13 @@ end
 
 function display.followSwitch()
     local popup, now = mpc.engineMode.CurrentPopup.value, switch;
+    if lifts ~= nil then
+        lifts.ticks = lifts.ticks - 1;
+        if lifts.ticks <= 0 or popup ~= modesWindow then
+            display.finger.up(lifts.x, lifts.y);
+            lifts = nil;
+        end
+    end
     if covered ~= nil and (popup == modesWindow or popup == covered or popup == "No Popup") then
         covered = nil;
         if popup == modesWindow then
@@ -1731,8 +1751,10 @@ end
 function display.resetSwitch()
     if switch ~= nil and switch.lifts then
         display.finger.up(screenModeX, screenModeY);
+    elseif lifts ~= nil then
+        display.finger.up(lifts.x, lifts.y);
     end
-    switch, covered = nil, nil;
+    switch, covered, lifts = nil, nil, nil;
 end
 
 function display.wake()
@@ -1744,11 +1766,6 @@ local function updateKnobs(currentPage)
     local isPanel = currentPage == "settings" or currentPage == "sound";
     for knob = 0, 7 do
         local name, value, bar, from = panel.knob(knob);
-        if name == "SWING" and value == "" then
-            value, bar = kompleteKontrolS61.SwingText(slow.swing or 0), slow.swing or 0;
-        elseif name == "BAR" and value == "" then
-            value = tostring(slow.bar or 1);
-        end
         if string.find(name, "^STEP %d") then
             bar = (tonumber(string.match(value, "^(%d+)%%")) or 0) / 100;
         end
@@ -1778,7 +1795,8 @@ local function updateKnobs(currentPage)
         end
     end
     setText(slots.focus, strip ~= nil and strip.job == "fader" and lastKnob or focus or "");
-    setText(slots.knobPage, isPanel and panel.bank() + 1 or currentPage == "plugin" and mirror.half() or kompleteKontrolS61.GetPage());
+    setText(slots.knobPage, isPanel and panel.bank() + 1 or currentPage == "plugin" and mirror.half() or
+        currentPage == "qlinks" and kompleteKontrolS61.GetPage() - 2 or 1);
 end
 
 -- Returns the 8 tracks shown.
@@ -1820,18 +1838,6 @@ local function updateMixer(strips)
             setText(slots.send + send * tracksPerGroup + i, track ~= nil and kompleteKontrolS61.SendText(track, send) or "");
         end
     end
-end
-
-local function updateTrackList(currentIndex)
-    local tracks = mpc.tracks.normalTracks;
-    local count = tracks.Count.value;
-    local first = math.max(0, math.min((currentIndex or 0) - 2, count - 5));
-    for row = 0, 4 do
-        local track = first + row < count and tracks[first + row] or nil;
-        setText(slots.trackList + row, track ~= nil and
-            string.format("%s %d %s", hexColor(track.Colour.value), first + row + 1, track.Name.value) or "");
-    end
-    setText(slots.trackListRow, currentIndex ~= nil and currentIndex - first or -1);
 end
 
 local function updatePresets()
@@ -1881,7 +1887,11 @@ readPopup = function(popup)
                 addingTrack = false;
                 -- The MPC selects the new track. When there is no room it says so and raises an error.
                 if pcall(mpc.tracks.CreateTrack, trackType) then
-                    show(mpc.tracks.currentTrack.Name.value, "added");
+                    show(mpc.tracks.currentTrack.Name.value, trackType == "Drum" and "added. Browser: kits" or "added");
+                    if knobPages[(kompleteKontrolS61.GetPage())] == "qlinks" then
+                        kompleteKontrolS61.GoToPage(1);
+                    end
+                    instruments.opensIn = (trackType == "Plugin" or trackType == "Keygroup") and instruments.opensAfter or nil;
                 end
             end;
         end
@@ -1911,7 +1921,7 @@ readPopup = function(popup)
         if caption ~= nil then
             local sure = display.sure ~= nil and display.sure.popup == popup and display.sure.key == i;
             popupButtons[i] = sure and "SURE?" or caption;
-            popupPresses[i] = i > 6 and function() mpc.ui.popups.CloseCurrentPopup(); end or function()
+            popupPresses[i] = popup == "Q-Links" and display.modeKeys[caption] or i > 6 and function() mpc.ui.popups.CloseCurrentPopup(); end or function()
                 if display.asksFirst[caption] and not sure then
                     display.sure = { popup = popup, key = i, ticks = display.sureTicks };
                 else
@@ -1978,6 +1988,29 @@ function display.followMode()
     end
 end
 
+-- The buttons that lead on from this page, or why there are none. See S_WAYS in helper/screens.h.
+local ways = {
+    Drum = { "BROWSER|Kits", "PLUG-IN|Pads" }, Keygroup = { "BROWSER|Keygroups", "PLUG-IN|Sound" },
+    Plugin = { "BROWSER|Presets", "PLUG-IN|Settings" }, MIDI = { "|No sound", "|on the MPC" }, CV = { "|No sound", "|on the MPC" },
+    Send = { "PLUG-IN|Effects" }, Submix = { "PLUG-IN|Effects" }, Output = { "PLUG-IN|Effects" },
+    qlinks = { "SHIFT + PLUG-IN|Q-Link mode" }, none = {}, alone = { "|No presets" },
+};
+local function updateWays(currentPage)
+    local trackType, now = mpc.tracks.currentTrack.Type.value, ways.none;
+    if currentPage == "qlinks" then
+        now = ways.qlinks;
+    elseif currentPage == "track" then
+        now = not effects.connected and ways.alone or ways[trackType] or ways.none;
+    elseif currentPage == "effects" and effects.connected and effects.possible() then
+        local which, isUsed = effects.marked();
+        now = { "PLUG-IN|" .. (isUsed == false and "Nothing yet" or "Settings of effect " .. which + 1) };
+    end
+    local isKnobPage = currentPage == "track" or currentPage == "effects" or currentPage == "qlinks";
+    setText(slots.strip, isKnobPage and kompleteKontrolS61.GetPage() .. knobPages.names or "");
+    setText(slots.ways, now[1] or "");
+    setText(slots.ways + 1, now[2] or "");
+end
+
 -- What the MPC is doing. See S_STATUS in helper/screens.h.
 local function statusText(currentPage)
     local recording, overdubbing = slow.recording or 0, slow.overdubbing or 0;
@@ -2023,7 +2056,7 @@ local function updateLegend(view)
             "INSTANCE" .. bothOf(modeButtons[36]), "MIDI" .. bothOf(modeButtons[37]), "SETUP|MPC Menu" },
         { "KNOBS|Small steps", "STRIP|Song position", "FIXED VEL|Half Level",
             encoder.home() ~= nil and "ENCODER|MPC data wheel" or "", view == "clips" and "PUSH|Stop all clips" or
-            knobPages[(kompleteKontrolS61.GetPage())] == "arrange" and "LOOP|Set the loop" or "", "UNDO|Hold, turn: history", "TRACK|Hold: all tracks", "",
+            knobPages[(kompleteKontrolS61.GetPage())] == "arrange" and "LOOP|Set the loop" or "", "UNDO|Hold, turn: history", "TRACK|Hold: all tracks", "QUANTIZE|Hold, turn: swing",
             "GRAY|Without Shift" },
     };
     for column = 1, 4 do
@@ -2101,6 +2134,7 @@ function display.update()
     setText(slots.page, currentPage);
     setText(slots.status, statusText(currentPage));
     setText(slots.message, message.ticks > 0 and message.text or "");
+    updateWays(currentPage);
     -- The helper copies the MPC's window off its screen, except those with a page of their own here.
     setText(slots.window, currentPage == "sound" and panel.sound.window() or currentPage == "plugin" and mirror.title() or currentPage == "popup" and not ownPages[popup] and popup or "");
     encoder.updateTexts();
@@ -2121,7 +2155,6 @@ function display.update()
     setText(slots.swing, kompleteKontrolS61.SwingText(slow.swing or 0));
     setText(slots.progress, slow.progress or 0);
     setText(slots.loop, mpc.sequencer.Loop.value and "1" or "0");
-    setText(slots.bars, slow.length ~= nil and math.ceil((slow.length - (slow.first or 0)) / pulsesPerBar) or "");
     local strips = updateTracks();
     if currentPage == "notes" then
         currentPage = notes.page();
@@ -2136,9 +2169,6 @@ function display.update()
     end
     if currentPage == "mixer" then
         updateMixer(strips);
-    elseif currentPage == "perform" then
-        updateTrackList(currentIndex);
-        updatePresets();
     elseif currentPage == "track" then
         updatePresets();
         grammar.followAudio();
@@ -2286,7 +2316,7 @@ setup.tabs = {
     { title = "Knobs",
         { name = "Speed", key = "speed", choices = { "Slow", "Normal", "Fast" }, start = 2,
             hints = { "How far a turn moves a value.", "Shift + turn still makes small steps." } },
-        { name = "First page", key = "firstPage", choices = { "Q-Links 1", "Q-Links 2", "Track", "Perform", "Effects" },
+        { name = "First page", key = "firstPage", choices = { "Track", "Effects", "Q-Links 1-8", "Q-Links 9-16" },
             hints = { "The page that is there after a restart." } },
     },
     { title = "Touch strip",
@@ -2330,6 +2360,8 @@ end
 
 -- The helper has room for 20, so clipScreen shares the place of mixerPage: 0 or 1, and 2 more for its second choice.
 clips.mixerPages = 2;
+setup.pagesFrom = 5;                                     -- firstPage is saved from here on: 0-4 were the pages of an older version,
+setup.oldPages = { [0] = 0, 3, 0, 0, 1 };                -- Q-Links 1 (where all began), Q-Links 2, Track, Perform and Effects
 setup.startPlaces = 2 * clips.mixerPages;                -- and startList does the same: 4 more for its second choice
 
 byKey.keysBefore = { choices = { "Scale + notes", "Notes only" } };    -- what the keys showed before Off
@@ -2407,7 +2439,7 @@ end
 local function save()
     local bytes = {};
     for i, key in ipairs(saved) do
-        bytes[i] = 32 + options[key] - 1 + (key == "mixerPage" and clips.mixerPages * (options.clipScreen - 1) + setup.startPlaces * (options.startList - 1) or 0);
+        bytes[i] = 32 + options[key] - 1 + (key == "firstPage" and setup.pagesFrom or key == "mixerPage" and clips.mixerPages * (options.clipScreen - 1) + setup.startPlaces * (options.startList - 1) or 0);
     end
     kompleteKontrolS61Controls.midiOut.SendMIDISysex(helperId .. "\6" .. string.char(table.unpack(bytes)), helperPortIndex);
 end
@@ -2447,6 +2479,9 @@ function setup.load(number, value)
     if key == "buttonLevel" then
         value = math.min(value, #byKey[key].choices - 1);        -- there was a third level once
     end
+    if key == "firstPage" then
+        value = setup.oldPages[value] or value - setup.pagesFrom;
+    end
     if key == "mixerPage" and value < 2 * setup.startPlaces then
         options.startList = changed.startList and options.startList or value // setup.startPlaces + 1;
         value = value % setup.startPlaces;
@@ -2458,7 +2493,7 @@ function setup.load(number, value)
         apply(key);
     end
     if key == "firstPage" and kompleteKontrolS61 ~= nil then
-        kompleteKontrolS61.SetFirstPage(({ 1, 2, 3, 5, 4 })[options.firstPage]);     -- Effects is the newest choice
+        kompleteKontrolS61.SetFirstPage(options.firstPage);
     end
 end
 
@@ -3507,12 +3542,15 @@ local undone;                                            -- what the last file p
 local pushes = 0;                                        -- numbers the questions for a path
 local browsedFrom;                                       -- the page and screen where Browser opened the list, or nil
 
+instruments.opensAfter = 4;                              -- ticks from a new track to its list
+instruments.isFrom = { track = true, qlinks = true };    -- the pages where a push opens a list
 instruments.rows = 7;                                    -- the lines of a list on the screen (LIST_ROWS in helper/screens.c)
 
 function instruments.reset()
     instruments.open = nil;                              -- the list that is there: one of `kinds`, "types" or
                                                          -- "remove"
     instruments.tab = nil;
+    instruments.opensIn = nil;
     index, name, job, undone, browsedFrom = nil, nil, nil, nil, nil;     -- the MPC may still be loading: `working` stays
 end
 
@@ -3849,6 +3887,12 @@ function instruments.tick()
     end
     checkUndo();
     instruments.settling = math.max(0, (instruments.settling or 0) - 1);
+    if instruments.opensIn ~= nil then
+        instruments.opensIn = instruments.opensIn > 1 and instruments.opensIn - 1 or nil;
+        if instruments.opensIn == nil and buttonView() == nil and instruments.possible() ~= nil then
+            instruments.browse();                        -- a new track has no sound yet
+        end
+    end
     if not instruments.open then
         return;
     end
@@ -3859,7 +3903,7 @@ function instruments.tick()
         return;                                          -- the MPC is still saving
     elseif buttonView() ~= instruments.open or not isThere() or idle or kompleteKontrolS61 == nil or
         browsedFrom ~= nil and browsedFrom ~= here() or browsedFrom == nil and
-        (encoder.lists[mpc.engineMode.CurrentMode.value] or knobPages[(kompleteKontrolS61.GetPage())] ~= "track") then
+        (encoder.lists[mpc.engineMode.CurrentMode.value] or not instruments.isFrom[knobPages[(kompleteKontrolS61.GetPage())]]) then
         job = nil;
         close();
     elseif job == nil then
@@ -4910,8 +4954,11 @@ local function goOn()
         return;
     end
     while work.at <= #work.jobs do
+        local this = work;
         local ok, steps = pcall(work.jobs[work.at]);
-        if not ok then
+        if work ~= this then
+            return;                                      -- the MPC ran our timer meanwhile, and that ended it
+        elseif not ok then
             finish(false);
             return;
         end
@@ -5544,7 +5591,7 @@ end
 
 -- Something else may have changed the events, such as Redo.
 function notes.changedElsewhere()
-    stale, wait = true, restTicks;
+    stale, wait, history = true, restTicks, {};
 end
 
 ------------------- the controls
@@ -7350,6 +7397,7 @@ panel.sound = {};
 local sound = panel.sound;
 sound.points = 32;                                       -- of the Mod Matrix
 sound.pad = nil;                                         -- the pad or keygroup that the MPC edits, from 0
+sound.opened = {};                                       -- names of the tracks whose sound has been open here
 sound.parts = {};                                        -- pad -> what the helper has read, see tell_sound there
 
 -- The tabs of Track Edit, as F1-F8, and their pages: { title, tab, place, a Q-Link that no other page has }. A tab
@@ -7426,7 +7474,16 @@ function sound.signed(page)
     if qlinkNamed(page.sign) ~= nil or page[1] ~= "SAMPLE" then
         return qlinkNamed(page.sign) ~= nil;
     end
-    return qlinkNamed("Oscillator") ~= nil or sound.isNameless();
+    return qlinkNamed("Oscillator") ~= nil or qlinkNamed("Zoom") ~= nil or sound.isNameless();    -- nothing on it can keep Zoom
+end
+
+-- A page of layers 5-8 on a pad or keygroup that has no sound on any of them.
+function sound.isEmpty(page)
+    if sound.everyone or not sound.parts.ok or not string.find(page[1], "5-8", 1, true) then
+        return false;
+    end
+    local part = sound.parts[sound.pad];                 -- nil: it has nothing at all
+    return part == nil or part.layer ~= nil and part.layer[5] == nil and part.layer[6] == nil and part.layer[7] == nil and part.layer[8] == nil;
 end
 
 -- No Q-Link has a name: the SAMPLES page with nothing on the layer, or for a while any page after the MPC has saved.
@@ -8504,6 +8561,7 @@ local function changed(on)
 end
 
 -- An answer of the helper: the open layer, with a sample or an oscillator, and before that the switches of a sample.
+sound.missed, sound.missesTold = 0, 3;                   -- looks in a row without the page: the first can come too early
 function sound.looked(answer)
     if answer >= sound.drive.chosen and answer <= sound.drive.none then
         sound.drive.answered(answer);
@@ -8530,6 +8588,7 @@ function sound.looked(answer)
         return true;
     end
     behind = 0;
+    sound.missed = now == nil and sound.missed + 1 or 0;
     if now ~= nil then
         sound.everyone = isAll;
     end
@@ -9190,6 +9249,7 @@ local function reset()
     redraw(true);
     lookAge, quiet, again, dropped, waiting = math.huge, drawTicks, false, looking ~= nil, 0;
     sound.everyone, sound.lookIn = false, sound.kind ~= "Drum" and awayTicks or 0;
+    sound.missed = 0;
     turned, frozen = {}, nil;
 end
 
@@ -9971,7 +10031,7 @@ function sound.padTick(page)
     if looking ~= nil then
         looking = looking + 1;
         if looking > answerTicks then                    -- no helper that can look
-            looking, dropped, layer, lookAge = nil, false, nil, 0;
+            looking, dropped, layer, lookAge, sound.missed = nil, false, nil, 0, sound.missesTold;
         end
     end
     if string.sub(page[1], 1, 4) == "TUNE" then
@@ -10043,6 +10103,7 @@ local function titleOf(page, pages)
     end
     return now .. " |" .. table.concat(titles, "|");
 end
+sound.titleOf = titleOf;
 
 local function layersOf(page)
     local text, now = "", part();
@@ -10116,7 +10177,7 @@ local function updateSample()
     local tried = list ~= nil and try ~= nil and try.now ~= try.start;
     local name = tried and not try.now.osc and names[try.now.number] or known ~= nil and known.name or nil;
     if layer == nil then
-        instead = lookAge < math.huge and "The MPC does not show its SAMPLES page" or "";
+        instead = lookAge < math.huge and sound.missed >= sound.missesTold and "The MPC does not show its SAMPLES page" or "";
     elseif what == "empty" then
         instead = "No sample on layer " .. (goal or layer);
     elseif what == "osc" then
@@ -11051,6 +11112,18 @@ function panel.pressed()
         plugInTicks = screenTicks;
         qlinksBefore = mode ~= "Track Edit" and qlinkNames() or nil;
         return mode == "Track Edit" and mpc.engineMode.CurrentPopup.value == "No Popup";
+    elseif effects.possible() and effects.connected then
+        effects.frameFirst();
+        kompleteKontrolS61.GoToPage(2);
+        clips.pageStepped();
+        if mpc.engineMode.CurrentMode.value == "Step Sequencer" then
+            mpc.engineMode.RequestModeChange("Main Mode");           -- it has the knobs
+        end
+        show("Plug-in", "no instrument here, so its effects");
+        return true;
+    elseif not effects.possible() then
+        show("Plug-in", "a " .. current.Type.value .. " track has nothing to set");
+        return true;
     end
     return false;
 end
@@ -11223,6 +11296,11 @@ local function readSound()
     pages, step = sound.pagesOf(sound.kind), nil;
     shown = again and sound.saving and before == sound.kind and shown or signedPage();
     wanted = not (again and shown ~= nil) and (shown or 1) or nil;
+    local its = mpc.tracks.currentTrack.Name.value;
+    if not again and sound.kind == "Drum" and pages[wanted][1] == "GLOBAL" and not sound.opened[its] then
+        sound.openPage("SAMPLE");                        -- where the MPC begins with a kit there is little to set
+    end
+    sound.opened[its] = true;
     if sound.inserts.window ~= nil then                  -- back from the settings of an effect
         sound.inserts.window = nil;
         sound.openPage("INSERTS");
@@ -11448,7 +11526,7 @@ local function pressSoundTab(position)
     end
     local first, last;
     for number, page in ipairs(pages) do
-        if page.tab == position + 1 then
+        if page.tab == position + 1 and not sound.isEmpty(page) then
             first, last = first or number, number;
         end
     end
@@ -11458,7 +11536,11 @@ local function pressSoundTab(position)
     elseif pages[first][1] == "MOD MATRIX" then
         wanted = first + sound.matrixPlace();
     else
-        wanted = now ~= nil and now >= first and now < last and now + 1 or first;
+        local after = now ~= nil and now >= first and now < last and now + 1 or first;
+        while sound.isEmpty(pages[after]) do
+            after = after + 1;                           -- `last` is not
+        end
+        wanted = after;
     end
     bank, tries = 0, 0;
 end
@@ -11512,6 +11594,14 @@ function panel.keyLit(position)
     return pages[number] ~= nil and number == shown or pages[number] == nil and nil;
 end
 
+-- The next page of the sound with something on it: those of layers 5-8 are left out while the pad has none of these.
+local function soundPageAfter(number, direction)
+    repeat
+        number = number + direction;
+    until pages[number] == nil or not sound.isEmpty(pages[number]);
+    return number;
+end
+
 -- The page buttons: the other 8 settings, then the plugin's next page. Returns what comes: half, page, or nil.
 local function pageAfter(direction)
     if kind == "sound" then
@@ -11524,8 +11614,9 @@ local function pageAfter(direction)
         while pages[now + direction] ~= nil and direction < 0 and pages[now][1] == "MOD MATRIX" and pages[now + direction][1] == "MOD MATRIX" do
             now = now + direction;
         end
-        if pages[now + direction] ~= nil then
-            return direction < 0 and 1 or 0, now + direction;
+        local after = soundPageAfter(now, direction);
+        if pages[after] ~= nil then
+            return direction < 0 and 1 or 0, after;
         end
         return nil;
     end
@@ -12005,8 +12096,8 @@ local function updateSound()
         sound.updatePad(page, pages, there or step ~= nil and page ~= nil and wanted == nil and sound.signed(page));
         return;
     end
-    local place = last > first and wanted == nil and shown ~= nil and shown - first + 1 .. " of " .. last - first + 1 or "";
-    setText(slots.hint, place);
+    setText(slots.hint, "");
+    setText(slots.strip, last > first and sound.titleOf(page, pages) or "");
     setText(slots.shape, there and sound.shape(pages[shown], (panel.knob(marked))) or "");
 end
 
@@ -12031,8 +12122,14 @@ function panel.update()
     setText(slots.button + tabCount, "CLOSE");
     setText(slots.pad, there and settling == 0 and marked or "");
     setText(slots.tab, shown ~= nil and shown - 1 - firstTab() or "");
-    setText(slots.hint, #pages > tabCount and shown ~= nil and "Page " .. shown .. " of " .. #pages or
-        #pages == 0 and step == nil and "F1-F6 work the MPC's" or "");
+    setText(slots.hint, #pages == 0 and step == nil and "F1-F6 work the MPC's" or "");
+    -- F1-F7 have room for seven of them: the current one, the next, and where that is.
+    local place = "";
+    if #pages > tabCount and shown ~= nil then
+        local after = pages[shown + 1];
+        place = string.format("1|%.16s%s|%d of %d", string.upper(pages[shown][1]), after ~= nil and string.format("|%.16s", string.upper(after[1])) or "", shown, #pages);
+    end
+    setText(slots.strip, place);
 end
 
 end)();
@@ -12780,7 +12877,7 @@ end
 
 -- An empty one has 2 bars and 128 BPM on the MPC. For a take it gets those of the last one.
 local function takeOver()
-    if last == nil then
+    if last == nil or not sure then                      -- it would go to another sequence
         return;
     end
     local length = link("SEQUENCE LENGTH");
@@ -13203,8 +13300,19 @@ function sequences.tellsTake()
     return mode() == "Song";
 end
 
+-- Whether the MPC is at work on the current sequence, which has to stay the current one for that.
+local function isBusy()
+    if job ~= nil then
+        tell(job.title .. ": one moment");
+    end
+    return job ~= nil;
+end
+
 -- Pick a sequence while the MPC stands still.
 local function pick(sequence)
+    if isBusy() then
+        return;
+    end
     expected = { now = sequence, ticks = 6 };
     mpc.controlSurface.pads.TapVirtual(clamp(sequence, 0, most - 1) + 1);
     setNow(sequence);
@@ -13219,6 +13327,9 @@ end
 -- Queue one while it plays, or take that back: the last tap counts.
 local function queue(sequence)
     local pads, key = mpc.controlSurface.pads, startKeys[starts];
+    if isBusy() then
+        return;
+    end
     if sequence == now then
         if queued == nil then
             return;
@@ -13615,8 +13726,19 @@ local function toolsOn(sequence)
     if effects.isRecording() then
         tell("Sequence tools: not while recording");
         return false;
+    elseif playing() and queued ~= nil then
+        tell("Sequence tools: wait until " .. name(queued) .. " plays");
+        return false;                                    -- the MPC would do it to that one if it starts meanwhile
     end
     return now == sequence and isThere();
+end
+
+-- The same once more right before the MPC does it: another sequence can have started since. The job ends if so.
+local function isStill(sequence)
+    if now ~= sequence then
+        job.ticks = partTicks;                           -- not done
+    end
+    return now == sequence;
 end
 
 -- The names that others have, as far as the S61 knows: it gave them, or the pictures are alike.
@@ -13650,9 +13772,10 @@ local function freeName(base, sequence, from)
     return numbered(base, n), n;
 end
 
+local nameTicks = 50;                                    -- it stays the same if that was its name already
 local function giveName(sequence, base, from)
     local text, n = freeName(base, sequence, from);
-    local before;
+    local before = known[sequence] ~= nil and known[sequence].name or nil;
     if used[sequence] == false and sequence == now then
         takeOver();
     end
@@ -13666,22 +13789,20 @@ local function giveName(sequence, base, from)
         end,
         types(text),
         function(ticks)
-            if ticks == 1 then
+            if ticks == 1 and isStill(sequence) then
                 tap(table.unpack(keyPlaces["do it"]));
             end
             return not hasKeyboard();
         end,
         closes(),
-        function(ticks)                                  -- the helper reads the new name
-            before = before or looks;
+        function(ticks)                                  -- the helper reads the new name, once the MPC has drawn it
             given[sequence], used[sequence] = text, true;
-            return looks > before + 1 or ticks > 20;
+            return known[sequence] ~= nil and known[sequence].name ~= before or ticks > nameTicks;
         end,
         function()
             if n < 9 and looksTaken(sequence) and sequence == now then
                 -- Another one has that name: once more, with a number.
-                giveName(sequence, base, n + 1);
-                job.at, job.ticks = 0, 0;
+                giveName(sequence, base, n + 1);         -- a job of its own
             end
             return true;
         end,
@@ -13714,16 +13835,19 @@ end
 
 -- Work of one of the MPC's windows. button: what to press there, asked: the one of the question that follows.
 local function presses(window, button, asked)
-    local parts = { opens(window), pause(3), function()
-        mpc.ui.popups.PushButton(button);
-        return true;
-    end };
+    local sequence = now;
+    local function pushes(which)
+        return function()
+            if isStill(sequence) then
+                mpc.ui.popups.PushButton(which);
+                return true;
+            end
+        end;
+    end
+    local parts = { opens(window), pause(3), pushes(button) };
     if asked ~= nil then
         parts[#parts + 1] = function(ticks) return ticks > 3 and mpc.engineMode.CurrentPopup.value == "MPC Question"; end;
-        parts[#parts + 1] = function()
-            mpc.ui.popups.PushButton(asked);
-            return true;
-        end;
+        parts[#parts + 1] = pushes(asked);
     end
     return parts;
 end
@@ -13749,8 +13873,10 @@ local function copy(sequence)
         end
         return its .. ": copied to sequence " .. now + 1;
     end, { opens("Sequence Edit Copy Sequence"), pause(4), function()
-        mpc.controlSurface.fKey5.Press();                -- Do It: over the first empty one, and goes there
-        return true;
+        if isStill(sequence) then
+            mpc.controlSurface.fKey5.Press();            -- Do It: over the first empty one, and goes there
+            return true;
+        end
     end, function() return now ~= sequence; end });
 end
 
@@ -13759,6 +13885,7 @@ end
 -- the wheel can be up to 127. If the length is not what it has to be then, Undo takes it back.
 local leftField, rightField = { 454, 534 }, { 824, 534 };
 local function barsWindow(title, window, left, right, bars, wanted, good)
+    local sequence = now;
     local function sets(place, value)
         local toGo, up = -longest, value - 1;
         return function(ticks)
@@ -13776,11 +13903,13 @@ local function barsWindow(title, window, left, right, bars, wanted, good)
         end;
     end
     start(title, good, { opens(window), pause(3), sets(rightField, right), sets(leftField, left), pause(2), function()
-        mpc.controlSurface.fKey5.Press();
-        return true;
+        if isStill(sequence) then
+            mpc.controlSurface.fKey5.Press();
+            return true;
+        end
     end, function(ticks)
         local length = linkNumber("SEQUENCE LENGTH");
-        if ticks > 20 and length ~= bars and length ~= wanted then
+        if ticks > 20 and length ~= bars and length ~= wanted and isStill(sequence) then
             mpc.commandManager.Undo();
             sequences.undone = true;
             job.ticks = partTicks;                       -- not done
@@ -14675,7 +14804,7 @@ local function turnEncoder(count)
                 mpc.tracks.currentTrack[count > 0 and "NextPluginPreset" or "PrevPluginPreset"]();
             end
         end
-    elseif place == "mixer" or place == "track" then
+    elseif place == "mixer" or place == "track" or place == "qlinks" then
         encoder.stepTrack(count);
     elseif place == nil or place == "touch" then
         mpc.controlSurface.dataDial.Twist(count);
@@ -14699,7 +14828,7 @@ local function pushEncoder()
         elseif popupPresses[5] ~= nil then
             popupPresses[5]();                           -- Do It
         end
-    elseif place == "track" and encoder.field(place) == 1 then
+    elseif place == "qlinks" or place == "track" and encoder.field(place) == 1 then
         instruments.openTracks();
     elseif place == "track" and encoder.field(place) == 2 then
         instruments.openTypes(0);                        -- turning opens it too, on the next type
@@ -14770,7 +14899,7 @@ local function tiltEncoder(note)
     elseif upOrDown then
         if place == "clips" or place == "mixer" then
             kompleteKontrolS61.StepRow(step);
-        elseif place == "track" then
+        elseif place == "track" or place == "qlinks" then
             encoder.stepTrack(step, true);
         end
     elseif place == "track" then
@@ -14808,7 +14937,7 @@ end
 local function stepPreset(direction)
     local current = mpc.tracks.currentTrack;
     if current.Type.value ~= "Plugin" then
-        show("Preset", "not a plugin track");
+        show(kompleteKontrolS61Controls.NoPresets());
         return;
     end
     if held[shiftNote] then
@@ -14920,7 +15049,7 @@ end
 ------------------------------------------ GRAMMAR --------------------------------------------
 
 -- Jobs of the encoder that belong to a held button, not to a page: the frame leaves the page, the lights
--- stay white. So far: hold Tempo and turn for an exact tempo.
+-- stay white. Hold Tempo and turn for an exact tempo, Undo for the history, Quantize for the swing.
 --
 -- Knobs of the Mixer and Track pages write automation like the MPC's own, while it is on Write and plays:
 -- they set the track's Volume, Pan and Send properties (tried in the emulated 3.11; mpc.tracks.SetTrackVolume
@@ -14938,6 +15067,24 @@ local lowestTempo, highestTempo = 20, 999;         -- the MPC's own limits
 local tempo = {};                          -- from: the tempo before Tempo went down; now: the one set since;
                                            -- fine: steps of 0.1
 
+-- Quantize while it is held: { now = the swing set since, 50-75 }, or nil. The MPC gets the press when it goes up, and only
+-- if the encoder was not turned: its window would open at once.
+local quantize = nil;
+local lowestSwing, highestSwing = 50, 75;
+function grammar.holdQuantize()
+    quantize = {};
+end
+
+local function turnSwing(count)
+    local quantiser = mpc.sequencer.quantiser;
+    local spread = highestSwing - lowestSwing;
+    local now = quantize.now or math.floor(lowestSwing + quantiser.GetSwing() * spread + 0.5);
+    quantize.now = math.max(lowestSwing, math.min(now + count, highestSwing));
+    slow.swing = (quantize.now - lowestSwing) / spread;
+    quantiser.SetSwing(slow.swing);
+    show("Swing", quantize.now .. "%");
+end
+
 -- The MPC's list of what was done, by name. Undo held and the encoder turned opens it and goes back and forth in it.
 local undoWindow = "Undo History";
 local history = { ours = false, closing = nil };    -- ours: this opened it; closing: ticks left to close it
@@ -14948,13 +15095,14 @@ function grammar.place()
     if kompleteKontrolS61 == nil or mpc.tracks.normalTracks.Count.value == 0 then
         return nil;
     end
-    return held[tempoNote] and "tempo" or held[undoNote] and "undo" or nil;
+    return held[tempoNote] and "tempo" or held[undoNote] and "undo" or held[quantizeNote] and quantize ~= nil and "swing" or nil;
 end
 
 -- place -> what the encoder does there: turned, pushed, tilted up or down, tilted left or right.
 grammar.jobs = {
     tempo = function() return { "Tempo", tempo.fine and "Steps 1" or "Steps 0.1", "", "" }; end,
     undo = function() return { "Back and forth in the history", "", "", "" }; end,
+    swing = function() return { "Swing", "", "", "" }; end,
 };
 
 -- What the S61 has to know before the MPC undoes or redoes something.
@@ -15004,6 +15152,11 @@ end
 function grammar.released(note)
     if note == undoNote and history.ours then
         history.closing = historyTicks;
+    elseif note == quantizeNote and quantize ~= nil then
+        if quantize.now == nil then
+            mpc.controlSurface.tc.Press();
+        end
+        quantize = nil;
     end
 end
 
@@ -15049,6 +15202,9 @@ function grammar.turn(place, count)
     if place == "undo" then
         turnHistory(count);
         return;
+    elseif place == "swing" then
+        turnSwing(count);
+        return;
     end
     -- The press was also a tap, and with the one before it that can have set a tempo: go on from the tempo
     -- before the press.
@@ -15065,6 +15221,15 @@ function kompleteKontrolS61Controls.PresetText()
     local current = mpc.tracks.currentTrack;
     return instruments.possible() == "plugins" and not instruments.hasPresets() and "presets are in the list"
         or current.PluginPresetName.value;
+end
+
+-- What to tell on a track that has none.
+function kompleteKontrolS61Controls.NoPresets()
+    local kind = mpc.tracks.currentTrack.Type.value;
+    if kind == "Drum" or kind == "Keygroup" then
+        return kind == "Drum" and "Kits" or "Keygroups", "press Browser";
+    end
+    return kind == "Send" and "Return" or masterTypes[kind] and kind or kind .. " track", "no presets";
 end
 
 local audio = {
@@ -15217,7 +15382,7 @@ local function countsFrom(value)
 end
 
 local wakesFirst = { setup = true, notes = true, fxlist = true, plugins = true, keygroups = true, kits = true, types = true, remove = true, tracks = true, tools = true, correct = true,
-    track = true, effects = true, settings = true, arrange = true, sequences = true, song = true };
+    track = true, qlinks = true, effects = true, settings = true, arrange = true, sequences = true, song = true };
 local legendTicks = 10;                                  -- half a second
 
 --------------------- Called from kompleteKontrolS61 -------------------
@@ -15342,9 +15507,14 @@ function kompleteKontrolS61Controls.HandleMIDINoteOn(channel, note, velocity)
             grammar.tellUndo(held[shiftNote]);
             grammar.undoes(held[shiftNote]);
         end
+        if note == 28 and not held[shiftNote] and mpc.engineMode.CurrentMode.value == "Main Mode" and buttonView() == nil then
+            kompleteKontrolS61.GoToPage(1);              -- the MPC is there already: the S61 comes along
+        end
         setup.open = setup.open and not screenButtons[note];
         asked = not screenButtons[note] and asked or nil;
-        if note ~= shiftNote or shiftWait == 0 or not shiftByTimer then
+        if note == quantizeNote and not held[shiftNote] then
+            grammar.holdQuantize();
+        elseif note ~= shiftNote or shiftWait == 0 or not shiftByTimer then
             pressing[note] = mpcButtons[note][1];
             mpc.controlSurface[pressing[note]].Hold();
             if note == shiftNote then

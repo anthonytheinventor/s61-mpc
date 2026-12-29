@@ -278,6 +278,7 @@ static int read_name(struct picture *p, int x0, int y0, int w, int h, int base, 
     uint32_t back = seen(p, x0, y0);
     int dark = (int)(back >> 8 & 255);
     memset(name, 0, sizeof *name);
+    if (dark > 200) return -1;                                       // no white text on that
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             uint32_t c = seen(p, x0 + x, y0 + y);

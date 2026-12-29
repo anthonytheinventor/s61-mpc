@@ -10,15 +10,14 @@ Every page, button, knob, and option of the S61 MK2 on the MPC. For the overview
 
 ## Knobs
 
-Switch pages with the **Page** buttons.
+Switch pages with the **Page** buttons. The right screen names all four, with the current one in white.
 
-| Page | Job | Knobs 1–4 | Knobs 5–8 |
-| --- | --- | --- | --- |
-| 1 | Q-Links | Bank 1, top to bottom | Bank 2, top to bottom |
-| 2 | Q-Links | Bank 3, top to bottom | Bank 4, top to bottom |
-| 3 | Track | Preset, Volume, Pan, Monitor | Send 1–4 |
-| 4 | Effects | Effects 1 and 2: preset, on or off | Effects 3 and 4: preset, on or off |
-| 5 | Perform | Track, Preset, Volume, Pan | Send 1, Send 2, Swing, Bar |
+| Page | Knobs 1–4 | Knobs 5–8 |
+| --- | --- | --- |
+| Track | Preset, Volume, Pan, Monitor | Send 1–4 |
+| Effects | Effects 1 and 2: preset, on or off | Effects 3 and 4: preset, on or off |
+| Q-Links 1-8 | Bank 1, top to bottom | Bank 2, top to bottom |
+| Q-Links 9-16 | Bank 3, top to bottom | Bank 4, top to bottom |
 
 - Hold **Shift** to move a value in small steps.
 - On the clip page the knobs work as on the Mixer page.
@@ -32,7 +31,7 @@ Some controls on the S61 need the MPC's Q-Links in **Screen** mode: the loop and
 
 The S61 switches the mode when you use one of them. The MPC's Q-Links window opens for a moment, and the Q-Links stay in **Screen** mode afterward. On the Arrange and Sequences pages the first turn of a knob switches the mode, and the next turn changes the value.
 
-To pick another mode, press **Shift** + **Plug-in**.
+To pick another mode, press **Shift** + **Plug-in**. **F2** is Screen, **F3** Track, **F4** Project, and **F5** Pad Scene.
 
 ## Track page
 
@@ -49,6 +48,8 @@ The Track page shows the current track, with a live meter while the MPC shows it
 | Kit (drum track) | | Open the list of kits |
 
 Tilt up or down to show the 8 tracks before or after.
+
+The column of knob 1 names the buttons that lead to the track's sound: **Browser** for its kits, keygroups, or presets, and **Plug-in** for its settings. Press **Track** while the MPC shows Main to come back to this page.
 
 ### Change the type
 
@@ -83,7 +84,7 @@ To name a return, submix, or output, push on its name on the Track page. You nam
 
 ## Instruments, keygroups, and kits
 
-Press **Browser** on any page to open the list for the current track. On the Track page you can also move the frame to **Preset**, **Keygroup**, or **Kit** and push the encoder. Press **Browser** again for the MPC's own Browser.
+Press **Browser** on any page to open the list for the current track. On the Track page you can also move the frame to **Preset**, **Keygroup**, or **Kit** and push the encoder. Press **Browser** again for the MPC's own Browser. A new plugin or keygroup track opens its list by itself.
 
 | Control | Plugin track | Keygroup or drum track |
 | --- | --- | --- |
@@ -114,7 +115,9 @@ Press **Plug-in** to open the settings of the current track's instrument:
 | 2 | A copy of the plugin's own screen | Close |
 | 3 | Close | |
 
-F1–F8 pick a page, and **Page** goes to the next one. Turn the encoder to frame a setting. If it has words for values, such as a filter type, push for the next one. Tilt left to go back, and tilt right for the next track that has a sound.
+On a track without an instrument, **Plug-in** opens its effects. A MIDI or CV track has nothing to set.
+
+F1–F8 pick a page, and **Page** goes to the next one. The right screen names the pages. Turn the encoder to frame a setting. If it has words for values, such as a filter type, push for the next one. Tilt left to go back, and tilt right for the next track that has a sound.
 
 ### The copy of a plugin's screen
 
@@ -128,7 +131,7 @@ The left screen shows the whole plugin screen, and the right screen enlarges the
 
 ### Drum tracks
 
-Each pad has its own set of pages: samples, envelopes, velocity, sends, Drum FX, LFOs, utilities, and the mod matrix. Play a pad or tilt up or down to pick it. The title shows the pad, what it plays, and which of its eight layers hold a sound.
+Each pad has its own set of pages: samples, envelopes, velocity, sends, Drum FX, LFOs, utilities, and the mod matrix. Play a pad or tilt up or down to pick it. The title shows the pad, what it plays, and which of its eight layers hold a sound. The first time you open a kit it starts on the sample page. The pages for layers 5–8 appear once one of those layers holds a sound.
 
 **SAMPLES** shows the waveform of a layer above the knobs for its start, end, loop, and zoom. Knob 5 picks the layer, and **Page** brings the knob that scrolls. **ENVELOPES** shows the curve above the knobs that shape it. The boxes on the right are for the encoder: tilt to one, turn to change it, and push for its list or next value.
 
@@ -155,7 +158,7 @@ On the Effects page, frame a slot and press **Plug-in**. Tilt left goes back, an
 
 ## Effects
 
-Page 4 shows the four effects of the current track. That can be a return, a submix, or an output, too. The first knob of each pair picks a preset, which loads when you stop turning. The second knob switches the effect on or off.
+The Effects page shows the four effects of the current track. That can be a return, a submix, or an output, too. The first knob of each pair picks a preset, which loads when you stop turning. The second knob switches the effect on or off.
 
 Turn the encoder to pick a slot, and push it to open the list of effects. Press **Plug-in** for the settings of the effect in the slot. In the list:
 
@@ -275,7 +278,7 @@ Knob 5 picks **At the end** of the sequence, **Next bar**, or **Sudden**. Knobs 
 | Insert or delete bars | Insert empty bars before the playhead, or delete the bars of the loop. Delete asks first |
 | Clear | Clear the notes, or everything. It asks first, and starts on **Keep it** |
 
-**Undo** takes back each of them.
+**Undo** takes back each of them. When the next sequence is queued, use the tools after it starts.
 
 ## Song
 
@@ -394,7 +397,7 @@ Hold only **Shift** for half a second, and the screens list what each button doe
 | Scale | Pad Perform | Grid View |
 | Arp | Arpeggiator on and off | Arpeggiator window |
 | Undo | Undo. Hold it and turn the encoder to go back and forth in the Undo History | Redo |
-| Quantize | Timing Correct window | Timing Correct on and off |
+| Quantize | Timing Correct window. Hold it and turn the encoder to set the swing | Timing Correct on and off |
 | Auto | Automation Read or Write | Automation off |
 | Loop | Loop on and off | On the Arrange page: start or end the loop |
 | Metro | Metronome on and off | Count-in on and off |
@@ -407,7 +410,7 @@ Hold only **Shift** for half a second, and the screens list what each button doe
 | Page left / right | Knob page | The 8 tracks before or after. On the Sequences and Song pages: 8 sequences |
 | Scene | Arrange | Clips |
 | Pattern | Notes, with Grid View | Step Sequencer |
-| Track | Main. Hold it for the MPC's list of tracks, submixes, returns, and outputs | Track View |
+| Track | Main, with the Track page. Hold it for the MPC's list of tracks, submixes, returns, and outputs | Track View |
 | Key Mode | Key lights on and off | Add a track |
 | Clear | Erase. While the MPC plays, hold it and hold pads to erase their notes | Clip, arrange, sequence, or song tools, or project |
 | Browser | The list for the current track. Press it again for the MPC's Browser | Save the project |
@@ -434,6 +437,7 @@ Rest a finger on the encoder, and the right screen tells what turn, push, and ti
 | Where | Turn | Push | Tilt up / down | Tilt left / right |
 | --- | --- | --- | --- | --- |
 | Track page | Change the framed field | See [Track page](#track-page) | The 8 tracks before or after | Move between the fields |
+| Q-Links pages | Select a track | Open the list of tracks | The 8 tracks before or after | |
 | Effects page | Pick a slot | Open the list of effects | | Select a track |
 | Mixer page | Select a track | Knobs back to Volume | Pick what the knobs move | The 8 tracks before or after |
 | Clips | Pick a row | Launch the row | Pick what the knobs move | Select a track |
@@ -496,7 +500,7 @@ Press **Setup**. F1–F7 pick a tab, and the encoder picks and changes an option
 | | Shift + Instance | Song, or another screen |
 | | Shift + MIDI | List Edit, or another screen |
 | Knobs | Speed | Slow, Normal, Fast. Starts on Normal |
-| | First page | Q-Links 1, Q-Links 2, Track, Perform, Effects |
+| | First page | Track, Effects, Q-Links 1-8, Q-Links 9-16 |
 | Touch strip | Drum tracks | Roll, Fader, Off |
 | | Other tracks | Roll, Fader, Off. Starts on Fader |
 | Lights | Keys show | Scale, Notes only, Off, Blue |

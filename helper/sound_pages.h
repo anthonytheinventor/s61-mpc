@@ -24,18 +24,6 @@ void screens_wave(const struct wave *wave) {
     if (page_is("sound")) mark(sound_lists() ? SCREEN_W : 0, SOUND_Y, SCREEN_W, KNOB_Y - SOUND_Y);
 }
 
-// Part n of a slot that has several, with | between them.
-static const char *part_of(int slot, int n) {
-    static char parts[4][SLOT_SIZE];
-    static int next;
-    const char *t = text_of(slot);
-    while (n-- > 0 && t) t = strchr(t, '|') ? strchr(t, '|') + 1 : NULL;
-    char *out = parts[next = (next + 1) % 4];
-    snprintf(out, SLOT_SIZE, "%s", t ? t : "");
-    out[strcspn(out, "|")] = 0;
-    return out;
-}
-
 static int layer_row(int right) {                          // the 8 layers, the one worked on in white
     const char *t = text_of(S_HINT + 1);
     if (strlen(t) < 8) return right;
@@ -83,14 +71,7 @@ static void sound_header(void) {
         return;
     }
     // The pages of this tab, each at its place: Page goes through them.
-    x = 494;
-    for (int i = 0; i < 6; i++) {
-        const char *page = part_of(S_TITLE, i + 1);
-        if (!page[0]) break;
-        int now = number_of(S_TITLE) == i + 1, w = text(x, 57, page, F_KEY, now ? WHITE : DISABLED, LEFT, 0);
-        if (now) fill(x, 64, w, 3, ACCENT);
-        x += w + 22;
-    }
+    x = page_strip(S_TITLE, 494, 57, CANVAS_W, 7);
     char track[2 * SLOT_SIZE + 2];
     snprintf(track, sizeof track, "%s %s", text_of(S_NUMBER), text_of(S_NAME));
     if (free_to - x > 60) text(free_to, 57, track, F_LABEL, LABEL, RIGHT, free_to - x);

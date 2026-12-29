@@ -16,7 +16,7 @@
 
 // Slots. Those with "8 *" or a similar note hold one text per column, left to right.
 enum {
-    S_PAGE = 0,                              /* qlinks track mixer perform clips steps popup idle setup legend
+    S_PAGE = 0,                              /* qlinks track mixer clips steps popup idle setup legend
                                                 effects fxlist plugins keygroups kits types remove
                                                 tracks settings plugin arrange tools letters sound sequences song */
     S_TRACK_NAME = 1,                        /* 8 * name, empty = no track */
@@ -48,13 +48,10 @@ enum {
     S_SWING = 100,
     S_PROGRESS = 101,                        /* 0-1000 through the sequence, or its loop while that is on */
     S_LOOP = 102,                            /* 1 = on */
-    S_BARS = 103,
     S_KNOB_PAGE = 104,                       /* 1 or 2, on the Q-Links page */
     S_PRESET_NUMBER = 105,
     S_PRESET_LIST = 106,                     /* 5 * preset names, the current one in the middle, on
-                                                the Track and Perform pages */
-    S_TRACK_LIST = 111,                      /* 5 * "rrggbb number name" */
-    S_TRACK_LIST_ROW = 116,                  /* 0-4 = the current track */
+                                                the Track page */
     S_FIRST_ROW = 117,                       /* number of the first clip row shown, 0 = the arrangement */
     S_ROW = 118,                             /* 0-5 = the row the buttons launch */
     S_BUTTON = 119,                          /* 8 * button captions in a popup, and on the Shift legend */
@@ -209,7 +206,11 @@ enum {
                                                 loaded */
     S_PAGES = 482,                           /* plugin: the copy is of one of the MPC's own pages instead, MPC_BROWSER and
                                                 so on in window.h. F1-F6 then show their S_BUTTON over the copy */
-    SLOT_COUNT = 483
+    S_STRIP = 483,                           /* the pages that Page goes through, and which of them it is: the
+                                                knob pages, or those of a tab on settings: "1|TRACK|EFFECTS" */
+    S_WAYS = 484,                            /* 2 * "BUTTON|where it leads from here", or "|why there is none" */
+    WAYS = 2,
+    SLOT_COUNT = 486
 };
 
 // A name that the helper took off the MPC's screen, as a picture: no script can read it. In a text, the byte 1 and two

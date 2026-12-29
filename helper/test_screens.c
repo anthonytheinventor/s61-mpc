@@ -150,7 +150,12 @@ static void random_text(int slot) {
         "1 2 4 p 2", "2 128 1 f 0", "3 5 0 - 0", "4 1 9999 pf 9999", "9 0 0 ef 0", "16 300 -5 p 1", "*Rec goes to \x01""02 on track 1", "\x01""22\x01""00\x01zz", "\x01", "400", "-1"};
     static const char *const files[] = {"", "/Drum Loops|", "Kick 01|0.51 s", "A long name of a sa...he end 120 bpm|12345:59", "=No samples in this folder", "0", "3", "9", "-1", "0 7", "40 3000", "2990 3000", "x",
         "Internal storage / .. / Drum Loops"};
-    if (within(slot, S_DRIVE, 11)) set(slot, files[(size_t)rand() % (sizeof files / sizeof files[0])]);
+    static const char *const strips[] = {"", "1|TRACK|EFFECTS|Q-LINKS 1-8|Q-LINKS 9-16", "4|TRACK|EFFECTS|Q-LINKS 1-8|Q-LINKS 9-16", "2|AMP ENV|FILTER ENV|PITCH ENV|AUX ENV",
+        "9|ONE", "0|", "3", "2|A name that is much too long for its place", "1|A|B|C|D|E|F|G|H", "x||y"};
+    static const char *const ways[] = {"", "BROWSER|Kits", "PLUG-IN|Settings of effect 1", "SHIFT + PLUG-IN|Q-Link mode", "|No sound", "|", "x", "PLUG-IN|"};
+    if (slot == S_STRIP) set(slot, strips[(size_t)rand() % (sizeof strips / sizeof strips[0])]);
+    else if (within(slot, S_WAYS, WAYS)) set(slot, ways[(size_t)rand() % (sizeof ways / sizeof ways[0])]);
+    else if (within(slot, S_DRIVE, 11)) set(slot, files[(size_t)rand() % (sizeof files / sizeof files[0])]);
     else if (slot >= S_SEQ_CARD && rand() % 8) set(slot, places[(size_t)rand() % (sizeof places / sizeof places[0])]);
     else if (within(slot, S_ROLL_VIEW, ROLL_ALL) && rand() % 4)
         set(slot, slot == S_ROLL_VIEW ? views[(size_t)rand() % (sizeof views / sizeof views[0])] : rolls[(size_t)rand() % (sizeof rolls / sizeof rolls[0])]);
@@ -465,27 +470,32 @@ int main(int argc, char **argv) {
     }
     bad += expect("a white frame shows where the encoder is, and only then", framed);
     bad += expect("no frame while a held button has the encoder", unframed);
-    // A plugin track without presets to step through says where they are; other tracks have none.
+    // A track without presets to step through says which buttons lead to its sound, or that there is none.
     static uint16_t plain[SCREEN_H][CANVAS_W];
     set(S_PAGE, "track");
     set(S_ENCODER, "");
     set(S_TOUCH, "");
     set(S_TYPE, "Drum");
     set(S_KNOB_NAME, "");
+    set(S_WAYS, "|No sound");
+    set(S_WAYS + 1, "|on the MPC");
     screens_redraw_all();
     screens_draw(plain);
+    set(S_WAYS, "BROWSER|Presets");
+    set(S_WAYS + 1, "PLUG-IN|Settings");
     set(S_TYPE, "Plugin");
     set(S_KNOB_NAME, "PRESET");
     set(S_PRESET_NUMBER, "");
     screens_redraw_all();
     screens_draw(picture);
-    int lines = 0, above = 0;
-    for (int y = 140; y < 180; y++)
+    int keys = 0, no_keys = 0, words = 0;
+    for (int y = 112; y < 220; y++)
         for (int x = 4; x < COLUMN - 4; x++) {
-            lines += picture[y][x] != to_565(PAGE);
-            above += y < 150 && plain[y][x] != to_565(PAGE);
+            keys += picture[y][x] == to_565(FOCUS);
+            no_keys += plain[y][x] == to_565(FOCUS);
+            words += plain[y][x] != to_565(PAGE);
         }
-    bad += expect("a plugin without a list of its own says the presets are in the list", lines > 150 && above == 0);
+    bad += expect("a track without presets of its own names the buttons that lead to its sound", keys > 800 && no_keys < 40 && words > 150);
     set(S_KNOB_NAME, "");
     set(S_TYPE, "");
     // The MPC's Tempo window shows the tempo where other windows show the position.
@@ -960,6 +970,41 @@ int main(int argc, char **argv) {
             }
         }
         bad += expect("every page tells when Rec goes into a clip", good && tags);
+
+        // The strip of page names.
+        static const char *const knob_pages[] = {"track", "effects", "qlinks"};
+        int shown_there = 1, covered = 1, red_tag = 1, whole_strip = 1;
+        for (int p = 0; p < 3; p++) {
+            for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+            set(S_PAGE, knob_pages[p]);
+            at = status_place();
+            int line[3] = {0}, tag = 0;
+            for (int k = 0; k < 3; k++) {
+                set(S_STATUS, k == 2 ? "Rw-cSAMPLE EDIT" : "----");
+                set(S_STRIP, "4|TRACK|EFFECTS|Q-LINKS 1-8|Q-LINKS 9-16");
+                set(S_MESSAGE, k == 1 ? "Undo: 1 step back" : "");
+                good = good && update();
+                for (int x = at->x0; x < at->x1; x++) line[k] += picture[at->y + 7][x] == to_565(ACCENT);
+                if (k == 2) for (int x = at->x0; x < at->x1; x++) tag += picture[at->y - 12][x] == to_565(ACCENT);
+            }
+            shown_there = shown_there && line[0] == width(F_KEY, "Q-LINKS 9-16");
+            covered = covered && line[1] == 0;
+            whole_strip = whole_strip && line[2] == line[0];
+            red_tag = red_tag && tag > 50;
+        }
+        bad += expect("each knob page has the names of all, the one shown over a line", good && shown_there);
+        bad += expect("a message covers them, with their line", covered);
+        bad += expect("a take, Write and TO CLIP fit beside all names", whole_strip && red_tag);
+
+        for (int slot = 0; slot < SLOT_COUNT; slot++) set(slot, "");
+        set(S_PAGE, "qlinks");
+        int gray[3] = {0};
+        for (int k = 0; k < 3; k++) {
+            set(S_OTHER_NAME + 7, k == 1 ? "X" : "");
+            good = good && update();
+            for (int y = 156; y < 178; y++) for (int x = 4; x < SCREEN_W; x++) gray[k] += picture[y][x] == to_565(MID);
+        }
+        bad += expect("a page without any Q-Link says so, until there is one", good && gray[0] > 100 && gray[1] == 0 && gray[2] == gray[0]);
         set(S_PAGE, "sequences");
         set(S_KNOB_NAME, "BARS");
         set(S_KNOB_VALUE, "4");
