@@ -10,6 +10,7 @@ The newest changes come first. Each heading links to its commit.
 - Setup and the helper's log show the version. This one is 0.9.0.
 - The helper starts again by itself after a fault.
 - The README and the manual tell how to copy the folder, how to update, and which projects helped.
+- Releases carry a zip with the folder ready to copy, and a form collects the details of a problem.
 
 **Changed**
 - The requirements name MPC OS 3.11.

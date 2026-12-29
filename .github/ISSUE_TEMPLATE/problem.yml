@@ -1,0 +1,64 @@
+name: Report a problem
+description: Something on the keyboard, its screens, or the MPC goes wrong.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: keyboard
+    attributes:
+      label: Keyboard
+      options:
+        - Komplete Kontrol S61 MK2
+        - Komplete Kontrol S49 MK2
+    validations:
+      required: true
+  - type: dropdown
+    id: mpc
+    attributes:
+      label: MPC
+      options:
+        - MPC One
+        - MPC One+
+        - MPC Live
+        - MPC Live II
+        - MPC Live III
+        - MPC X
+        - MPC X SE
+        - MPC XL
+        - MPC Key 37
+        - MPC Key 37 Gen 2
+        - MPC Key 61
+        - Other (name it below)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: MPC OS version
+      placeholder: 3.11.0.12
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the scripts
+      description: Press Setup on the keyboard. The top right shows it.
+      placeholder: 0.9.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: Name the page and the buttons you pressed, in order. A photo of both screens helps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: log
+    attributes:
+      label: Helper log
+      description: If you use SSH, paste /tmp/s61helper.log from the MPC. Copy it before you switch the MPC off.
+      render: text

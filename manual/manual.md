@@ -64,10 +64,10 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 
 ## Install the scripts {#steps}
 
-@fig folder | The folder on the MPC after step 2.
+@fig folder | The folder on the MPC after step 3.
 
-1. Download the project: `github.com/anthonytheinventor/s61-mpc`
-2. Create a folder named **Komplete Kontrol S61 MK2**, for either model. Put the four script files and the four files from `helper/out` in it, side by side.
+1. Download the newest zip: `github.com/anthonytheinventor/s61-mpc/releases`
+2. Unpack it. The folder **Komplete Kontrol S61 MK2** holds the eight files, for either model.
 3. Copy the folder to a USB drive or SD card and plug it into the MPC. In the MPC's Browser, copy it to `MPC Documents/Devices` on the **User** drive. Create `Devices` if the MPC has none.
 4. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**.
 5. Connect the keyboard to the MPC by USB. The MPC shows **Komplete Kontrol connected**, and the screens light up.

@@ -57,10 +57,7 @@ The keys, wheels, and pedals already play MPC tracks over USB. This project adds
 
 ## Install
 
-1. Create a folder named **Komplete Kontrol S61 MK2**, for either model, and put these files in it, side by side:
-   - `kompleteKontrolS61.ini` and `kompleteKontrolS61.lua`
-   - `kompleteKontrolS61Controls.ini` and `kompleteKontrolS61Controls.lua`
-   - the four files in `helper/out`
+1. Download the newest zip from [Releases](https://github.com/anthonytheinventor/s61-mpc/releases) and unpack it. The folder **Komplete Kontrol S61 MK2** holds the files for either model.
 2. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage in one of the ways below. If `Devices` doesn't exist yet, create it.
 3. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**. If both are on already, turn **Unverified Controller Scripts** off and on again, so the MPC finds the new folder.
 4. Connect the keyboard by USB.
@@ -81,7 +78,7 @@ The MPC shows **Komplete Kontrol connected** with **helper started**, and both s
 
 1. Save your project.
 2. In the folder on the MPC, delete every file except `options.txt` and `samples.txt`, which hold your options and your last sample folder.
-3. Copy the new files into the folder.
+3. Copy the files from the new zip into the folder.
 4. Switch the MPC off and on.
 
 Press **Setup** to see the version at the top right.
