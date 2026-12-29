@@ -6,6 +6,10 @@ both color screens, every knob and button, the 4-D encoder, the touch strip, and
 </p>
 
 <p align="center">
+<a href="manual/S61-MK2-for-MPC-Manual.pdf"><b>Read the user manual (PDF)</b></a>
+</p>
+
+<p align="center">
 <img src="docs/s61-clips.png" width="830" alt="The S61's two screens on the clip page: eight colored tracks with their clips, the Verse row playing, and a volume knob under each track. F1 to F8 sit above the screens, eight knobs below, and the 4-D encoder to the right.">
 </p>
 
@@ -85,6 +89,7 @@ The encoder has two jobs. A white frame on the screens and white lights around t
 
 ## Reference
 
+- [User manual (PDF)](manual/S61-MK2-for-MPC-Manual.pdf): a guided first song, a chapter for each page, and a quick reference of every button.
 - [Controls](docs/controls.md): every page, button, knob, and option.
 - [How it works, building, and troubleshooting](docs/development.md)
 - [Changelog](CHANGELOG.md): what changed and when.
