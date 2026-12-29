@@ -4,6 +4,15 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 29, 2026
 
+### [One USB path for every MPC](https://github.com/anthonytheinventor/s61-mpc/commit/b639b7c8)
+
+**Fixed**
+- On Gen 2 MPCs, the helper now finds the S61 and takes over its buttons, lights, and screens.
+- On an oscillator pad, **SEMI** stays on the same layer and counts every turn.
+
+**Changed**
+- The helper reads the S61 through the same USB files on every MPC. It keeps quick button presses while it's busy and rides out short USB errors.
+
 ### [Track pages first](https://github.com/anthonytheinventor/s61-mpc/commit/5fa249f)
 
 **Changed**
