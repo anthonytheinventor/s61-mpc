@@ -26,6 +26,14 @@ Switch pages with the **Page** buttons.
 - While automation is on Write and the MPC plays, the knobs of the Track and Mixer pages write automation.
 - On an audio track, knob 1 of the Track page picks the input. While the MPC shows another screen, the S61 opens Main for the input and Monitor.
 
+## Q-Link mode
+
+Some controls on the S61 need the MPC's Q-Links in **Screen** mode: the loop and length of the arrangement and of sequences, the input and Monitor of an audio track, and the settings of plugins, effects, drum tracks, and keygroup tracks.
+
+The S61 switches the mode when you use one of them. The MPC's Q-Links window opens for a moment, and the Q-Links stay in **Screen** mode afterward. On the Arrange and Sequences pages the first turn of a knob switches the mode, and the next turn changes the value.
+
+To pick another mode, press **Shift** + **Plug-in**.
+
 ## Track page
 
 ![The Mixer page with eight channel strips, and the Track page with one track's settings on the knobs](s61-mix.png)
@@ -227,7 +235,7 @@ With **Loop** on, recording stays in the loop. With Loop off, the song grows as 
 
 **Arrange tools.** Press **Shift** + **Clear** to insert or delete bars, double or halve the length, copy the arrangement to a new sequence, or clear it. The MPC shows its Next Sequence screen meanwhile and comes back at the end.
 
-The knobs for the loop and the song length need the Q-Links in **Screen** or **Project** mode.
+The loop and the song length use the MPC's Q-Links. See [Q-Link mode](#q-link-mode).
 
 ## Sequences
 
@@ -254,7 +262,7 @@ The knobs work on the current sequence:
 | 3 | Loop end | 7 | Timing Correct |
 | 4 | Tempo | 8 | Swing |
 
-Knob 5 picks **At the end** of the sequence, **Next bar**, or **Sudden**. Knobs 1–3 and 6 need the Q-Links in **Screen** mode.
+Knob 5 picks **At the end** of the sequence, **Next bar**, or **Sudden**. Knobs 1–3 and 6 use the MPC's Q-Links. See [Q-Link mode](#q-link-mode).
 
 **Sequence tools.** Push the encoder on the current sequence, or press **Shift** + **Clear**:
 

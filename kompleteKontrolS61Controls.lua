@@ -1644,6 +1644,97 @@ function display.wakeMpc()
     mpc.tui.MouseUp(finger.right and 1270 or 1, 1);
 end
 
+-- The Q-Links in Screen mode. Some things have no call for scripts, only a Q-Link in that mode, and none sets the mode
+-- either. But the MPC has a window with all modes, where a finger can pick one. The mode stays when it closes.
+local modesWindow = "Q-Links";
+local screenModeX, screenModeY = 500, 668;
+local drawnTicks, tapEvery, liftAfter, tapsMax = 4, 12, 2, 4;     -- the MPC misses a tap now and then
+local windowTicks = 40;                                  -- for the window to come or go
+local covered;                                           -- another window came over ours: what is under ours then, or nil
+local switch;                                            -- { ready, after, under, step, ticks }: "opens", "taps" or "closes", or nil
+
+function display.isSwitching()
+    return switch ~= nil;
+end
+
+-- The window that is under ours, or "No Popup".
+function display.underSwitch()
+    return switch ~= nil and switch.under or "No Popup";
+end
+
+-- ready: whether the Q-Link that is needed is there. after: what to do then, or once the MPC does not get there. Not
+-- called if somebody opens or closes a window meanwhile. under: the MPC's window that may be open and stays, or nil.
+function display.toScreenMode(ready, after, under)
+    if switch ~= nil then
+        switch.after = after or switch.after;
+    elseif mpc.engineMode.CurrentPopup.value ~= (under or "No Popup") then
+        kompleteKontrolS61Controls.ShowMessage("First close the MPC's window");
+    else
+        switch = { ready = ready, after = after, under = under or "No Popup", step = "opens", ticks = 0 };
+        mpc.engineMode.RequestModeChange(modesWindow);
+    end
+end
+
+local function goToStep(step)
+    switch.step, switch.ticks = step, 0;
+end
+
+function display.followSwitch()
+    local popup, now = mpc.engineMode.CurrentPopup.value, switch;
+    if covered ~= nil and (popup == modesWindow or popup == covered or popup == "No Popup") then
+        covered = nil;
+        if popup == modesWindow then
+            mpc.ui.popups.CloseCurrentPopup();
+        end
+    end
+    if now == nil then
+        return;
+    end
+    now.ticks = now.ticks + 1;
+    if now.lifts and (now.ticks > liftAfter or popup ~= modesWindow) then
+        display.finger.up(screenModeX, screenModeY);
+        now.lifts = false;
+    end
+    if popup ~= modesWindow and popup ~= now.under or now.step == "taps" and popup ~= modesWindow or now.ticks > windowTicks then
+        switch = nil;                                    -- someone else opened a window or closed this one
+        covered = popup ~= modesWindow and popup ~= now.under and popup ~= "No Popup" and now.under or nil;
+        if popup == modesWindow then
+            mpc.ui.popups.CloseCurrentPopup();
+        elseif covered == nil then
+            kompleteKontrolS61Controls.ShowMessage("Set the MPC's Q-Links to Screen");
+        end
+    elseif now.step == "opens" then
+        now.drawn = popup == modesWindow and (now.drawn or 0) + 1 or 0;
+        if now.drawn >= drawnTicks then
+            now.taps = 0;
+            goToStep("taps");
+            now.ticks = tapEvery;
+        end
+    elseif now.step == "taps" then
+        now.good = now.ready();
+        if now.good and not now.lifts or now.ticks >= tapEvery and now.taps >= tapsMax then
+            mpc.ui.popups.CloseCurrentPopup();
+            goToStep("closes");
+        elseif now.ticks >= tapEvery then
+            now.taps, now.lifts, now.ticks = now.taps + 1, true, 0;
+            display.finger.down(screenModeX, screenModeY);
+        end
+    elseif popup == now.under then
+        switch = nil;
+        kompleteKontrolS61Controls.ShowMessage(now.good and "The Q-Links are on Screen now" or "Set the MPC's Q-Links to Screen");
+        if now.after ~= nil then
+            now.after();
+        end
+    end
+end
+
+function display.resetSwitch()
+    if switch ~= nil and switch.lifts then
+        display.finger.up(screenModeX, screenModeY);
+    end
+    switch, covered = nil, nil;
+end
+
 function display.wake()
     lastTouch = kompleteKontrolS61Controls.timer.Now();
     idle = false;
@@ -2648,6 +2739,9 @@ end
 function effects.mpcPopup()
     local popup = mpc.engineMode.CurrentPopup.value;
     local passes = popup == "Progress" and quiet > 0 or popup == "Insert Effect Parameter Edit" and panel.isClosing();
+    if popup == "Q-Links" and display.isSwitching() then
+        return display.underSwitch();
+    end
     return passes and "No Popup" or popup;
 end
 
@@ -6091,9 +6185,20 @@ local function whole(value)
     return math.floor(value + 0.5);
 end
 
-local function linked()
+-- Whether the Q-Links have the loop and the length. If not, the MPC goes to their Screen mode first. The turn that asked
+-- for it changes nothing: what the screens show can be old. after: what to do once they are there.
+local function linked(after)
     if not song.linked then
-        show("Loop and length", "set the MPC's Q-Links to Screen");
+        display.toScreenMode(function()
+            local length, from, to = songLinks();
+            return length ~= nil and from ~= nil and to ~= nil;
+        end, function()
+            readSong();
+            arrange.fit, readWait = 2, 0;
+            if after ~= nil and song.linked and onPage() then
+                after();
+            end
+        end);
     end
     return song.linked;
 end
@@ -6322,14 +6427,14 @@ function arrange.push()
 end
 
 -- Begin a loop at the playhead, or end it there. Shift + Loop does it too, also while a push brings tracks back.
-function arrange.markLoop()
+function arrange.markLoop(pulse)
+    pulse = pulse or math.max(0, mpc.sequencer.PlayheadPosition());
     if not onPage() then
         show("Set the loop", "on the Arrange page");
         return;
-    elseif not linked() then
+    elseif not linked(function() arrange.markLoop(pulse); end) then
         return;
     end
-    local pulse = math.max(0, mpc.sequencer.PlayheadPosition());
     if loopFrom == nil then
         loopFrom = math.min(pulse // pulsesPerBar + 1, song.bars);
         show("Loop from bar " .. loopFrom, "push at its end");
@@ -10688,6 +10793,7 @@ local turnAfter;                                         -- the data wheel, afte
 
 local sound = panel.sound;
 local lookTicks = 6;                                     -- between looks for a page that the S61 does not have
+local modeTry = 3;                                       -- from here on the Q-Links' mode can be the reason
 local tryMax = 12;                                       -- presses until a page of Track Edit must be there
 local quietly = 0.004;                                   -- the velocity (0-1) that selects a pad
 
@@ -10708,6 +10814,7 @@ local swipe, swipes, misses;                                     -- a finger tha
 local tapped;                                            -- where the MPC's screen is touched for us, or nil
 local reading;                                           -- Plug-in came before the slots were read: { ... }, or nil
 local plugInTicks;                                       -- since Plug-in was pressed on a plugin track, or nil
+local qlinksBefore;                                      -- the Q-Links' names before that: in Screen mode a plugin changes them
 local keyTicks = 0;                                      -- left until the MPC has dealt with a button
 local volumeTab = true;                                  -- false: we left the Track Mixer on its Effects tab
 local closing;                                           -- ticks left to close the MPC's window, or nil
@@ -10739,7 +10846,7 @@ end
 
 function panel.reset()
     release();
-    reading, plugInTicks, closing, screenBefore, sound.inserts.window = nil, nil, nil, nil, nil;
+    reading, plugInTicks, closing, screenBefore, sound.inserts.window, qlinksBefore = nil, nil, nil, nil, nil, nil;
     forget();
 end
 
@@ -10814,8 +10921,30 @@ local function open(what, which)
     goTo("wait");
 end
 
+local function qlinkNames()
+    local names = {};
+    for i = 0, 15 do
+        names[i + 1] = mpc.controlSurface.qlinks[i].TargetName.value or "";
+    end
+    return table.concat(names, "\n");
+end
+
+-- The plugin is there, but the Q-Links kept what they had: they are in another mode.
+local function checkMode()
+    local before = qlinksBefore;
+    qlinksBefore = nil;
+    if before == nil or qlinkNames() ~= before then
+        return;
+    end
+    display.toScreenMode(function() return qlinkNames() ~= before; end, function()
+        seen, settling = {}, shown ~= nil and settleTicks or 0;   -- what was read of them is not the plugin's
+        kompleteKontrolS61.ForgetQLinks();
+    end, kind == "effect" and effectWindow or nil);
+end
+
 -- The settings of an effect of the pad that is open. They close to this pad.
 function panel.openInsert(which)
+    qlinksBefore = nil;                                  -- the pad's own page has seen to the mode
     open("effect", which);
 end
 
@@ -10910,6 +11039,7 @@ function panel.pressed()
         else
             reading = nil;
             screenBefore = clips.home();
+            qlinksBefore = qlinkNames();
             open("effect", which);
         end
         return true;
@@ -10919,6 +11049,7 @@ function panel.pressed()
         local home = clips.home();
         screenBefore = home ~= "Track Edit" and home or "Main Mode";
         plugInTicks = screenTicks;
+        qlinksBefore = mode ~= "Track Edit" and qlinkNames() or nil;
         return mode == "Track Edit" and mpc.engineMode.CurrentPopup.value == "No Popup";
     end
     return false;
@@ -11194,6 +11325,10 @@ local function openSoundPage()
         return;
     end
     local now = signedPage();
+    if tries == modeTry and now == nil then              -- none of the pages: the Q-Links are in another mode
+        display.toScreenMode(function() return signedPage() ~= nil; end);
+        return;
+    end
     local count, places = 0, 0;                          -- of tabs, and of pages of this one
     for _, other in ipairs(pages) do
         count = math.max(count, other[2] + 1);
@@ -11727,6 +11862,9 @@ local function turnKeygroup()
 end
 
 function panel.tick()
+    if display.isSwitching() then
+        return;                                          -- the MPC's window of the Q-Link modes covers the page
+    end
     if effects.isBusy() then
         return;                                          -- the MPC runs our timer while it saves
     elseif swipe ~= nil then
@@ -11785,6 +11923,12 @@ function panel.tick()
         return;
     end
     there = panel.isThere();
+    if there and kind ~= "sound" and settling == 0 and qlinksBefore ~= nil then
+        checkMode();
+        if display.isSwitching() then
+            return;
+        end
+    end
     if there and mirror.wanted then
         kompleteKontrolS61.ShowSettings(mirror.half() - 1);
         return;
@@ -12625,6 +12769,15 @@ local function setNow(sequence)
     end
 end
 
+-- Whether the Q-Links are there for the length and the loop. If not, the MPC goes to their Screen mode first.
+local function linked(after)
+    if link("SEQUENCE LENGTH") ~= nil then
+        return true;
+    end
+    display.toScreenMode(function() return link("SEQUENCE LENGTH") ~= nil; end, after);
+    return false;
+end
+
 -- An empty one has 2 bars and 128 BPM on the MPC. For a take it gets those of the last one.
 local function takeOver()
     if last == nil then
@@ -12851,11 +13004,14 @@ local function closeWindow()
 end
 
 local function goOn()
+    local this = job;
     local part = job.parts[job.at];
     if part ~= nil then
         job.ticks = job.ticks + 1;
         local ok, done = pcall(part, job.ticks);
-        if ok and done then
+        if job ~= this then
+            return;                                      -- the MPC ran our timer meanwhile, and that ended it
+        elseif ok and done then
             job.at, job.ticks = job.at + 1, 0;
         elseif not ok or job.ticks >= partTicks then
             tell(job.title .. ": not done");
@@ -13055,6 +13211,9 @@ local function pick(sequence)
     if used[sequence] == false and mpc.clipMatrix.GetSelectedClipRow() > 0 then
         clips.recordTo(false);                           -- a new part goes into the sequence, not into a clip
     end
+    if used[sequence] == false and last ~= nil then
+        linked();                                        -- it gets the length of the last one
+    end
 end
 
 -- Queue one while it plays, or take that back: the last tap counts.
@@ -13156,7 +13315,7 @@ function sequences.push()
     elseif playing() and framed() ~= now then
         queue(framed() == queued and now or framed());
     elseif now ~= nil then
-        tools.openList(sequences.tools());
+        sequences.openTools();
     end
 end
 
@@ -13205,11 +13364,9 @@ end
 
 local function setLink(title, value)
     local qlink = link(title);
-    if qlink == nil then
-        tell("Set the MPC's Q-Links to Screen");
-        return;
+    if qlink ~= nil then
+        qlink.SetValue(value);
     end
-    qlink.SetValue(value);
 end
 
 -- What the knobs do with the current sequence. A loop that would turn around stops.
@@ -13218,14 +13375,12 @@ local function turnBars(places)
     if bars ~= nil then
         setLink("SEQUENCE LENGTH", clamp(bars + places, 1, longest));
         settled, used[now] = 0, true;
-    else
-        setLink("SEQUENCE LENGTH", 0);
     end
 end
 local function turnLoop(title, places)
     local from, to = linkNumber("SEQUENCE LOOP START"), linkNumber("SEQUENCE LOOP END");
     if from == nil or to == nil then
-        setLink(title, 0);
+        return;
     elseif title == "SEQUENCE LOOP START" then
         setLink(title, clamp(from + places, 1, to) - 1);              -- counted from 0
     else
@@ -13247,7 +13402,9 @@ local turns = { turnBars,
     function(places) starts = clamp(starts + places, 1, #startTexts); end,
     function(places)
         local qlink = link("METRONOME ENABLE");
-        setLink("METRONOME ENABLE", qlink ~= nil and math.max(0, math.floor(qlink.GetValue() + 0.5) + places) or 0);
+        if qlink ~= nil then
+            qlink.SetValue(math.max(0, math.floor(qlink.GetValue() + 0.5) + places));
+        end
     end,
     function(places) correct.division(places); end,
     function(places) correct.swing(places); end,
@@ -13263,6 +13420,8 @@ function sequences.knobTurned(knob, countNow)
         turnSongKnob(knob, places);
     elseif not isThere() and knob < 6 and knob ~= 3 then
         tell("Push the encoder: back to the sequences");
+    elseif (knob < 3 or knob == 5) and not linked() then
+        return;                                          -- the next turn counts: until then the page shows no number
     elseif now ~= nil and used[now] == false and knob < 4 and isThere() and last ~= nil and not playing() then
         -- It gets what the page shows, and the turn on top of that.
         if knob == 0 then
@@ -13328,8 +13487,8 @@ local function lines()
     elseif clip ~= nil then
         return "*Rec records into a clip: " .. clip, shared;
     elseif used[now] == false then
-        return "*New sequence " .. now + 1 .. ". Rec and Play records into it", last ~= nil and "Starts " ..
-            (last.bars ~= nil and "with " .. inBars(last.bars) .. " " or "") .. "at " .. string.format("%.1f", last.tempo / 100) .. " BPM, like " .. name(last.sequence) or "";
+        return "*New sequence " .. now + 1 .. ". Rec and Play records into it", last ~= nil and
+            (last.bars ~= nil and inBars(last.bars) .. " at " or "") .. string.format("%.1f", last.tempo / 100) .. " BPM, like " .. name(last.sequence) or "";
     end
     local other = first % perBank == 0 and first + tracksPerGroup or first - tracksPerGroup;
     return "*Rec: " .. name(now) .. ", " .. track, "Shift + Page: sequences " .. other + 1 .. "-" .. other + tracksPerGroup;
@@ -13748,6 +13907,7 @@ end
 -- only on its screen of the sequences: it goes there meanwhile, and comes back at the end.
 local visit;                                             -- { step, ticks }: "opens", "open" or "back", or nil
 local visitTicks = 60;
+local withoutTicks = 25;                                 -- in the wrong mode for sure
 function sequences.arrangeTools()
     if job ~= nil or visit ~= nil then
         return;
@@ -13771,6 +13931,12 @@ local function followVisit()
         visit = nil;                                     -- picked in the list: they have a screen of their own
     elseif visit.step ~= "back" and not tools.open then
         visit = { step = "back", ticks = visitTicks, quiet = 0 };
+    elseif visit.step == "opens" and isThere() and link("SEQUENCE LENGTH") == nil and not visit.linked then
+        visit.without = (visit.without or 0) + 1;        -- the MPC takes a while to give its Q-Links this page's names
+        if visit.without >= withoutTicks then
+            visit.linked, visit.ticks = true, visitTicks;
+            linked();                                    -- once: without the length, only the project's tools are there
+        end
     elseif visit.step == "opens" and isThere() and now ~= nil and sure and settled >= 8 and linkNumber("SEQUENCE LENGTH") ~= nil and
         (used[now] == false or known[now] ~= nil or given[now] ~= nil or visit.ticks < 20) then
         visit.step = "open";
@@ -13793,6 +13959,18 @@ local function followVisit()
     end
 end
 
+-- The tools of the current sequence. Some of them need its length.
+function sequences.openTools()
+    local function open()
+        if now ~= nil and isThere() then
+            tools.openList(sequences.tools());
+        end
+    end
+    if used[now] == false or linked(open) then
+        open();
+    end
+end
+
 -- Shift + Clear. Returns whether one of the pages is there.
 function sequences.opensTools()
     if sequences.open == nil or buttonView() ~= sequences.open then
@@ -13803,7 +13981,7 @@ function sequences.opensTools()
     if sequences.open == "song" then
         sequences.songTools();
     elseif now ~= nil and isThere() then
-        tools.openList(sequences.tools());
+        sequences.openTools();
     else
         go("sequences");
     end
@@ -15010,6 +15188,11 @@ function grammar.followAudio()
         return;
     elseif waiting.name ~= name or turnAudio(waiting.which, waiting.places) then
         audio.waiting = nil;
+    elseif display.isSwitching() then
+        return;
+    elseif waiting.ticks == audio.waitTicks // 2 and mpc.engineMode.CurrentMode.value == "Main Mode" then
+        waiting.ticks = waiting.ticks - 1;
+        display.toScreenMode(function() return audioQLink(waiting.which) ~= nil; end);
     else
         waiting.ticks = waiting.ticks - 1;
         if waiting.ticks <= 0 then
@@ -15378,6 +15561,7 @@ function kompleteKontrolS61Controls.HandleTimer()
     end
     tools.progress = 0;                                  -- ticks that the MPC has shown "Progress"
     grammar.safely(grammar.tick);
+    grammar.safely(display.followSwitch);
     if legendWait ~= nil then
         legendWait = math.max(0, legendWait - 1);
     end
@@ -15456,6 +15640,7 @@ function kompleteKontrolS61Controls.OnLoad()
     arrange.reset();
     tools.reset();
     sequences.reset();
+    display.resetSwitch();
     display.wake();
 
     local aperture = kompleteKontrolS61Controls.clipMatrixAperture;
