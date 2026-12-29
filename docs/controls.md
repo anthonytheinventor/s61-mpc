@@ -47,6 +47,8 @@ The Track page shows the current track, with a live meter while the MPC shows it
 | Keygroup (keygroup track) | | Open the list of keygroups |
 | Kit (drum track) | | Open the list of kits |
 
+On a plugin track, the small heading above the preset is the name of the instrument. It appears about a second after you first select the track.
+
 Tilt up or down to show the 8 tracks before or after.
 
 The column of knob 1 names the buttons that lead to the track's sound: **Browser** for its kits, keygroups, or presets, and **Plug-in** for its settings. Press **Track** while the MPC shows Main to come back to this page.

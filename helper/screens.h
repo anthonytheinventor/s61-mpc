@@ -210,7 +210,8 @@ enum {
                                                 knob pages, or those of a tab on settings: "1|TRACK|EFFECTS" */
     S_WAYS = 484,                            /* 2 * "BUTTON|where it leads from here", or "|why there is none" */
     WAYS = 2,
-    SLOT_COUNT = 486
+    S_INSTRUMENT = 486,                      /* the plugin track's instrument, once it is known */
+    SLOT_COUNT = 487
 };
 
 // A name that the helper took off the MPC's screen, as a picture: no script can read it. In a text, the byte 1 and two

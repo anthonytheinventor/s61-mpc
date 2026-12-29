@@ -218,7 +218,7 @@ local slots = {
     rollMark = 384, rollClip = 385, rollInfo = 386, rollItem = 387, shape = 411,
     songSource = 412, songView = 420, songHead = 421, songLoop = 422, songPunch = 423, songAway = 424,
     sequenceCard = 433, sequenceOther = 441, sequenceStep = 449, sequenceSay = 465, sequenceProgress = 469, sequenceAway = 470, pages = 482, strip = 483,
-    ways = 484,
+    ways = 484, instrument = 486,
 };
 
 local knobPages = { "track", "effects", "qlinks", "qlinks", [6] = "mixer", [9] = "arrange" };
@@ -1303,7 +1303,7 @@ end
 local display = {};
 (function()
 
-local lastSlot = 485;                      -- the helper fills in 309-341, 348-369, 378, 425-432 and 471-481 itself
+local lastSlot = 486;                      -- the helper fills in 309-341, 348-369, 378, 425-432 and 471-481 itself
 local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
@@ -1626,6 +1626,9 @@ local function readPresetName(onlyNew)
             if index >= 0 and known[index] == nil then
                 local name = mpc.tracks.currentTrack.GetPluginPresetNamePreview(index) or "";
                 if presetList.names[index] ~= nil and presetList.names[index] ~= name then
+                    if presetList.names[index] ~= "" then
+                        instruments.wasChanged();
+                    end
                     presetList.names, presetList.sure = {}, {};
                 end
                 presetList.names[index], presetList.sure[index] = name, true;
@@ -2232,6 +2235,7 @@ function display.update()
     setText(slots.color, hexColor(current.Colour.value));
     setText(slots.type, current.Type.value == "Send" and "Return" or current.Type.value);
     setText(slots.preset, plugin and current.PluginPresetName.value or "");
+    setText(slots.instrument, instruments.shownName());
     setText(slots.presetNumber, plugin and current.PluginPresetIndex.value + 1 or "");
     setText(slots.position, slow.position or "1 1 " .. display.ticksText(0));
     setText(slots.playing, mpc.sequencer.Playing.value and "1" or "0");
@@ -3636,6 +3640,7 @@ function instruments.reset()
                                                          -- "remove"
     instruments.tab = nil;
     instruments.opensIn = nil;
+    instruments.reading = nil;
     index, name, job, undone, browsedFrom = nil, nil, nil, nil, nil;     -- the MPC may still be loading: `working` stays
 end
 
@@ -3908,7 +3913,7 @@ local function loadTrack(path, hasOwn, to)
 end
 
 local function loadIt()
-    local path, hasOwn, to, good = job.path, job.effects, job.to, nil;
+    local path, hasOwn, to, good, itsName = job.path, job.effects, job.to, nil, job.name;
     working, effects.loading = true, true;
     if instruments.open == "plugins" then
         good = effects.run(mpc.project.Load, path);
@@ -3919,6 +3924,7 @@ local function loadIt()
     working, effects.loading = false, false;
     effects.stale = true;
     presetsFor, instruments.listed = nil, nil;           -- two instruments can have a preset of the same name
+    instruments.known[mpc.tracks.currentTrack.Name.value] = nil;
     if not good then
         fail();
         return;
@@ -3931,6 +3937,9 @@ local function loadIt()
         return;
     end
     local current = mpc.tracks.currentTrack;
+    if type(itsName) == "string" then
+        instruments.learn(current.Name.value, itsName);
+    end
     show(current.Name.value, current.Type.value == "Plugin" and current.PluginPresetName.value ~= "" and
         current.PluginPresetName.value or "loaded");
 end
@@ -4038,14 +4047,14 @@ function instruments.answered(answer)
     elseif answer == written and job.step == "write" then
         goTo(types[from].sound and job.to.sound and "save" or "load");
     elseif answer == load and job.step == "chosen" then
-        local ok, path, number = pcall(dofile, pathFile);
+        local ok, path, number, itsName = pcall(dofile, pathFile);
         if ok and number ~= pushes then
             return;                                      -- a late answer to a push before this one
         elseif not ok or type(path) ~= "string" then
             fail();
             return;
         end
-        job.path = path;
+        job.path, job.name = path, itsName;
         kompleteKontrolS61Controls.ShowMessage(mpc.tracks.currentTrack.Name.value, "loading");
         goTo(instruments.open == "plugins" and "load" or "save");
     elseif (answer == hasEffects or answer == noEffects) and job.step == "effects" then
@@ -4226,6 +4235,7 @@ function naming.renamed(was, now)
     if instruments.listed == was then
         instruments.listed = now;
     end
+    instruments.known[now], instruments.known[was] = instruments.known[was], nil;
 end
 
 -- Each tick: whether the current track was named on the MPC. The same place alone does not tell, because tracks can
@@ -4245,9 +4255,11 @@ function instruments.followNames()
     end
     naming.seen = { name = now, at = at, count = count };
     if before == nil then
+        instruments.known = {};                          -- another project
         return;
     elseif before.count ~= count then
         grammar.forgetOld();                             -- a new track can get the name of one that is gone
+        instruments.forgetOld();
     elseif before.at == at and before.name ~= now then
         for i = 0, count - 1 do
             if tracks[i].Name.value == before.name then
@@ -4255,6 +4267,122 @@ function instruments.followNames()
             end
         end
         naming.renamed(before.name, now);
+    end
+end
+
+-- No script function tells which instrument a plugin track has, but a file with the track does. So the MPC saves one and the
+-- helper looks it up. The MPC shows a window meanwhile, so this waits until nothing has been touched for a moment, and
+-- each track is read once.
+instruments.known = {};                                  -- name of a track -> { name = of its instrument, or "",
+                                                         -- sure = whether it still has it, for all we know, misses }
+instruments.reading = nil;                               -- the track the helper is asked about, and ticks to wait for it
+instruments.settles = 20;                                -- ticks on a track before it is read, or after a loaded one
+instruments.calm = 0;                                    -- ticks after a read: the MPC can still show its window for it
+
+function instruments.isReading()
+    return instruments.reading ~= nil;
+end
+
+function instruments.shownName()
+    local current = mpc.tracks.currentTrack;
+    local known = current.Type.value == "Plugin" and instruments.known[current.Name.value] or nil;
+    return known ~= nil and string.upper(known.name) or "";
+end
+
+-- track: its name. We know what it has.
+function instruments.learn(track, itsName)
+    instruments.known[track] = { name = itsName or "", sure = true, misses = 0, settling = instruments.settles };
+end
+
+-- The current track's presets are other ones now, so it has another instrument.
+function instruments.wasChanged()
+    local known = instruments.known[mpc.tracks.currentTrack.Name.value];
+    if known ~= nil and known.settling == 0 then
+        known.name, known.sure, known.misses = "", false, 0;
+    end
+end
+
+-- The MPC loaded something or took something back: it can be an instrument.
+function instruments.doubt()
+    for _, known in pairs(instruments.known) do
+        known.sure, known.misses = false, 0;
+    end
+end
+
+function instruments.forgetOld()
+    local there, tracks = {}, mpc.tracks.normalTracks;
+    for i = 0, tracks.Count.value - 1 do
+        there[tracks[i].Name.value] = true;
+    end
+    for track in pairs(instruments.known) do
+        instruments.known[track] = there[track] and instruments.known[track] or nil;
+    end
+end
+
+-- Whether the page that shows the name is there, and the MPC is free to save.
+local function canRead()
+    local page = knobPages[(kompleteKontrolS61.GetPage())];
+    return (page == "track" or page == "qlinks") and buttonView() == nil and not idle and effects.connected and effects.isIdle() and
+        not instruments.loading() and not panel.isOpen() and not tools.isBusy() and not sequences.isBusy() and not effects.isRecording() and
+        mpc.engineMode.CurrentPopup.value == "No Popup" and (kompleteKontrolS61Controls.timer.Now() - lastTouch) & 0xFFFFFFFF >= 1000;
+end
+
+function instruments.tickNames()
+    local reading, current = instruments.reading, mpc.tracks.currentTrack;
+    local track = current.Name.value;
+    instruments.calm = math.max(0, instruments.calm - 1);
+    if effects.isBusy() then
+        return;                                          -- the MPC runs our timer while it saves
+    elseif reading ~= nil then
+        reading.ticks = reading.ticks - 1;
+        if reading.ticks <= 0 then
+            local known = instruments.known[reading.track];
+            instruments.reading = nil;
+            if known ~= nil then
+                known.sure, known.misses = false, known.misses + 1;
+            end
+        end
+        return;
+    elseif current.Type.value ~= "Plugin" then
+        instruments.known[track] = nil;
+        return;
+    end
+    local known = instruments.known[track] or { name = "", sure = false, misses = 0, settling = 0 };
+    instruments.known[track] = known;
+    -- Instruments without a list of presets for scripts tell only the name of the one that was loaded.
+    if known.settling == 0 and known.preset ~= nil and known.preset ~= current.PluginPresetName.value and not known.listed then
+        instruments.wasChanged();
+    end
+    known.settling = math.max(0, known.settling - 1);
+    known.preset, known.listed = current.PluginPresetName.value, instruments.hasPresets();
+    if known.sure or known.misses >= 2 or instruments.restsOn ~= track or not canRead() then
+        instruments.restsOn, instruments.rests = track, 0;
+        return;
+    end
+    instruments.rests = instruments.rests + 1;
+    if instruments.rests < instruments.settles then
+        return;
+    end
+    known.sure = true;                                   -- unless something changes it meanwhile
+    instruments.reading = { track = track, ticks = 200 };          -- the helper waits up to 8 s for the MPC to have saved
+    local saved = effects.run(mpc.project.SaveTrack, track, folder .. "track.xty");
+    if instruments.reading == nil then
+        return;                                          -- the keyboard was unplugged meanwhile
+    elseif saved then
+        instruments.reading.ticks, instruments.calm = 200, 40;
+        tell("V", 4);
+    else
+        instruments.reading, known.sure, known.misses = nil, false, known.misses + 1;
+    end
+end
+
+-- The helper has written what it knows about the instrument.
+function instruments.nameRead()
+    local known = instruments.known[instruments.reading.track];
+    instruments.reading = nil;
+    local ok, plugin, which = pcall(dofile, folder .. "pages.lua");
+    if known ~= nil and ok and type(plugin) == "table" and which == 4 then
+        known.name, known.misses = plugin.name or "", 0;
     end
 end
 
@@ -11324,6 +11452,9 @@ end
 
 -- One step a tick, until the plugin's window is there and its pages are known.
 local function advance()
+    if instruments.isReading() and (step == "save" or step == "ask") then
+        return;                                          -- its answer would pass for ours
+    end
     local mode, popup = mpc.engineMode.CurrentMode.value, effects.mpcPopup();
     ticks = ticks - 1;
     if mpc.tracks.currentTrack.Index.value ~= track then
@@ -11429,6 +11560,9 @@ end
 function panel.answered(answer)
     if sound.inserts.answered(answer) or sound.looked(answer) then
         return true;
+    elseif answer == answerPages and instruments.isReading() then
+        instruments.nameRead();
+        return true;
     elseif answer == answerStrips then
         if step == "strips" then
             local ok, strips = pcall(dofile, stripsFile);
@@ -11446,6 +11580,9 @@ function panel.answered(answer)
     local ok, plugin, which = pcall(dofile, pagesFile);
     if ok and type(plugin) == "table" and which == (slot or instrumentPlace) then
         name, pages = plugin.name, plugin.pages;
+        if slot == nil then
+            instruments.learn(mpc.tracks.currentTrack.Name.value, name);
+        end
     end
     step = nil;
     wanted = #pages > 0 and 1 or nil;                    -- which one the MPC shows is not known, so go to the first
@@ -15224,6 +15361,7 @@ grammar.jobs = {
 -- What the S61 has to know before the MPC undoes or redoes something.
 function grammar.undoes(redo)
     effects.stale, panel.sound.old, sequences.undone = true, true, true;
+    instruments.doubt();
     notes.changedElsewhere();
     sequences.undoesMove(redo);
 end
@@ -15848,6 +15986,13 @@ function kompleteKontrolS61Controls.HandleTimer()
         display.sinceProgress = 3;
         grammar.safely(display.updateProgress);
         tools.sawProgress();
+        if effects.mpcPopup() == "Progress" and instruments.calm == 0 then
+            if mpc.commandManager.NumCommands() == 0 then
+                instruments.known = {};                  -- it can be another project
+            else
+                instruments.doubt();                     -- not one of our own
+            end
+        end
         return;
     end
     tools.progress = 0;                                  -- ticks that the MPC has shown "Progress"
@@ -15880,6 +16025,9 @@ function kompleteKontrolS61Controls.HandleTimer()
     holdShiftAgain();
     grammar.safely(effects.tick);
     grammar.safely(instruments.tick);
+    if kompleteKontrolS61 ~= nil and mpc.tracks.normalTracks.Count.value > 0 then
+        grammar.safely(instruments.tickNames);
+    end
     if kompleteKontrolS61 ~= nil then
         grammar.safely(panel.tick);
     end

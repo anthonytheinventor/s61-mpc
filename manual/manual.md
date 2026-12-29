@@ -185,6 +185,8 @@ Press [[Track]]. The MPC shows Main, and the S61 shows the current track with a 
 | **Keygroup** (keygroup track) | | Open the list of keygroups |
 | **Kit** (drum track) | | Open the list of kits |
 
+On a plugin track, the small heading above the preset is the name of the instrument. It appears about a second after you first select the track.
+
 Tilt up or down to show the 8 tracks before or after. On an audio track, knob 1 picks the input.
 
 ## Add a track {#add}

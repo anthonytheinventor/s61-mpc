@@ -978,12 +978,17 @@ static void move(int count) {
 }
 
 // A script cannot read a text file, only run Lua. So the path becomes a line of that.
-static int tell_path(const char *path, int number) {
+static int tell_path(const char *path, int number, const char *plugin) {
     FILE *f = fopen(PATH_FILE ".new", "w");
     if (!f) return INSTRUMENTS_FAILED;
     fputs("return ", f);
     put_lua(f, path, PATH_MAX);
-    fprintf(f, ", %d\n", number);
+    fprintf(f, ", %d", number);
+    if (plugin) {
+        fputs(", ", f);
+        put_lua(f, plugin, NAME);
+    }
+    fputc('\n', f);
     return fclose(f) == 0 && rename(PATH_FILE ".new", PATH_FILE) == 0 ? INSTRUMENTS_LOAD : INSTRUMENTS_FAILED;
 }
 
@@ -1006,7 +1011,7 @@ static int choose(int number) {
     if (e) {
         const List *presets = presets_of(e);
         copy(list.plugin.name, NAME, e->name, strlen(e->name));
-        if (presets->count > 0) return tell_path(presets->entry[list.plugin.item < presets->count ? list.plugin.item : 0].path, number);
+        if (presets->count > 0) return tell_path(presets->entry[list.plugin.item < presets->count ? list.plugin.item : 0].path, number, e->name);
         FILE *f = fopen(PRESET_FILE, "w");
         if (!f) return INSTRUMENTS_FAILED;
         fputs("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<pluginstate>\n  <version file=\"1\"/>\n  <PLUGIN", f);
@@ -1018,11 +1023,11 @@ static int choose(int number) {
         put_attribute(f, "file", e->file);
         fprintf(f, " uid=\"%x\" isInstrument=\"1\" fileTime=\"0\" infoUpdateTime=\"0\" numInputs=\"0\" numOutputs=\"2\" isShell=\"0\"/>\n"
                    "  <preset name=\"\"/>\n  <state64>AAAAAA==</state64>\n</pluginstate>\n", e->id);     // an empty state is not loaded
-        return fclose(f) == 0 ? tell_path(PRESET_FILE, number) : INSTRUMENTS_FAILED;
+        return fclose(f) == 0 ? tell_path(PRESET_FILE, number, e->name) : INSTRUMENTS_FAILED;
     }
     const char *file = marked_file();
     if (file && list.kind == SAMPLES) return tell_sample(file, number);
-    if (file) return tell_path(file, number);
+    if (file) return tell_path(file, number, NULL);
     if (has_files()) go_in();
     return INSTRUMENTS_OPENED;
 }

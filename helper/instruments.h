@@ -6,7 +6,7 @@
 
 // A command from the script, passed on by effects.c, whose thread runs all of this:
 //   I k      open the list: 0 = instruments, 1 = keygroups, 2 = drum kits, 3 = samples
-//   P n      take the marked line. path.lua also returns n, so that the script knows a late answer
+//   P n      take the marked line. path.lua also returns n, so that the script knows a late answer, and the name of an instrument
 //   Y n      write an empty track file of a type, TYPE.xpm in the folder: 0 = Drum, 1 = Keygroup, 2 = Plugin,
 //            3 = MIDI, 4 = CV, 5 = Audio. Loading it changes the type of the current track
 //   J        write projects.lua: a table with the newest projects as { name, path, when, drive, path that is

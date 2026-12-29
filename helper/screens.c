@@ -422,7 +422,7 @@ static void knobs(void) {
 
 // A caption over a value, with a thin line under it.
 static void field(int x, int y, const char *caption, const char *value, int w) {
-    text(x, y + 11, caption, F_LABEL, LABEL, LEFT, 0);
+    text(x, y + 11, caption, F_LABEL, LABEL, LEFT, w);
     text(x, y + 35, value, F_VALUE, WHITE, LEFT, w);
     hline(x, y + 43, w, FOCUS);
 }
@@ -577,7 +577,8 @@ static void track_header(void) {
     field(216, 43, "TYPE", text_of(S_TYPE), 80);
     const char *type = text_of(S_TYPE);
     const char *label = strcmp(type, "Plugin") == 0 ? "PRESET" : strcmp(type, "Keygroup") == 0 ? "KEYGROUP" : strcmp(type, "Drum") == 0 ? "KIT" : NULL;
-    if (is_set(S_PRESET)) field(308, 43, "PRESET", text_of(S_PRESET), 164);
+    if (is_set(S_PRESET)) field(308, 43, is_set(S_INSTRUMENT) ? text_of(S_INSTRUMENT) : "PRESET", text_of(S_PRESET), 164);
+    else if (is_set(S_INSTRUMENT)) field(308, 43, "INSTRUMENT", text_of(S_INSTRUMENT), 164);
     else if (page_is("track") && label) field(308, 43, label, label[0] == 'P' ? "Choose..." : type[0] == 'K' ? "Keygroups..." : "Kits...", 164);
     if (page_is("track") || page_is("qlinks")) {
         static const struct { int x, w; } fields[] = {{4, 196}, {210, 92}, {303, 175}};
@@ -2204,6 +2205,10 @@ static void mark_slot(int slot) {
         const Status *at = status_place();
         if (page_is("settings")) mark(SCREEN_W, BODY_Y + 30, SCREEN_W, 38);
         else if (at) mark(at->x0 - 2, at->y - STATUS_UP, at->x1 - at->x0 + 4, STATUS_H);
+        return;
+    }
+    if (slot == S_INSTRUMENT) {
+        if (page_is("track") || page_is("qlinks")) mark(303, BODY_Y, 175, 68);
         return;
     }
     if (within(slot, S_WAYS, WAYS)) {

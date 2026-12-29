@@ -48,14 +48,19 @@ static int send(char letter, int value) {
 }
 static void finish(void) { while (instruments_work()) {} }
 static int told_number;
+static char told_name[NAME];
 static const char *told(void) {
     static char path[PATH_MAX];
     char *hex = read_file(PATH_FILE);
     size_t n = 0;
     for (unsigned c; hex && sscanf(hex + 8 + 4 * n, "\\%3u", &c) == 1;) path[n++] = (char)c;
     path[n] = 0;
-    const char *after = hex ? strrchr(hex, ',') : NULL;
+    const char *after = hex ? strchr(hex, ',') : NULL;
     told_number = after ? atoi(after + 1) : -1;
+    after = after ? strchr(after + 1, ',') : NULL;       // the name of an instrument
+    n = 0;
+    for (unsigned c; after && sscanf(after + 3 + 4 * n, "\\%3u", &c) == 1;) told_name[n++] = (char)c;
+    told_name[n] = 0;
     free(hex);
     unlink(PATH_FILE);
     return path;
@@ -328,7 +333,7 @@ int main(void) {
     bad += expect("sorted, without effects", is(S_FX_LIST, "Bassline") & is(S_FX_LIST + 1, "TubeSynth") & is(S_FX_LIST + 2, "") & is(S_FX_ROW, "0") & is(S_FX_LIST_SLOT, "Plugin track"));
     bad += expect("with their presets", is(S_FX_KIND, "presets") & is(S_FX_TITLE, "Bassline") & is(S_FX_NOTE, "2 PRESETS") & is(S_FX_ITEM, "Acid") & is(S_FX_ITEM + 1, "Deep & Low"));
     bad += expect("the first preset is loaded", send('P', 0) == INSTRUMENTS_LOAD && tells("root/usr/share/Akai/Content/Synths/AIR - MPC - Bassline/Presets/000-Acid.xpl"));
-    bad += expect("with the number of the push", send('P', 7) == INSTRUMENTS_LOAD && told()[0] && told_number == 7);
+    bad += expect("with the number of the push", send('P', 7) == INSTRUMENTS_LOAD && told()[0] && told_number == 7 && strcmp(told_name, "Bassline") == 0);
     send('R', 0);
     send('T', 5);
     bad += expect("or the one picked", is(S_FX_SIDE, "1") & is(S_FX_PICK, "1") && send('P', 0) == INSTRUMENTS_LOAD && tells("root/usr/share/Akai/Content/Synths/AIR - MPC - Bassline/Presets/001-Deep & Low.xpl"));
@@ -436,7 +441,7 @@ int main(void) {
     send('T', 1);
     finish();
     bad += expect("a new one with its samples, each once", is(S_FX_TITLE, "New") & is(S_FX_ITEM, "1") && facts.bytes == 3);
-    bad += expect("which loads", send('P', 9) == INSTRUMENTS_LOAD && tells(PACK "com.x.drums/More/New.xpm") && told_number == 9);
+    bad += expect("which loads", send('P', 9) == INSTRUMENTS_LOAD && tells(PACK "com.x.drums/More/New.xpm") && told_number == 9 && !told_name[0]);
     send('L', 0);
     send('T', 1);
     send('P', 0);

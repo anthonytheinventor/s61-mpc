@@ -4,7 +4,12 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 29, 2026
 
-### Steady lists and pages
+### The instrument's name
+
+**Added**
+- On a plugin track, the Track page shows the name of the instrument above its preset. The name appears about a second after you first select the track.
+
+### [Steady lists and pages](https://github.com/anthonytheinventor/s61-mpc/commit/353be3be)
 
 **Fixed**
 - The preset list on the Track page moves with the preset. It no longer goes blank while you scroll.
