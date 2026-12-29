@@ -40,7 +40,11 @@ int snd_seq_event_input(snd_seq_t *h, snd_seq_event_t **out) {
     struct pollfd p = {.fd = 0, .events = POLLIN};
     if (poll(&p, 1, 0) <= 0) return -EAGAIN;
     for (size_t i = 0; i < sizeof line; i++) {
-        if (read(0, line + i, 1) != 1) _exit(3);              // the test has ended
+        if (read(0, line + i, 1) != 1) {
+            if (!getenv("S61_ALONE")) _exit(3);               // the test has ended
+            usleep(5000);                                     // detached, without messages
+            return -EAGAIN;
+        }
         if (line[i] == '\n') { line[i] = 0; break; }
     }
     for (char *c = line; n < sizeof bytes && sscanf(c, "%2x", &value) == 1; c += 2) bytes[n++] = (unsigned char)value;

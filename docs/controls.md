@@ -484,7 +484,7 @@ Bars and beats follow the time signature while the Q-Links are in **Project** mo
 
 ## Options
 
-Press **Setup**. F1–F7 pick a tab, and the encoder picks and changes an option. The Track tab changes the current track. For the other tabs, the first choice of each list below is the one the S61 starts with, unless the line names another.
+Press **Setup**. The top right shows the version. F1–F7 pick a tab, and the encoder picks and changes an option. The Track tab changes the current track. For the other tabs, the first choice of each list below is the one the S61 starts with, unless the line names another.
 
 | Tab | Option | Choices |
 | --- | --- | --- |

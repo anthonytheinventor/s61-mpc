@@ -50,6 +50,8 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/wait.h>
+#include "version.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -195,6 +197,34 @@ static int claim_single_instance(void) {
         return 0;
     }
     return 1;  // fd intentionally kept open
+}
+
+// The helper itself runs in a child process. When a fault ends it, this one starts it again, but gives up on one that
+// fails again and again at once. Returns in the child only.
+#define FAULT 3                      /* the exit status after a fault */
+#define RESTARTS 5
+static void watch_over(void) {
+    for (int failed = 0;; sleep(2)) {
+        struct timespec from, to;
+        clock_gettime(CLOCK_MONOTONIC, &from);
+        pid_t pid = fork();
+        if (pid == 0) return;
+        if (pid < 0) {
+            logf_("nothing starts it again after a fault: %s", strerror(errno));
+            return;
+        }
+        int status;
+        while (waitpid(pid, &status, 0) < 0)
+            if (errno != EINTR) _exit(1);
+        if (WIFEXITED(status) && WEXITSTATUS(status) != FAULT) _exit(WEXITSTATUS(status));
+        clock_gettime(CLOCK_MONOTONIC, &to);
+        failed = to.tv_sec - from.tv_sec < 60 ? failed + 1 : 1;
+        if (failed > RESTARTS) {
+            logf_("failed %d times, not started again", failed);
+            _exit(1);
+        }
+        logf_("started again after a fault");
+    }
 }
 
 static int open_seq(void) {
@@ -388,7 +418,7 @@ static void on_stop(int s) {
         keyboard_write(taken_fd, dark_keys, sizeof dark_keys) < 0) { /* nothing to do */ }
     if (taken_fd >= 0 && keyboard_write(taken_fd, give_report, sizeof give_report) < 0) { /* nothing to do */ }
     if (open_fd >= 0) keyboard_release(open_fd);
-    _exit(0);
+    _exit(stopping ? 0 : FAULT);
 }
 
 // The options that the script saved. A file that is not complete counts as none.
@@ -766,14 +796,22 @@ static void use_keyboard(int fd) {
 
 int main(int argc, char **argv) {
     int detached = argc > 1 && strcmp(argv[1], "--detach") == 0;
-    if (detached) detach();
+    if (detached) {
+        detach();
+        if (!claim_single_instance()) {
+            logf_("already running");
+            return 0;
+        }
+        if (ftruncate(2, 0) != 0) { /* the log keeps the last run too */ }
+        watch_over();
+    }
     static const int stops[] = {SIGTERM, SIGINT, SIGHUP, SIGALRM, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL};
     for (size_t i = 0; i < sizeof stops / sizeof stops[0]; i++) signal(stops[i], on_stop);
-    if (!claim_single_instance()) {
+    if (!detached && !claim_single_instance()) {
         logf_("already running");
         return 0;
     }
-    if (detached && ftruncate(2, 0) != 0) { /* the log keeps the last run too */ }
+    logf_("s61helper %s", VERSION);
     if (!open_seq()) {
         logf_("could not open the ALSA sequencer");
         return 1;

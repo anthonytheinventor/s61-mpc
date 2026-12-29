@@ -4,7 +4,21 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 29, 2026
 
-### New project
+### Ready for a beta
+
+**Added**
+- Setup and the helper's log show the version. This one is 0.9.0.
+- The helper starts again by itself after a fault.
+- The README and the manual tell how to copy the folder, how to update, and which projects helped.
+
+**Changed**
+- The requirements name MPC OS 3.11.
+
+**Fixed**
+- The name of the instrument now always changes with the track on the Effects page and over plugin screens.
+- The buttons above a copied MPC page, the knobs over a plugin screen, the encoder's frame on the Sequences page, and the name above a pad's effects always show the latest state.
+
+### [New project](https://github.com/anthonytheinventor/s61-mpc/commit/07847600)
 
 **Added**
 - **Shift** + **Clear** has a line for a new project. It asks first, because this discards unsaved work.

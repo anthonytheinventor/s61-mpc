@@ -26,4 +26,9 @@ if [ "$(id -u)" = 0 ] && modprobe vhci_hcd 2>/dev/null && modprobe usbhid 2>/dev
 else
     echo "USB test skipped: it needs root and the vhci_hcd and usbhid kernel modules"
 fi
+# The scripts and the helper carry the same version.
+if [ -f ../kompleteKontrolS61Controls.lua ]; then
+    [ "$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' version.h)" = "$(sed -n 's/^setup.version = "\([^"]*\)".*/\1/p' ../kompleteKontrolS61Controls.lua)" ] ||
+        { echo "FAIL  the scripts and version.h have different versions"; code=1; }
+fi
 exit ${code:-0}

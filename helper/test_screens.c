@@ -156,6 +156,7 @@ static void random_text(int slot) {
     if (slot == S_STRIP) set(slot, strips[(size_t)rand() % (sizeof strips / sizeof strips[0])]);
     else if (within(slot, S_WAYS, WAYS)) set(slot, ways[(size_t)rand() % (sizeof ways / sizeof ways[0])]);
     else if (within(slot, S_DRIVE, 11)) set(slot, files[(size_t)rand() % (sizeof files / sizeof files[0])]);
+    else if (slot == S_INSTRUMENT) set(slot, rand() % 3 ? words[(size_t)rand() % (sizeof words / sizeof words[0])] : "");
     else if (slot >= S_SEQ_CARD && rand() % 8) set(slot, places[(size_t)rand() % (sizeof places / sizeof places[0])]);
     else if (within(slot, S_ROLL_VIEW, ROLL_ALL) && rand() % 4)
         set(slot, slot == S_ROLL_VIEW ? views[(size_t)rand() % (sizeof views / sizeof views[0])] : rolls[(size_t)rand() % (sizeof rolls / sizeof rolls[0])]);
@@ -470,6 +471,21 @@ int main(int argc, char **argv) {
     }
     bad += expect("a white frame shows where the encoder is, and only then", framed);
     bad += expect("no frame while a held button has the encoder", unframed);
+    // Setup tells the version, and in red when the helper has another one than the scripts.
+    int red[3];
+    static const char *const versions[] = {VERSION, "0.0.1", VERSION};
+    set(S_PAGE, "setup");
+    set(S_ENCODER, "");
+    set(S_TOUCH, "");
+    for (int v = 0; v < 3; v++) {
+        set(S_VERSION, versions[v]);
+        screens_draw(picture);
+        red[v] = 0;
+        for (int y = 0; y < SCREEN_H; y++)
+            if (y < KEY_H || y > 240)
+                for (int x = 490; x < CANVAS_W; x++) red[v] += picture[y][x] == to_565(ACCENT);
+    }
+    bad += expect("setup shows when the helper and the scripts differ", red[0] == 0 && red[1] > 60 && red[2] == 0);
     // A track without presets to step through says which buttons lead to its sound, or that there is none.
     static uint16_t plain[SCREEN_H][CANVAS_W];
     set(S_PAGE, "track");

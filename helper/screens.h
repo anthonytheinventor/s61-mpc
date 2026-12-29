@@ -211,7 +211,8 @@ enum {
     S_WAYS = 484,                            /* 2 * "BUTTON|where it leads from here", or "|why there is none" */
     WAYS = 2,
     S_INSTRUMENT = 486,                      /* the plugin track's instrument, once it is known */
-    SLOT_COUNT = 487
+    S_VERSION = 487,                         /* the version of the scripts. The setup page tells if the helper has another */
+    SLOT_COUNT = 488
 };
 
 // A name that the helper took off the MPC's screen, as a picture: no script can read it. In a text, the byte 1 and two

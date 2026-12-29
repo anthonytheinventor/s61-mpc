@@ -51,7 +51,7 @@ The keys, wheels, and pedals already play MPC tracks over USB. This project adds
 
 ## What you need
 
-- An Akai MPC running MPC OS 3.11 or later in standalone mode.
+- An Akai MPC running MPC OS 3.11 in standalone mode.
 - A Komplete Kontrol S61 MK2 or S49 MK2 and a USB cable to the MPC.
 - A USB drive, an SD card, or a computer on the same network, to copy a folder onto the MPC.
 
@@ -61,13 +61,34 @@ The keys, wheels, and pedals already play MPC tracks over USB. This project adds
    - `kompleteKontrolS61.ini` and `kompleteKontrolS61.lua`
    - `kompleteKontrolS61Controls.ini` and `kompleteKontrolS61Controls.lua`
    - the four files in `helper/out`
-2. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage. If `Devices` doesn't exist yet, create it.
-3. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**.
+2. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage in one of the ways below. If `Devices` doesn't exist yet, create it.
+3. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**. If both are on already, turn **Unverified Controller Scripts** off and on again, so the MPC finds the new folder.
 4. Connect the keyboard by USB.
 
-**Update:** replace the files, save your project, and restart the MPC app. Keep `options.txt`, which holds your Setup options.
+The MPC shows **Komplete Kontrol connected** with **helper started**, and both screens on the keyboard light up.
 
-**Uninstall:** delete the folder and restart the MPC app.
+### Copy the folder
+
+**With a USB drive or SD card:** put the folder on the drive or card and plug it into the MPC. In the MPC's Browser, copy the folder to **MPC Documents/Devices** on the **User** drive, the MPC's internal storage.
+
+**Over the network:**
+
+1. In **Preferences > Enhancements** on the MPC, turn on **Network SMB File Share** and set a password.
+2. On a computer on the same network, open `\\<mpc-address>` in Windows File Explorer, or `smb://<mpc-address>` from **Go > Connect to Server** in the macOS Finder. Sign in as `mpc` with that password.
+3. Open the share for the internal storage and copy the folder into `MPC Documents/Devices`.
+
+### Update
+
+1. Save your project.
+2. In the folder on the MPC, delete every file except `options.txt` and `samples.txt`, which hold your options and your last sample folder.
+3. Copy the new files into the folder.
+4. Switch the MPC off and on.
+
+Press **Setup** to see the version at the top right.
+
+### Uninstall
+
+Delete the folder, then switch the MPC off and on.
 
 ## First steps
 
@@ -97,6 +118,15 @@ The encoder has two jobs. A white frame on the screens and white lights around t
 ## Build
 
 `helper/out` holds the helper for 32-bit and 64-bit MPCs. To build it yourself, see [Building the helper](docs/development.md#building-the-helper).
+
+## Thanks
+
+These projects documented how the keyboards talk over USB:
+
+- [CompleteControl](https://github.com/mickeyl/CompleteControl) by mickeyl
+- [SynthesiaKontrol](https://github.com/ojacques/SynthesiaKontrol) by ojacques
+- [KompleteSynthesia](https://github.com/tillt/KompleteSynthesia) by tillt
+- [Encdr](https://github.com/RufusIbiza/Encdr) by RufusIbiza
 
 ## License
 

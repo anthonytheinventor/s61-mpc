@@ -836,7 +836,7 @@ int main(void) {
     display_start();
     int bad = check_controls();
     bad += expect("a crash goes to the meters first, a request to stop does not",
-                  stopped_by(SIGSEGV) == 42 && stopped_by(SIGBUS) == 42 && stopped_by(SIGTERM) == 0 && stopped_by(SIGABRT) == 0);
+                  stopped_by(SIGSEGV) == 42 && stopped_by(SIGBUS) == 42 && stopped_by(SIGTERM) == 0 && stopped_by(SIGABRT) == FAULT);
     bad += check_keys();
     bad += check_strip();
     bad += check_options();

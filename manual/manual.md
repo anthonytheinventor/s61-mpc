@@ -58,7 +58,7 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 
 ## What you need
 
-- An Akai MPC with MPC OS 3.11 or later, in standalone mode.
+- An Akai MPC with MPC OS 3.11, in standalone mode.
 - A Komplete Kontrol S61 MK2 or S49 MK2 and a USB cable to the MPC.
 - A USB drive, an SD card, or a computer on the same network, to copy a folder to the MPC.
 
@@ -68,15 +68,18 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 
 1. Download the project: `github.com/anthonytheinventor/s61-mpc`
 2. Create a folder named **Komplete Kontrol S61 MK2**, for either model. Put the four script files and the four files from `helper/out` in it, side by side.
-3. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage. Create `Devices` if the MPC has none.
+3. Copy the folder to a USB drive or SD card and plug it into the MPC. In the MPC's Browser, copy it to `MPC Documents/Devices` on the **User** drive. Create `Devices` if the MPC has none.
 4. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**.
-5. Connect the keyboard to the MPC by USB. The screens light up.
+5. Connect the keyboard to the MPC by USB. The MPC shows **Komplete Kontrol connected**, and the screens light up.
+
+> TIP | If both switches are on already, turn **Unverified Controller Scripts** off and on again. The MPC then finds the new folder.
 
 {cols: 22 78}
 | To | Do this |
 | --- | --- |
-| Update | Replace the files, save your project, and restart the MPC app. Keep `options.txt`: it holds your Setup options. |
-| Uninstall | Delete the folder and restart the MPC app. |
+| Update | Save your project. In the folder on the MPC, delete every file except `options.txt` and `samples.txt`. Copy the new files in, then switch the MPC off and on. |
+| Check the version | Press [[Setup]]. The top right shows it. |
+| Uninstall | Delete the folder, then switch the MPC off and on. |
 
 > NOTE | The helper takes over the controls in the keyboard's memory and returns them when it stops. It leaves the keyboard's settings and firmware alone.
 
@@ -955,7 +958,8 @@ The button lights follow the MPC. Rec blinks while the MPC overdubs, and Tempo b
 {cols: 36 64}
 | What you see | What to do |
 | --- | --- |
-| The keyboard's screens stay dark | Check **Enable Enhancements** and **Unverified Controller Scripts** in **Preferences > Enhancements**. Check that all eight files sit side by side in the folder, and that the folder sits in `MPC Documents/Devices`. Then restart the MPC app |
+| The keyboard's screens stay dark | Check **Enable Enhancements** and **Unverified Controller Scripts** in **Preferences > Enhancements**. Check that all eight files sit side by side in the folder, and that the folder sits in `MPC Documents/Devices`. Then switch the MPC off and on |
+| **HELPER AND SCRIPTS DIFFER** in Setup | An older helper still runs after an update. Save your project, then switch the MPC off and on |
 | The scripts stopped after an MPC crash | The MPC turns enhancements off when it restarts from a crash. Turn both switches on again |
 | The encoder does nothing on a page | Look at its lights. Red lights mean it works the MPC. Rest a finger on it to read its jobs |
 | Rec ignores the clip slot | Turn on **Use Clip Workflow** in the MPC's Preferences |
@@ -977,4 +981,5 @@ S61 and S49 MK2 for MPC is an independent project. Akai Professional and Native 
 
 - Source, updates, and the full reference: `github.com/anthonytheinventor/s61-mpc`
 - License: MIT. See `LICENSE` in the repository.
+- CompleteControl, SynthesiaKontrol, KompleteSynthesia, and Encdr documented how the keyboards talk over USB. Thank you!
 - The screens and this manual use Titillium Web under the SIL Open Font License.

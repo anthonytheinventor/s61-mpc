@@ -5,6 +5,7 @@
 
 #include "screens.h"
 #include "wave.h"
+#include "version.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1325,7 +1326,9 @@ static void page_setup(void) {
             key(i, tabs[i]);
         }
     }
-    text(950, 22, "SETUP", F_KEY, DISABLED, RIGHT, 0);
+    int same = strcmp(text_of(S_VERSION), VERSION) == 0;
+    int left = 950 - text(950, 22, VERSION, F_KEY, same ? DISABLED : ACCENT, RIGHT, 0);
+    text(left - 6, 22, "SETUP", F_KEY, DISABLED, RIGHT, 0);
     for (int x = 0; x < CANVAS_W; x += 482) {
         fill(x, BODY_Y, 478, SCREEN_H - BODY_Y, PAGE);
         fill(x, BODY_Y, 478, 30, HEADER);
@@ -1344,6 +1347,11 @@ static void page_setup(void) {
     status();
     choices();
     hline(496, 236, 448, FOCUS);
+    if (!same) {
+        int end = 496 + text(496, 258, "HELPER AND SCRIPTS DIFFER.", F_LABEL, ACCENT, LEFT, 0);
+        text(end + 6, 258, "SWITCH THE MPC OFF AND ON.", F_LABEL, MID, LEFT, 0);
+        return;
+    }
     static const char *const keys[2][3][2] = {{{"TURN", "PICK"}, {"PUSH", "CHANGE"}, {"SETUP", "CLOSE"}},
                                               {{"TURN", "PICK"}, {"PUSH", "KEEP"}, {"LEFT", "CANCEL"}}};
     for (int k = 0; k < 3; k++) {
@@ -2212,7 +2220,15 @@ static void mark_slot(int slot) {
         return;
     }
     if (slot == S_INSTRUMENT) {
-        if (page_is("track") || page_is("qlinks")) mark(303, BODY_Y, 175, 68);
+        if (page_is("track") || page_is("qlinks") || page_is("plugin") || page_is("effects")) mark(303, BODY_Y, 175, 68);
+        return;
+    }
+    if (slot == S_PAGES) {
+        if (page_is("popup") || page_is("plugin")) screens_redraw_all();
+        return;
+    }
+    if (slot == S_VERSION) {
+        if (page_is("setup")) mark(SCREEN_W, 0, SCREEN_W, SCREEN_H);
         return;
     }
     if (within(slot, S_WAYS, WAYS)) {
@@ -2244,11 +2260,14 @@ static void mark_slot(int slot) {
             within(slot, S_OPTION, 10) || within(slot, S_CHOICE, 16)) screens_redraw_all();
         return;
     }
-    if (slot == S_WINDOW || slot == S_COPY || slot == S_PAGES) {
+    if (slot == S_WINDOW || slot == S_COPY) {
         if (page_is("popup") || page_is("plugin")) screens_redraw_all();
         return;
     }
-    if (window_shown() && (slot == S_POSITION || slot == S_PLAYING || slot == S_PROGRESS || slot == S_ENCODER)) return;
+    if (window_shown()) {
+        if (slot == S_TOUCH || (slot == S_ENCODER && is_set(S_TOUCH))) mark(0, KNOB_Y, CANVAS_W, SCREEN_H - KNOB_Y);
+        if (slot == S_POSITION || slot == S_PLAYING || slot == S_PROGRESS || slot == S_ENCODER) return;
+    }
     if (slot == S_TARGET) {
         if (page_is("clips")) mark(98, 181, 380, 23);
         return;
@@ -2280,6 +2299,7 @@ static void mark_slot(int slot) {
         if (page_is("track") || page_is("qlinks")) mark(0, BODY_Y, SCREEN_W, 68);
         else if (page_is("steps")) mark(0, BODY_Y, STEP_X - 2, 30);
         else if (page_is("clips")) mark(0, KEY_H, CANVAS_W, KNOB_Y - KEY_H);
+        else if (page_is("sequences")) mark(0, 0, CANVAS_W, SCREEN_H);
         else if (page_is("settings")) mark(0, KNOB_Y, CANVAS_W, SCREEN_H - KNOB_Y);
         else if (!page_is("mixer") && !qlinks_shown() && !page_is("idle")) mark(0, BODY_Y, CANVAS_W, SCREEN_H - BODY_Y);
     }

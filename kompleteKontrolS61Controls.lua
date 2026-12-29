@@ -218,7 +218,7 @@ local slots = {
     rollMark = 384, rollClip = 385, rollInfo = 386, rollItem = 387, shape = 411,
     songSource = 412, songView = 420, songHead = 421, songLoop = 422, songPunch = 423, songAway = 424,
     sequenceCard = 433, sequenceOther = 441, sequenceStep = 449, sequenceSay = 465, sequenceProgress = 469, sequenceAway = 470, pages = 482, strip = 483,
-    ways = 484, instrument = 486,
+    ways = 484, instrument = 486, version = 487,
 };
 
 local knobPages = { "track", "effects", "qlinks", "qlinks", [6] = "mixer", [9] = "arrange" };
@@ -1303,7 +1303,7 @@ end
 local display = {};
 (function()
 
-local lastSlot = 486;                      -- the helper fills in 309-341, 348-369, 378, 425-432 and 471-481 itself
+local lastSlot = 487;                      -- the helper fills in 309-341, 348-369, 378, 425-432 and 471-481 itself
 local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
@@ -2290,6 +2290,7 @@ end)();
 -- own, because Lua allows 200 local names in each.
 (function()
 
+setup.version = "0.9.0";                                 -- the same as in helper/version.h
 setup.note, setup.light = 35, 40;
 
 -- Numbers of choices that the rest of the script asks for.
@@ -2778,6 +2779,7 @@ function setup.update()
     end
     showTurn = (showTurn + 1) % 10;
     shown[tab[showTurn + 1] or 0] = nil;                 -- read one again: the MPC may have changed it
+    setText(slots.version, setup.version);
     setText(slots.tab, setup.tab - 1);
     if setup.tab == 1 and track ~= nil then
         setText(slots.title, (index + 1) .. "  " .. track.Name.value);

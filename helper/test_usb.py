@@ -231,6 +231,11 @@ class Helper:
 
 
 bad = 0
+LOG = "/tmp/s61helper.log"
+
+
+def children(pid):
+    return [int(x) for x in open(f"/proc/{pid}/task/{pid}/children").read().split()]
 
 
 def expect(name, ok, detail=""):
@@ -263,7 +268,7 @@ KEYS = sysex(b"\x04" + bytes(60) + bytes([31]) + bytes(67))        # a light on 
 
 def main(program, folder):
     program = [os.path.abspath(p) if os.path.exists(p) else p for p in program]
-    h, k = Helper(program, folder), None
+    h, k, guard = Helper(program, folder), None, []
     try:
         h.tell(sysex(b"\x01"), KEYS, bytes([0xB0, 18, 5]), *MIXER)
         time.sleep(0.3)
@@ -375,7 +380,33 @@ def main(program, folder):
         expect("with 49 key lights", wait_for(lambda: k.written[-1][:1] == b"\x81" and k.written[-1][1:] == bytes([31]) * 49 + bytes(200)), k.kinds())
         expect("and both screens", wait_for(lambda: {s[0] for s in k.screens} == {0, 1}) and all(s[3] for s in k.screens), k.screens)
         expect("and goes on reading the buttons", (h.midi.clear(), k.report([14]), wait_for(lambda: h.midi[-1:] == ["+14"]))[2], h.midi)
+        h.p.kill()
+        h.p.wait()
+
+        # As on the MPC: on its own, with its log in a file and a process that starts it again after a fault.
+        def lines(words):
+            return open(LOG).read().count(words)
+
+        k.written.clear()
+        subprocess.run(program + ["--detach"], cwd=folder, timeout=5, env={**os.environ, "S61_ALONE": "1"})
+        guard = [int(p) for p in os.listdir("/proc") if p.isdigit() and os.path.exists(f"/proc/{p}/cmdline")
+                 and open(f"/proc/{p}/cmdline").read().startswith(program[0] + "\0--detach")]
+        guard = [p for p in guard if children(p)]
+        expect("detached, one process watches over the helper", len(guard) == 1 and wait_for(lambda: lines("reading /dev/bus/usb") == 1), guard)
+        first = children(guard[0])
+        subprocess.run(program + ["--detach"], cwd=folder, timeout=5, env={**os.environ, "S61_ALONE": "1"})
+        expect("a second start changes nothing", wait_for(lambda: lines("already running") == 1) and children(guard[0]) == first, open(LOG).read())
+        os.kill(first[0], signal.SIGFPE)
+        expect("a fault starts it again", wait_for(lambda: lines("reading /dev/bus/usb") == 2, 6) and children(guard[0]) not in ([], first)
+               and lines("stopped by signal 08") == 1, open(LOG).read())
+        os.kill(children(guard[0])[0], signal.SIGKILL)
+        expect("and so does being killed", wait_for(lambda: lines("reading /dev/bus/usb") == 3, 6), open(LOG).read())
+        os.kill(children(guard[0])[0], signal.SIGTERM)
+        expect("a request to stop ends both", wait_for(lambda: not os.path.exists(f"/proc/{guard[0]}"), 6), open(LOG).read())
     finally:
+        for p in guard:
+            for pid in [p] + children(p) if os.path.exists(f"/proc/{p}") else []:
+                os.kill(pid, signal.SIGKILL)
         h.p.kill()
         if k:
             k.unplug()

@@ -58,6 +58,8 @@ The script writes the files to `helper/out`.
 ssh root@<mpc-address> journalctl -f
 ```
 
-**Helper problems.** The helper logs to `/tmp/s61helper.log` on the MPC. A healthy log shows the sequencer port opening, the USB device the helper reads, **controls taken over**, and the time the first picture took.
+**Helper problems.** The helper logs to `/tmp/s61helper.log` on the MPC. A healthy log shows the sequencer port opening, the version, the USB device the helper reads, **controls taken over**, and the time the first picture took. After a fault, a second process starts the helper again.
+
+**The version.** `helper/version.h` and `setup.version` in `kompleteKontrolS61Controls.lua` hold the same number. `helper/test.sh` compares them, and the Setup page tells when a running helper has another version than the scripts.
 
 **The scripts stop loading after an MPC crash.** The MPC turns enhancements off when it restarts from a crash. Turn on **Enable Enhancements** and **Unverified Controller Scripts** again.

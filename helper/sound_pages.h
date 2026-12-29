@@ -259,7 +259,7 @@ static void mark_sound(int slot) {
     else if (slot == S_COPY || slot == S_WINDOW) mark(sound_lists() ? SCREEN_W : 0, SOUND_Y, SCREEN_W, middle);
     else if (within(slot, S_OTHER_VALUE, COLUMNS)) mark((slot - S_OTHER_VALUE) * COLUMN, 120, COLUMN, KNOB_Y - 120);
     else if (within(slot, S_OTHER_NAME, COLUMNS)) mark(0, SOUND_Y, CANVAS_W, middle);
-    else if (slot == S_HINT || slot == S_KNOB_PAGE) mark(SCREEN_W * (slot == S_HINT && !sound_has("slots")), SOUND_Y, slot == S_HINT ? SCREEN_W : CANVAS_W, middle);
+    else if (slot == S_HINT || slot == S_KNOB_PAGE) mark(SCREEN_W * (slot == S_HINT && !sound_has("slots") && !sound_has("inserts")), SOUND_Y, slot == S_HINT ? SCREEN_W : CANVAS_W, middle);
     else if (slot == S_SHAPE) mark(0, BODY_Y, CANVAS_W, SCREEN_H - BODY_Y);
     else if (within(slot, S_CHOICE, 14) || within(slot, S_OPTION, 4) || slot == S_ENCODER) mark(0, SOUND_Y, CANVAS_W, SCREEN_H - SOUND_Y);
     if (slot == S_ENCODER || slot == S_TOUCH || within(slot, S_JOB, 4)) mark(SCREEN_W, jobs_top(), SCREEN_W, SCREEN_H - KNOB_Y);
