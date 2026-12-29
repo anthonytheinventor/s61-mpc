@@ -42,6 +42,7 @@
 #define SOUND EFFECTS_FOLDER "/sound.lua"
 #define INSERTS EFFECTS_FOLDER "/inserts.lua"
 #define TRACK_TRIES 160                      /* 50 ms apart, to read a whole track file */
+#define SETTINGS EFFECTS_ROOT "/data/Settings/MPC/MPC.settings"
 #define RACKS EFFECTS_ROOT "/usr/share/Akai/SME0/FX Racks"
 
 #define SLOTS 4
@@ -901,11 +902,27 @@ static int tell_strips(void) {
     return fclose(f) == 0 && rename(STRIPS ".new", STRIPS) == 0 ? EFFECTS_STRIPS : EFFECTS_FAILED;
 }
 
+// Whether the MPC counts 960 ticks. It starts with 96, and writes the setting once it was changed.
+static int fine_ticks(void) {
+    static const char name[] = "name=\"displayAs96PPQN\"";
+    char line[4096];
+    int fine = 0;
+    FILE *f = fopen(SETTINGS, "re");
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        const char *at = strstr(line, name);
+        if (at) fine = strncmp(at + sizeof name - 1, " val=\"0\"", 8) == 0;
+    }
+    fclose(f);
+    return fine;
+}
+
 // Carry out a command. Returns an answer, or 0.
 static int carry_out(char command, int a, int b) {
     if (command == 'E') return any_effects();
     if (command == 'V') return tell_pages(a);
     if (command == 'U') return tell_strips();
+    if (command == 'H') return EFFECTS_TICKS + fine_ticks();
     if (command == 'W') return notes_command(64 * a + b);
     if (command == 'D') return tell_sound();
     if (command == 'Q') {

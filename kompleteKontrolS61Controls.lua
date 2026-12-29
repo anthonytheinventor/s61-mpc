@@ -260,8 +260,8 @@ local slowTurn = 0;
 local blinkTick = 0;
 local barKnobs = {};                       -- knob -> its Q-Link, while its position has to be read
 local shownQLinks = {};                    -- knob -> what its bar was last read for
-local presetNames = {};                    -- row 0-4 -> name, for the preset in presetsFor
-local presetsFor = nil;
+local presetsFor = nil;                    -- the track, the number and the name of the preset the list is about
+local presetList = { names = {}, sure = {}, track = nil, at = 0 }; -- number -> name, and whether that was read for presetsFor
 local lastTouch = 0;                       -- when a control last moved
 local idle = false;
 local touched = {};                        -- knob -> true while a finger is on it
@@ -1308,7 +1308,29 @@ local longestText = 47;                    -- characters
 local longestMessage = 240;                -- bytes
 local refreshPerTick = 3;                  -- texts sent again, so that a lost message heals
 local callsPerTick = 2;                    -- function calls into the MPC take about 3 ms each
-local pulsesPerTick = 10;                  -- as the MPC shows it
+-- The MPC counts a quarter note as 96 or as 960 ticks: Display Resolution in its Preferences. No script function tells
+-- which, so the helper looks it up in the file with the MPC's settings: when the MPC starts, stops or changes its screen,
+-- and once more a moment after its Preferences were closed, as it can write the file late.
+local pulsesPerTick = 10;                  -- in the texts of the Q-Links, whatever the MPC's screen shows
+display.pulsesPerTick = pulsesPerTick;     -- on the screens
+display.resolution = 86;                   -- the helper's answer for 96, and one more for 960
+display.resolutionFor = nil;               -- what the MPC did when we asked
+local readIn = nil;
+local preferencesTicks = 100;
+local function askResolution()
+    local isOpen = mpc.engineMode.CurrentPopup.value == "Preferences";
+    local now = tostring(mpc.sequencer.Playing.value) .. mpc.engineMode.CurrentMode.value .. tostring(isOpen);
+    readIn = isOpen and preferencesTicks or readIn ~= nil and readIn > 0 and readIn - 1 or nil;
+    if now ~= display.resolutionFor or readIn == 0 then
+        display.resolutionFor = now;
+        kompleteKontrolS61Controls.midiOut.SendMIDISysex(helperId .. "\7H@@", helperPortIndex);
+    end
+end
+
+-- Ticks as the MPC shows them: 00 to 95, or 000 to 959.
+function display.ticksText(pulses)
+    return string.format(display.pulsesPerTick == 1 and "%03d" or "%02d", pulses // display.pulsesPerTick);
+end
 
 -- The MPC's pages with level meters. The helper reads them off the MPC's screen.
 local meterPages = { ["Track Mixer"] = "mixer", ["Main Mode"] = "main" };
@@ -1405,6 +1427,44 @@ local function encodeText(text)
     return table.concat(bytes);
 end
 
+-- Step to another pad or track, and the page is empty until the MPC and the helper have told what is there. The screens
+-- keep what they show until then, so that they change once and do not blink. Not when another page comes, and not for long.
+local heldSlots = {};
+for first, count in pairs({ [slots.knobName] = 24, [slots.otherName] = 16, [slots.button] = 8, [slots.pad] = 1, [slots.tab] = 1,
+        [slots.title] = 1, [slots.option] = 10, [slots.choice] = 14, [slots.hint] = 2, [slots.window] = 1, [slots.shape] = 1 }) do
+    for slot = first, first + count - 1 do
+        heldSlots[slot] = true;
+    end
+end
+local holdTicks = 12;
+local whole, holding = nil, 0;             -- the page that was last there with all it has, and how long it has been kept since
+local heldPlace = nil;
+display.sinceProgress = 0;                 -- ticks since the MPC showed "Progress": the Q-Links have no names yet
+
+function display.follow(page)
+    local isPanel = page == "settings" or page == "sound" or page == "matrix";
+    if not isPanel or panel.isReading == nil then
+        whole, holding = nil, 0;
+        return;
+    end
+    local track, title, list = mpc.tracks.currentTrack.Index.value, panel.shownPage();
+    local place = track .. " " .. mpc.tracks.currentTrack.currentInstrument.Index.value;
+    if display.sinceProgress == 0 and not panel.isReading() then
+        display.wasHeld = whole ~= nil and holding > 0;
+        whole, holding = { page = page, title = title, list = list, track = track }, 0;
+    elseif whole ~= nil and (whole.page ~= page or whole.list ~= list or title ~= nil and whole.title ~= title and whole.track == track) then
+        whole, holding = nil, 0;
+    elseif whole ~= nil then
+        holding = place == heldPlace and holding + 1 or 1;
+        whole = holding <= holdTicks and whole or nil;
+    end
+    heldPlace = place;
+end
+
+function display.isHeld(slot)
+    return whole ~= nil and holding > 0 and (slot == nil or heldSlots[slot] == true);
+end
+
 -- Send the texts that changed, and a few others again.
 function display.sendTexts(messagesLeft)
     local parts, length, messages = {}, 0, 0;
@@ -1429,13 +1489,13 @@ function display.sendTexts(messagesLeft)
             flush();
             return;
         end
-        if texts[slot] ~= nil and texts[slot] ~= sentTexts[slot] then
+        if texts[slot] ~= nil and texts[slot] ~= sentTexts[slot] and not display.isHeld(slot) then
             add(slot);
         end
     end
     for _ = 1, refreshPerTick do
         refreshSlot = (refreshSlot + 1) % (lastSlot + 1);
-        if texts[refreshSlot] ~= nil then
+        if texts[refreshSlot] ~= nil and not display.isHeld(refreshSlot) then
             add(refreshSlot);
         end
     end
@@ -1518,8 +1578,8 @@ local function readPosition()
     followBeat(pulse);
     slow.onBeat = pulse % pulsesPerQuarter < pulsesPerQuarter / 4 and pulse ~= slow.pulse;     -- it stands still in a count-in
     slow.pulse = pulse;
-    slow.position = string.format("%d %d %02d", slow.bar, pulse % pulsesPerBar // pulsesPerBeat + 1,
-        pulse % pulsesPerBeat // pulsesPerTick);
+    slow.position = string.format("%d %d %s", slow.bar, pulse % pulsesPerBar // pulsesPerBeat + 1,
+        display.ticksText(pulse % pulsesPerBeat));
     if slow.stepLength ~= nil and slow.stepLength > 0 then
         slow.step = pulse % pulsesPerBar // slow.stepLength % 16;
     end
@@ -1553,21 +1613,27 @@ local slowReads = {
     function() setup.readMonitor(); end,
 };
 
--- The five preset names around the current one. Past the last preset the MPC repeats its name.
-local function readPresetName()
-    local row = #presetNames;
-    if presetsFor == nil or row >= 5 then
+-- Read one of the five preset names around the current one, the near ones first. The list keeps the names from before,
+-- so that it moves along with the preset. They are read again afterwards, as the instrument can be another one.
+local presetSteps = { 0, 1, -1, 2, -2 };
+local function readPresetName(onlyNew)
+    if presetsFor == nil then
         return false;
     end
-    local index = mpc.tracks.currentTrack.PluginPresetIndex.value + row - 2;
-    local name = index >= 0 and mpc.tracks.currentTrack.GetPluginPresetNamePreview(index) or "";
-    if row > 2 and (name == presetNames[row] or presetNames[row] == "") then
-        name = "";
-    elseif row == 2 and name == "" then
-        name = mpc.tracks.currentTrack.PluginPresetName.value;     -- it came from a file, not from the plugin's list
+    for _, known in ipairs(onlyNew and { presetList.names } or { presetList.names, presetList.sure }) do
+        for _, step in ipairs(presetSteps) do
+            local index = presetList.at + step;
+            if index >= 0 and known[index] == nil then
+                local name = mpc.tracks.currentTrack.GetPluginPresetNamePreview(index) or "";
+                if presetList.names[index] ~= nil and presetList.names[index] ~= name then
+                    presetList.names, presetList.sure = {}, {};
+                end
+                presetList.names[index], presetList.sure[index] = name, true;
+                return true;
+            end
+        end
     end
-    presetNames[row + 1] = name;
-    return true;
+    return false;
 end
 
 local function readBar()
@@ -1581,6 +1647,7 @@ local function readBar()
 end
 
 function display.readSlowValues()
+    askResolution();
     local playing = mpc.sequencer.Playing.value;
     local calls = 0;
     slowTurn = slowTurn + 1;
@@ -1840,9 +1907,23 @@ local function updateMixer(strips)
     end
 end
 
+-- The preset so many places after the current one. Past the last preset the MPC repeats its name.
+function presetList.name(step)
+    local name = presetsFor ~= nil and presetList.names[presetList.at + step] or "";
+    if step == 0 and name == "" and presetsFor ~= nil then
+        return mpc.tracks.currentTrack.PluginPresetName.value;     -- it came from a file, not from the plugin's list
+    end
+    return step > 0 and name == presetList.names[presetList.at + step - 1] and "" or name;
+end
+
 local function updatePresets()
-    for row = 1, 5 do
-        setText(slots.presetList + row - 1, presetNames[row] or "");
+    for _ = 1, #presetSteps do
+        if not readPresetName(true) then
+            break;
+        end
+    end
+    for row, step in ipairs({ -2, -1, 0, 1, 2 }) do
+        setText(slots.presetList + row - 1, presetList.name(step));
     end
 end
 
@@ -2119,8 +2200,11 @@ function display.update()
     local plugin = current.Type.value == "Plugin" and current.PluginPresetName.value ~= "";
     local presets = plugin and current.Index.value .. " " .. current.PluginPresetIndex.value .. current.PluginPresetName.value or nil;
     if presets ~= presetsFor then
-        presetsFor = presets;
-        presetNames = {};
+        if presetsFor == nil or presets == nil or presetList.track ~= current.Index.value then
+            presetList.names = {};
+        end
+        presetsFor, presetList.sure = presets, {};
+        presetList.track, presetList.at = current.Index.value, plugin and current.PluginPresetIndex.value or 0;
     end
 
     local view = buttonView();
@@ -2132,6 +2216,7 @@ function display.update()
     currentPage = currentPage == "screen" and "plugin" or currentPage;             -- the same page for the helper
     setText(slots.pages, currentPage == "plugin" and view == "screen" and mirror.screen.numbers[mpc.engineMode.CurrentMode.value] or "");
     setText(slots.page, currentPage);
+    display.follow(currentPage);
     setText(slots.status, statusText(currentPage));
     setText(slots.message, message.ticks > 0 and message.text or "");
     updateWays(currentPage);
@@ -2148,7 +2233,7 @@ function display.update()
     setText(slots.type, current.Type.value == "Send" and "Return" or current.Type.value);
     setText(slots.preset, plugin and current.PluginPresetName.value or "");
     setText(slots.presetNumber, plugin and current.PluginPresetIndex.value + 1 or "");
-    setText(slots.position, slow.position or "1 1 00");
+    setText(slots.position, slow.position or "1 1 " .. display.ticksText(0));
     setText(slots.playing, mpc.sequencer.Playing.value and "1" or "0");
     setText(slots.tempo, string.format("%.2f", mpc.project.BPM.value));
     setText(slots.division, slow.division or "");
@@ -3577,8 +3662,8 @@ end
 -- Scripts can go through the presets of plugins that bring their own list, but not of the MPC's own ones.
 function instruments.hasPresets()
     local track = mpc.tracks.currentTrack;
-    if track.PluginPresetIndex.value > 0 or (presetNames[4] or "") ~= "" then
-        instruments.listed = track.Name.value;           -- the names are gone for a moment after each step
+    if track.PluginPresetIndex.value > 0 or presetList.track == track.Index.value and presetList.name(1) ~= "" then
+        instruments.listed = track.Name.value;           -- the names are gone for a moment after a change
     end
     return instruments.listed == track.Name.value;
 end
@@ -4589,7 +4674,7 @@ end
 
 local function timeText(time)
     local pulses = time - clip.from;
-    return string.format("%d.%d.%02d", pulses // barLength() + 1, pulses % barLength() // clip.beat + 1, pulses % clip.beat // ticksPerPulse);
+    return string.format("%d.%d.%s", pulses // barLength() + 1, pulses % barLength() // clip.beat + 1, display.ticksText(pulses % clip.beat));
 end
 
 ------------------- which clip, and reading it
@@ -5997,7 +6082,7 @@ local function lengthText(length)
             return steps[i][1];
         end
     end
-    return length == barLength() and "1 bar" or string.format("%d:%02d", length // clip.beat, length % clip.beat // ticksPerPulse);
+    return length == barLength() and "1 bar" or string.format("%d:%s", length // clip.beat, display.ticksText(length % clip.beat));
 end
 
 -- All the same, or a range of them.
@@ -9252,6 +9337,16 @@ local function reset()
     turned, frozen, behind = {}, nil, nil;
 end
 
+-- Whether the helper still looks which layer the MPC has open.
+function sound.isUnread()
+    return layer == nil and sound.missed < sound.missesTold;
+end
+
+-- The list that is open, or nil.
+function sound.listShown()
+    return list ~= nil and (list.question ~= nil and "question" or list.tab) or nil;
+end
+
 -- The MPC has another pad, page or screen now.
 function sound.leavePad()
     sound.inserts.left();
@@ -10155,7 +10250,10 @@ function sound.window()
     if frozen ~= nil then
         return sentTexts[slots.window] or "";
     end
-    if hidden and sentTexts[slots.window] ~= "" then
+    if display.isHeld() then
+        hidden = false;                                  -- the old one stays until the new one is there
+        return sentTexts[slots.window] or "";
+    elseif hidden and not display.wasHeld and sentTexts[slots.window] ~= "" then
         return "";                                       -- the helper has to forget the old one first
     end
     hidden = false;
@@ -11037,6 +11135,21 @@ end
 -- What Plug-in opens for a type of track, or nil.
 function panel.kindOf(trackType)
     return trackType == "Plugin" and "instrument" or (trackType == "Drum" or trackType == "Keygroup") and "sound" or nil;
+end
+
+-- The page's name, or nil while it is not known, and the list that is open on it, or nil.
+function panel.shownPage()
+    local page = pages[wanted or shown or 0];
+    return page ~= nil and page[1] or nil, kind == "sound" and sound.listShown() or nil;
+end
+
+-- Whether what the page has still has to be read.
+function panel.isReading()
+    if step ~= nil or kind ~= "sound" or covered then
+        return step ~= nil;
+    end
+    local pad = mpc.tracks.currentTrack.currentInstrument.Index.value;
+    return not there or sound.pad ~= nil and sound.pad ~= pad or panel.ownKnobs() == "sample" and sound.isUnread();
 end
 
 function panel.isSound()
@@ -13641,8 +13754,8 @@ local function updateSequences()
     setText(slots.sequenceAway, there and "" or "1");
     local pulse, to = placeNow();
     setText(slots.sequenceProgress, to > 0 and clamp(pulse * 1000 // to, 0, 1000) or 0);
-    setText(slots.position, string.format("%d %d %02d", pulse // pulsesPerBar + 1, pulse % pulsesPerBar // pulsesPerBeat + 1,
-        pulse % pulsesPerBeat // 10));
+    setText(slots.position, string.format("%d %d %s", pulse // pulsesPerBar + 1, pulse % pulsesPerBar // pulsesPerBeat + 1,
+        display.ticksText(pulse % pulsesPerBeat)));
     local metronome = there and link("METRONOME ENABLE") or nil;
     local bars, from, to = there and linkText("SEQUENCE LENGTH") or "-", there and linkText("SEQUENCE LOOP START") or "-",
         there and linkText("SEQUENCE LOOP END") or "-";
@@ -15638,7 +15751,9 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
         fullLevel.swallow(value > 0);
         return;
     elseif cc == effectsCC then
-        if value >= mirror.firstAnswer then
+        if value == display.resolution or value == display.resolution + 1 then
+            display.pulsesPerTick = value == display.resolution and pulsesPerTick or 1;
+        elseif value >= mirror.firstAnswer then
             mirror.answered(value - mirror.firstAnswer);
         elseif panel.answered(value) then
             return;
@@ -15680,6 +15795,7 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
         effects.connected = value > 0;
         kompleteKontrolS61.SetSpeed(setup.speed());
         addingTrack = false;
+        display.resolutionFor = nil;
         sentTexts = {};                                  -- a helper that just started has none
         sentLights = {};
         keyLights.sendAgain();
@@ -15727,7 +15843,9 @@ end
 
 function kompleteKontrolS61Controls.HandleTimer()
     message.ticks = math.max(0, message.ticks - 1);
+    display.sinceProgress = math.max(0, display.sinceProgress - 1);
     if mpc.engineMode.CurrentPopup.value == "Progress" then
+        display.sinceProgress = 3;
         grammar.safely(display.updateProgress);
         tools.sawProgress();
         return;

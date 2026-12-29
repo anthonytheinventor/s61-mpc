@@ -141,7 +141,7 @@ static void random_text(int slot) {
     static const char *const shapes[] = {"", "s 0 20 10 40 50 30 37 37 37 3", "a 0 0 0 100 0 0 89 66 0 -1", "e 0 10 0 5 0 0 50 50 50 1",
         "s 999 -5 100 100 1000 100 0 100 999 9", "points 0 3", "choose 151 156", "choose 9999 7", "x", "wave", "list", "drive", "none", "slots", "inserts", "inserts"};
     static const char *const sounds[] = {"wave 5 1", "wave 5 1 250", "wave 5 1 99999", "curve 5 1", "", "2 |AMP|FILTER|PITCH", "so-s----2", "--------1", "SAMPLE|A name that is much too long for its place", "=Remove?", "-TYPE|AHDS", "=SAMPLE PLAYS|One Shot", "A01  Kick", "150 151"};
-    static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88"};
+    static const char *const positions[] = {"", "1 1 00", "12 4 95", "9999 12 88", "1 1 000", "12 4 959", "9999 12 888"};
     static const char *const songs[] = {"", "1 16 16", "1 32 8", "33 64 200", "1 9999 3", "5 1 9", "0 480", "120 121", "-5 2000", "959", "-3", "5000", "0", "aLead", "cBeat 1", "qBeat 2", "-",
         "ffff0000ffff0000ffff0000ffff0000ffff0000", "8000000000000000000000000000000000000001", "xyz"};
     static const char *const views[] = {"48 13 4 2 1 896 0", "0 16 4 1 3 448 1", "0 1 3 4 1 896 2", "30 43 4 8 1 100 0", "-9 999 0 99 1 9999 0", ""};

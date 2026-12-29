@@ -105,7 +105,7 @@ static int answers_differ(void) {
         {EFFECTS_LOAD, 1}, {EFFECTS_SAVE, 1}, {EFFECTS_CLOSED, 1}, {EFFECTS_CHANGED, 1}, {EFFECTS_FAILED, 1}, {EFFECTS_OPENED, 1},
         {EFFECTS_UNREAD, 1}, {EFFECTS_PAGES, 1}, {EFFECTS_STRIPS, 1}, {EFFECTS_SOUND, 1}, {EFFECTS_SEQUENCES, 1}, {EFFECTS_SHOWN, 16},
         {EFFECTS_GROUP, 8}, {EFFECTS_LAYER, 17}, {EFFECTS_SWITCHES, 4}, {EFFECTS_PAD_SHOWN, 1}, {EFFECTS_PAD_DONE, 1},
-        {EFFECTS_PAD_OTHER, 1}, {EFFECTS_PAD_TOLD, 1}, {EFFECTS_ALL, 4}, {PLUGIN_TABS, 32}, {SAMPLES_FILE, 1}, {SAMPLES_LEFT, 1},
+        {EFFECTS_PAD_OTHER, 1}, {EFFECTS_PAD_TOLD, 1}, {EFFECTS_TICKS, 2}, {EFFECTS_ALL, 4}, {PLUGIN_TABS, 32}, {SAMPLES_FILE, 1}, {SAMPLES_LEFT, 1},
         {SAMPLES_NONE, 1}, {INSTRUMENTS_LOAD, 1}, {INSTRUMENTS_CLOSED, 1}, {INSTRUMENTS_OPENED, 1}, {INSTRUMENTS_FAILED, 1},
         {INSTRUMENTS_EFFECTS, 1}, {INSTRUMENTS_NO_EFFECTS, 1}, {INSTRUMENTS_WRITTEN, 1}, {INSTRUMENTS_TAB, 3}, {FOLDER_THERE, 1},
         {FOLDER_FAILED, 1}, {NOTES_READ, 1}, {NOTES_FAILED, 1}, {PROJECTS_THERE, 1}, {PROJECTS_FAILED, 1}};
@@ -482,6 +482,12 @@ int main(void) {
         snprintf(command, sizeof command, "rm -r '%s'", folder);
         if (system(command) != 0) return 1;
     }
+    int ticks = send('H', 0, 0) == EFFECTS_TICKS;
+    put_file("root/data/Settings/MPC/MPC.settings", "<PROPERTIES>\n  <VALUE name=\"other\" val=\"0\"/>\n  <VALUE name=\"displayAs96PPQN\" val=\"0\"/>\n</PROPERTIES>\n", 0);
+    ticks = ticks && send('H', 0, 0) == EFFECTS_TICKS + 1;
+    put_file("root/data/Settings/MPC/MPC.settings", "<PROPERTIES>\n  <VALUE name=\"displayAs96PPQN\" val=\"1\"/>\n  <VALUE name=\"other\" val=\"0\"/>\n</PROPERTIES>\n", 0);
+    bad += expect("96 or 960 ticks, as the MPC's settings say", ticks && send('H', 0, 0) == EFFECTS_TICKS);
+
     printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad != 0;
 }

@@ -35,6 +35,7 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   Y n      write an empty track file of a type, see instruments.h
 //   W a b    read the notes of a clip, see notes.h
 //   J        list the projects, see instruments.h
+//   H        does the MPC count a quarter note as 96 or as 960 ticks (Display Resolution)? Asks its settings file
 //   S a b    what is in folder 64 * a + b, see instruments.h
 void effects_command(const unsigned char *bytes, unsigned n);
 
@@ -59,6 +60,7 @@ enum {
     EFFECTS_PAD_DONE = 83,                   /* the same, and the pad has what the rack written last would give it */
     EFFECTS_PAD_OTHER = 84,                  /* or it has not */
     EFFECTS_PAD_TOLD = 85,                   /* z's in inserts.lua */
+    EFFECTS_TICKS = 86,                      /* H's: + 1 for 960 */
     EFFECTS_ALL = 90,                        /* as EFFECTS_SWITCHES if the MPC edits all keygroups at once, of an oscillator, too: + 0-3 */
     PLUGIN_TABS = 96                         /* + window_tabs, see window.h: when a plugin's page is copied */
 };

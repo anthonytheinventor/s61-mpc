@@ -477,7 +477,7 @@ Each page tells what your last button did for two seconds. It also shows:
 - **WRITE** while automation is on Write
 - **TC OFF** while Timing Correct is off
 
-Bars and beats follow the time signature while the Q-Links are in **Project** mode. In the other modes the last time signature stays, starting from 4/4.
+Bars and beats follow the time signature while the Q-Links are in **Project** mode. In the other modes the last time signature stays, starting from 4/4. Ticks follow **Display Resolution** in the MPC's Preferences.
 
 ## Options
 

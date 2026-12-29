@@ -4,6 +4,13 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 29, 2026
 
+### Steady lists and pages
+
+**Fixed**
+- The preset list on the Track page moves with the preset. It no longer goes blank while you scroll.
+- The pages of a drum pad or keygroup keep their picture until the next pad is ready, waveform included.
+- Ticks follow **Display Resolution** in the MPC's Preferences: 00 to 95, or 000 to 959.
+
 ### [One USB path for every MPC](https://github.com/anthonytheinventor/s61-mpc/commit/b639b7c8)
 
 **Fixed**
