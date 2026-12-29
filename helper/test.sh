@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test the helper on a PC (Linux or WSL with gcc and libasound2-dev). No MPC or keyboard needed.
+# Test the helper on a PC (Linux or WSL with gcc, python3 and libasound2-dev). No MPC or keyboard needed.
 cd "$(dirname "$0")" || exit 1
 out="$(mktemp -d)"
 trap 'rm -r "$out"' EXIT
@@ -19,4 +19,11 @@ gcc -O2 $flags -o "$out/meters" test_meters.c meters.c -lm && "$out/meters" || c
 wait $levels || code=1
 wait $effects || code=1
 wait $instruments || code=1
+# The USB access, with a simulated keyboard on Linux's virtual USB port. Needs root for that port.
+if [ "$(id -u)" = 0 ] && modprobe vhci_hcd 2>/dev/null && modprobe usbhid 2>/dev/null; then
+    gcc -O1 $flags $folders -o "$out/usb" test_usb.c usb.c display.c screens.c levels.c meters.c window.c wave.c sequences.c effects.c instruments.c notes.c library.c \
+        -pthread -lasound -lm -ldl && python3 -I test_usb.py "$out/usb" || code=1
+else
+    echo "USB test skipped: it needs root and the vhci_hcd and usbhid kernel modules"
+fi
 exit ${code:-0}

@@ -8,11 +8,10 @@
 #include "display.h"
 #include "meters.h"
 #include "screens.h"
+#include "usb.h"
 #include "wave.h"
 
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,8 +23,6 @@
 #include <unistd.h>
 #include <linux/usbdevice_fs.h>
 
-#define USB_VENDOR 0x17CC
-#define USB_PRODUCT 0x1620
 #define INTERFACE 3
 #define ENDPOINT 0x03
 #define PIECE 16384                  /* bytes per transfer, a whole number of USB packets */
@@ -63,41 +60,19 @@ static int have_shown[2];                    /* shown holds what this screen dis
 static unsigned char message[DISPLAY_MESSAGE_MAX];
 
 #ifndef DISPLAY_TEST
-static int read_number(const char *folder, const char *name, int base) {
-    char path[400], text[32] = "";
-    snprintf(path, sizeof path, "/sys/bus/usb/devices/%s/%s", folder, name);
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char *ok = fgets(text, sizeof text, f);
-    fclose(f);
-    return ok ? (int)strtol(text, NULL, base) : -1;
-}
-
 // Open the keyboard's USB device and claim the screens. Returns -1 if that is not possible.
 static int open_screens(void) {
-    DIR *d = opendir("/sys/bus/usb/devices");
-    if (!d) return -1;
-    struct dirent *e;
-    int fd = -1;
-    while (fd < 0 && (e = readdir(d)) != NULL) {
-        if (read_number(e->d_name, "idVendor", 16) != USB_VENDOR || read_number(e->d_name, "idProduct", 16) != USB_PRODUCT) continue;
-        char path[64];
-        snprintf(path, sizeof path, "/dev/bus/usb/%03d/%03d", read_number(e->d_name, "busnum", 10), read_number(e->d_name, "devnum", 10));
-        fd = open(path, O_RDWR | O_CLOEXEC);
-        if (fd < 0) {
-            logf_("screens: %s: %s", path, strerror(errno));
-            break;
-        }
-        unsigned interface = INTERFACE;
-        if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &interface) != 0) {
-            logf_("screens: claim failed: %s", strerror(errno));
-            close(fd);
-            fd = -1;
-            break;
-        }
+    char path[64];
+    int fd = usb_open(path, sizeof path);
+    if (fd < 0) {
+        if (path[0]) logf_("screens: %s: %s", path, strerror(errno));
+        return -1;
     }
-    closedir(d);
-    return fd;
+    unsigned interface = INTERFACE;
+    if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &interface) == 0) return fd;
+    logf_("screens: claim failed: %s", strerror(errno));
+    close(fd);
+    return -1;
 }
 
 static void close_screens(int fd) {

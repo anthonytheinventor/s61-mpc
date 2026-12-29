@@ -44,7 +44,6 @@
 
 #define _GNU_SOURCE
 #include <alsa/asoundlib.h>
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -56,8 +55,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
-#include <linux/hidraw.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -67,9 +64,9 @@
 #include "effects.h"
 #include "instruments.h"
 #include "levels.h"
+#include "usb.h"
 
 #define PORT_NAME "S61 Controls"
-#define HID_ID "HID_ID=0003:000017CC:00001620"
 #define LOG_PATH "/tmp/s61helper.log"
 #define REPORT_ID 0x01
 #define FLAG_BYTES 8
@@ -134,7 +131,8 @@ static int first_key = 36;           /* the note that the lowest key plays */
 static int keys_client = -1;         /* the keyboard's own MIDI port, while the helper listens to it */
 
 static int want_takeover;            /* the script asked for the controls */
-static volatile sig_atomic_t taken_fd = -1;   /* the keyboard whose controls the helper has */
+static volatile sig_atomic_t open_fd = -1;    /* the keyboard */
+static volatile sig_atomic_t taken_fd = -1;   /* the same, while the helper has its controls */
 static int knobs_known;              /* the knobs' positions have been read since the takeover */
 static int strip_sent;               /* the touch strip as the script knows it, 0 = not touched */
 static int strip_at;                 /* the position that stands for */
@@ -313,46 +311,11 @@ static void listen_to_keys(void) {
     }
 }
 
-// Whether an open hidraw device is the S61. The name could have gone to another device meanwhile.
-static int is_s61(int fd) {
-    struct hidraw_devinfo info;
-    return ioctl(fd, HIDIOCGRAWINFO, &info) == 0 && (unsigned short)info.vendor == 0x17CC &&
-           (unsigned short)info.product == 0x1620;
-}
-
-// Find the S61's hidraw node by its USB ids. Returns an open fd or -1.
-static int open_s61(char *path_out, size_t n) {
-    DIR *d = opendir("/sys/class/hidraw");
-    if (!d) return -1;
-    struct dirent *e;
-    int fd = -1;
-    while (fd < 0 && (e = readdir(d)) != NULL) {
-        if (strncmp(e->d_name, "hidraw", 6) != 0) continue;
-        char uevent[300], line[256];
-        snprintf(uevent, sizeof uevent, "/sys/class/hidraw/%s/device/uevent", e->d_name);
-        FILE *f = fopen(uevent, "r");
-        if (!f) continue;
-        int match = 0;
-        while (fgets(line, sizeof line, f))
-            if (strncmp(line, HID_ID, strlen(HID_ID)) == 0) match = 1;
-        fclose(f);
-        if (!match) continue;
-        snprintf(path_out, n, "/dev/%s", e->d_name);
-        fd = open(path_out, O_RDWR | O_CLOEXEC);
-        if (fd >= 0 && !is_s61(fd)) {
-            close(fd);
-            fd = -1;
-        }
-    }
-    closedir(d);
-    return fd;
-}
-
 static const unsigned char take_report[] = {MODE_REPORT_ID, 0x00, 0x10};
 static const unsigned char give_report[] = {MODE_REPORT_ID, 0x93, 0x00};
 
 static int write_report(int fd, const unsigned char *report, size_t size, const char *what) {
-    if (write(fd, report, size) == (ssize_t)size) return 1;
+    if (keyboard_write(fd, report, size) == (ssize_t)size) return 1;
     logf_("%s: write failed: %s", what, strerror(errno));
     return 0;
 }
@@ -423,8 +386,9 @@ static void on_stop(int s) {
     if (write(2, line, sizeof line - 1) < 0) { /* nothing to do */ }
     static const unsigned char dark_keys[KEY_REPORT_SIZE] = {KEY_REPORT_ID};
     if (taken_fd >= 0 && memcmp(key_lights, dark_keys, sizeof dark_keys) != 0 &&
-        write(taken_fd, dark_keys, sizeof dark_keys) < 0) { /* nothing to do */ }
-    if (taken_fd >= 0 && write(taken_fd, give_report, sizeof give_report) < 0) { /* nothing to do */ }
+        keyboard_write(taken_fd, dark_keys, sizeof dark_keys) < 0) { /* nothing to do */ }
+    if (taken_fd >= 0 && keyboard_write(taken_fd, give_report, sizeof give_report) < 0) { /* nothing to do */ }
+    if (open_fd >= 0) keyboard_release(open_fd);
     _exit(0);
 }
 
@@ -685,7 +649,7 @@ static void read_strip(int position) {
 // gone.
 static int read_hid(int fd, unsigned char *flags, int *encoder, int *knobs, int *have_start) {
     unsigned char buf[64];
-    ssize_t r = read(fd, buf, sizeof buf);
+    ssize_t r = keyboard_read(fd, buf, sizeof buf);
     if (r < 0) {
         if (errno == EINTR || errno == EAGAIN) return 0;
         logf_("read ended: %s", strerror(errno));
@@ -754,7 +718,7 @@ static void run(int fd, unsigned char *flags) {
     for (;;) {
         struct pollfd pfd[8];
         int n = 0;
-        if (fd >= 0) pfd[n++] = (struct pollfd){.fd = fd, .events = POLLIN};
+        if (fd >= 0) pfd[n++] = (struct pollfd){.fd = fd, .events = KEYBOARD_READY};
         int seq_first = n;
         n += snd_seq_poll_descriptors(seq, pfd + n, (unsigned)nseq, POLLIN);
         pfd[n] = (struct pollfd){.fd = effects_fd(), .events = POLLIN};    // -1 is skipped
@@ -762,6 +726,7 @@ static void run(int fd, unsigned char *flags) {
         if (stopping) {
             forget_keys();
             give_back();
+            if (open_fd >= 0) keyboard_release(open_fd);
             logf_("stopped");
             _exit(0);
         }
@@ -779,7 +744,7 @@ static void run(int fd, unsigned char *flags) {
             logf_("keyboard gone");
             return;
         }
-        if (fd >= 0 && (pfd[0].revents & POLLIN) && read_hid(fd, flags, &encoder, knobs, &have_start) < 0)
+        if (fd >= 0 && (pfd[0].revents & KEYBOARD_READY) && read_hid(fd, flags, &encoder, knobs, &have_start) < 0)
             return;
     }
 }
@@ -823,14 +788,20 @@ int main(int argc, char **argv) {
     logf_("sequencer port \"%s\" open", PORT_NAME);
 
     for (;;) {
-        char path[300];
-        int fd = open_s61(path, sizeof path);
-        if (fd < 0) {
-            run(-1, NULL);  // keep taking messages while waiting for the keyboard
-            continue;
+        static int last_error;
+        char path[64];
+        int fd = keyboard_open(path, sizeof path);
+        if (fd >= 0) {
+            logf_("reading %s", path);
+            last_error = 0;
+            open_fd = fd;
+            use_keyboard(fd);
+            keyboard_close(fd);
+            open_fd = -1;
+        } else if (errno != ENODEV && errno != last_error) {
+            last_error = errno;
+            logf_("cannot use the keyboard at %s: %s", path, strerror(errno));
         }
-        logf_("reading %s", path);
-        use_keyboard(fd);
-        close(fd);
+        run(-1, NULL);      // keep taking messages while waiting for the keyboard
     }
 }

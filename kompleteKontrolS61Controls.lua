@@ -8399,8 +8399,8 @@ local loopLock, learning;                                -- whether the loop goe
 local typeText, typeNumber = "", 0;                      -- of the oscillator
 local turned, turnedFor = {}, 0;                         -- Q-Link of an oscillator -> its position, and ticks since the last one
 local frozen;                                            -- what the knobs showed before their values are read again
-local behind = 0;                                        -- how many looks after that can still find the other layer open
-local freshTicks = 10;                                   -- then they are
+local behind;                                            -- the picture can still have the other layer open after that: { layer, ticks left }
+local freshTicks, behindTicks = 10, 60;                  -- then they are; a busy MPC draws late
 
 local function qlink(what)
     return mpc.controlSurface.qlinks[qlinkOf[what]];
@@ -8582,12 +8582,11 @@ function sound.looked(answer)
     end
     local page = answer - answerLayer;
     local now = page > 0 and (page - 1) % layerCount + 1 or nil;
-    lookAge = 0;
-    if behind > 0 and now ~= layer then
-        behind, quiet, again = behind - 1, drawTicks, true;
+    if behind ~= nil and (now == nil or now == behind.layer) then
+        quiet, again = drawTicks, true;                  -- the knobs wait, as nobody knows which layer they would turn
         return true;
     end
-    behind = 0;
+    behind, lookAge = now == layer and behind or nil, 0; -- the other one can still come: this picture may be from before
     sound.missed = now == nil and sound.missed + 1 or 0;
     if now ~= nil then
         sound.everyone = isAll;
@@ -9250,7 +9249,7 @@ local function reset()
     lookAge, quiet, again, dropped, waiting = math.huge, drawTicks, false, looking ~= nil, 0;
     sound.everyone, sound.lookIn = false, sound.kind ~= "Drum" and awayTicks or 0;
     sound.missed = 0;
-    turned, frozen = {}, nil;
+    turned, frozen, behind = {}, nil, nil;
 end
 
 -- The MPC has another pad, page or screen now.
@@ -9380,7 +9379,7 @@ local function openLayer(number)
         goal, goalLeft = number, goalTicks;
         add(function()
             sound.tap(math.floor(layerX + (number - 1) * layerWidth), layerY);
-            focused, lookAge = nil, math.huge;
+            focused, lookAge, behind = nil, math.huge, nil;
             changed();
         end);
     end
@@ -9948,7 +9947,7 @@ local function freshen()
     end, 5);
     add(function() sound.tap(math.floor(layerX + (which - 1) * layerWidth), layerY); end, 5);
     add(function()
-        turned, frozen, behind = {}, nil, 3;
+        turned, frozen, behind = {}, nil, { layer = which % layerCount + 1, left = behindTicks };
         changed();
     end);
 end
@@ -10028,6 +10027,10 @@ function sound.padTick(page)
     sound.drive.tick();
     quiet, focusLeft, lookAge = math.max(0, quiet - 1), math.max(0, focusLeft - 1), lookAge + 1;
     focused = focusLeft > 0 and focused or nil;
+    if behind ~= nil then
+        behind.left = behind.left - 1;
+        behind = behind.left > 0 and behind or nil;      -- it is really open
+    end
     if looking ~= nil then
         looking = looking + 1;
         if looking > answerTicks then                    -- no helper that can look

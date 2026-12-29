@@ -1,0 +1,22 @@
+// The S61 through Linux's USB device files, /dev/bus/usb. Both MPC generations have these; Gen 2 has no /dev/hidraw.
+//
+// The controls and the screens each open the device on their own and claim one interface of it: here the HID interface
+// with the buttons, knobs and lights, in display.c the screens. The MPC keeps the MIDI ports.
+
+#ifndef USB_H
+#define USB_H
+
+#include <poll.h>
+#include <sys/types.h>
+
+#define KEYBOARD_READY POLLOUT               /* what poll() says when a report has arrived */
+
+int usb_open(char *path, size_t n);          /* find the S61: an open fd, or -1. errno is ENODEV if there is none */
+
+int keyboard_open(char *path, size_t n);     /* and claim its controls */
+void keyboard_close(int fd);
+void keyboard_release(int fd);               /* give the controls back to the system. Safe in a signal handler */
+ssize_t keyboard_read(int fd, void *data, size_t size);            /* a report, or -1. EAGAIN: there is none yet */
+ssize_t keyboard_write(int fd, const void *data, size_t size);     /* waits until it has gone out. Safe there too */
+
+#endif

@@ -9,6 +9,7 @@ The S61 talks over USB in several ways. Its MIDI port carries the keys, wheels, 
 | `kompleteKontrolS61.ini` / `.lua` | Controller script for the S61's MIDI port. Handles the knob pages and starts the helper on load. |
 | `kompleteKontrolS61Controls.ini` / `.lua` | Controller script for the helper's port. Handles the buttons, lights, encoder, touch strip, and options, and tells the helper what the screens show. |
 | `helper/s61helper.c` | Reads the S61's HID reports and sends them as MIDI on an ALSA port named **S61 Controls**. Sets the lights from the messages the scripts send back. |
+| `helper/usb.c` | Opens the S61 through the USB device files in `/dev/bus/usb`, the same way on every MPC. |
 | `helper/screens.c` | Draws the pages. `screens.h` lists every text they use. |
 | `helper/display.c` | Sends the pages to the S61's screens, only the parts that changed. |
 | `helper/meters.c`, `levels.c` | Read the levels from the meters the MPC draws on its own display. |
@@ -43,7 +44,7 @@ helper/build.sh ../gen1-lib -
 
 The script writes the files to `helper/out`.
 
-`helper/test.sh` tests the helper on the computer, with a simulated keyboard. It needs `gcc` and the ALSA headers.
+`helper/test.sh` tests the helper on the computer, with a simulated keyboard. It needs `gcc`, `python3`, and the ALSA headers. Run it as root on Linux to include the USB test, which plugs a simulated S61 into a virtual USB port.
 
 `helper/make_fonts.py` writes `font_data.h` from the Titillium Web fonts.
 
@@ -55,6 +56,6 @@ The script writes the files to `helper/out`.
 ssh root@<mpc-address> journalctl -f
 ```
 
-**Helper problems.** The helper logs to `/tmp/s61helper.log` on the MPC. A healthy log shows the sequencer port opening, the `hidraw` device the helper reads, **controls taken over**, and the time the first picture took.
+**Helper problems.** The helper logs to `/tmp/s61helper.log` on the MPC. A healthy log shows the sequencer port opening, the USB device the helper reads, **controls taken over**, and the time the first picture took.
 
 **The scripts stop loading after an MPC crash.** The MPC turns enhancements off when it restarts from a crash. Turn on **Enable Enhancements** and **Unverified Controller Scripts** again.

@@ -1,8 +1,17 @@
 // Tests s61helper.c on a PC: a socket pair stands in for the keyboard, and the ALSA calls are
 // replaced here so the MIDI it sends can be read back. Run helper/test.sh.
+#define _GNU_SOURCE
+#include "usb.h"
+#undef KEYBOARD_READY                 // a socket always takes something, so it says that it holds something in the usual way
+#define KEYBOARD_READY POLLIN
 #define main s61helper_main
 #include "s61helper.c"
 #undef main
+int keyboard_open(char *path, size_t n) { (void)path; (void)n; return -1; }       // the real ones are tested by test_usb.py
+void keyboard_close(int fd) { close(fd); }
+void keyboard_release(int fd) { (void)fd; }
+ssize_t keyboard_read(int fd, void *data, size_t size) { return read(fd, data, size); }
+ssize_t keyboard_write(int fd, const void *data, size_t size) { return write(fd, data, size); }
 #define DISPLAY_TEST
 #define changed display_changed
 #define waiting display_waiting
