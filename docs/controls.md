@@ -336,6 +336,7 @@ If you open the song while a sequence plays, F1–F8 already add to its end. Pus
 | --- | --- |
 | Save new version | Save a copy with the next number. It never replaces a file |
 | Open a project | List the newest projects on all drives. **Look on the drives** goes through all folders |
+| New project | Start a project with one drum track and no sounds. It asks first, because this discards unsaved work |
 | Export mix | Open the MPC's export window |
 | Notes and automation | Open the notes |
 
@@ -414,7 +415,7 @@ Hold only **Shift** for half a second, and the screens list what each button doe
 | Pattern | Notes, with Grid View | Step Sequencer |
 | Track | Main, with the Track page. Hold it for the MPC's list of tracks, submixes, returns, and outputs | Track View |
 | Key Mode | Key lights on and off | Add a track |
-| Clear | Erase. While the MPC plays, hold it and hold pads to erase their notes | Clip, arrange, sequence, or song tools, or project |
+| Clear | Erase. While the MPC plays, hold it and hold pads to erase their notes | Clip, arrange, sequence, or song tools, or project tools |
 | Browser | The list for the current track. Press it again for the MPC's Browser | Save the project |
 | Plug-in | See [Plugin and sound settings](#plugin-and-sound-settings) | Q-Links window |
 | Mixer | Track Mixer | On the Mixer page: Out 1/2 and back. On others: Pad Mixer |

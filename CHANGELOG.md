@@ -4,7 +4,15 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 29, 2026
 
-### The S49 MK2
+### New project
+
+**Added**
+- **Shift** + **Clear** has a line for a new project. It asks first, because this discards unsaved work.
+
+**Changed**
+- The Shift legend names the tools that **Shift** + **Clear** opens, without the word "Erase" in front.
+
+### [The S49 MK2](https://github.com/anthonytheinventor/s61-mpc/commit/b44a1cf0)
 
 **Added**
 - The scripts support the Komplete Kontrol S49 MK2, with the same pages, buttons, knobs, and lights. The helper recognizes the model by itself.

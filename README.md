@@ -1,4 +1,4 @@
-<h1 align="center">S61 MK2 for MPC</h1>
+<h1 align="center">S61 and S49 MK2 for MPC</h1>
 
 <p align="center">
 Run a standalone Akai MPC from a Native Instruments Komplete Kontrol S61 MK2 or S49 MK2:<br>
@@ -15,7 +15,7 @@ both color screens, every knob and button, the 4-D encoder, the touch strip, and
 
 ## What it does
 
-The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard. The S49 MK2 has the same controls and screens, so everything here applies to both.
+The keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard. The S61 MK2 and S49 MK2 have the same controls, screens, and pages. The S49 has 49 keys.
 
 ### Play and record clips
 
@@ -46,8 +46,8 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 - **The touch strip** rolls drums, works as a fader, and moves through the sequence.
 - **The key lights** show the scale and the notes that sound.
 - **The button lights** follow the MPC.
-- **The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper** appear on the S61's screens while they are open.
-- **Projects:** open one from the S61 at power-on, and save numbered versions.
+- **The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper** appear on the keyboard's screens while they are open.
+- **Projects:** press **Shift** + **Clear** to start a new project, open a saved one, or save a numbered version. At power-on, the screens list your newest projects.
 
 ## What you need
 
@@ -57,7 +57,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 
 ## Install
 
-1. Create a folder named **Komplete Kontrol S61 MK2** and put these files in it, side by side:
+1. Create a folder named **Komplete Kontrol S61 MK2**, for either model, and put these files in it, side by side:
    - `kompleteKontrolS61.ini` and `kompleteKontrolS61.lua`
    - `kompleteKontrolS61Controls.ini` and `kompleteKontrolS61Controls.lua`
    - the four files in `helper/out`
@@ -71,7 +71,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 
 ## First steps
 
-1. Switch on the MPC. The S61 lists your newest projects: turn the encoder and push it to open one.
+1. Switch on the MPC. The keyboard lists your newest projects: turn the encoder and push it to open one, or pick **Empty project**.
 2. Press **F1–F8** to select a track, and **Page** left or right to change what the knobs do.
 3. Press **Browser** and pick a sound for the track.
 4. Press **Shift** + **Scene** for the clip page. With the MPC's Clip Workflow on, press **F1–F8** on an empty slot, then **Rec** and **Play**.
@@ -79,13 +79,13 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 
 Three things help on every page:
 
-| Do this | And the S61 shows |
+| Do this | And the screens show |
 | --- | --- |
 | Hold **Shift** for half a second | What each button does with Shift |
 | Rest a finger on the encoder | What turn, push, and tilt do here |
 | Press **Setup** | Options for buttons, knobs, touch strip, lights, and screens |
 
-The encoder has two jobs. A white frame on the screens and white lights around the encoder mean it works the S61's page. Red lights mean it is the MPC's data wheel and cursor keys.
+The encoder has two jobs. A white frame on the screens and white lights around the encoder mean it works the page on the keyboard. Red lights mean it is the MPC's data wheel and cursor keys.
 
 ## Reference
 

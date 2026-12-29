@@ -779,6 +779,7 @@ Press [[Shift]] + [[Clear]] outside the clip, Arrange, sequence, and song pages.
 | --- | --- |
 | Save new version | Save a copy with the next number. It never replaces a file |
 | Open a project | List the newest projects on all drives |
+| New project | Start with one drum track and no sounds. It asks first, because this discards unsaved work |
 | Export mix | Open the MPC's export window |
 | Notes and automation | Open the notes |
 

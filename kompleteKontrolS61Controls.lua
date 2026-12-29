@@ -2134,8 +2134,8 @@ local function updateLegend(view)
         { "M|Unmute all tracks", "S|Unsolo all tracks", "PRESET|Steps of 10", view ~= nil and view == sequences.open and "PAGE|Other 8 sequences" or "PAGE|Steps of 8 tracks",
             "SCENE" .. bothOf(modeButtons[26]), "PATTERN" .. bothOf(modeButtons[27]), "TRACK|Main|Track View",
             "KEY MODE|Key lights|Add a track" },
-        { "BROWSER|Save the project", "CLEAR|Erase|" .. (view == "clips" and "Clip tools" or view == "sequences" and "Sequence tools" or view == "song" and "Song tools" or
-            view == nil and knobPages[(kompleteKontrolS61.GetPage())] == "arrange" and "Arrange tools" or "Project"), "PLUG-IN|Q-Links",
+        { "BROWSER|Save the project", "CLEAR|" .. (view == "clips" and "Clip tools" or view == "sequences" and "Sequence tools" or view == "song" and "Song tools" or
+            view == nil and knobPages[(kompleteKontrolS61.GetPage())] == "arrange" and "Arrange tools" or "Project tools"), "PLUG-IN|Q-Links",
             "MIXER|" .. (mixer.isOpen() and mixer.wayText() or setup.titleOf(modeButtons[32])),
             "INSTANCE" .. bothOf(modeButtons[36]), "MIDI" .. bothOf(modeButtons[37]), "SETUP|MPC Menu" },
         { "KNOBS|Small steps", "STRIP|Song position", "FIXED VEL|Half Level",
@@ -7095,6 +7095,7 @@ toolsForProject = function()
     return { project = true, title = "", lines = {
         { "Save new version...", "OPEN", "A copy with the next number beside it.", "It never replaces a file.", into = function() return askForProjects("save"); end },
         { "Open a project...", "OPEN", "The newest ones of all drives.", into = function() return askForProjects("load"); end },
+        { "New project...", "OPEN", "It asks first.", into = start.askNew },
         { "Export mix", "OPEN", "The MPC's window: length and format,", "then EXPORT.", run = window("Audio Mixdown Export") },
         { "Notes and automation", "OPEN", "Of the selected clip or the arrangement.", "", run = function() close(); notes.show(true); end },
     } };
@@ -7208,7 +7209,7 @@ local function clipList()
         lines[#lines + 1] = { "Delete row...", "OPEN", "It asks first.", into = question("Delete row " .. row .. "?", "Delete row " .. row,
             "All its clips. The rows below move up.", deleteRow) };
     end
-    lines[#lines + 1] = { "Project...", "OPEN", "Save a new version, open, export.", into = toolsForProject };
+    lines[#lines + 1] = { "Project...", "OPEN", "New, open, save a version, export.", into = toolsForProject };
     return { title = "Clip tools, row " .. row, lines = lines };
 end
 
@@ -7400,6 +7401,18 @@ function start.open(name, new)
     start.since = nil;
 end
 
+-- The MPC makes a new project at once, and no script can tell whether the open one is saved.
+function start.askNew()
+    return { project = true, title = "New project?", lines = {
+        { "Keep this project", "BACK", "Nothing changes.", "", run = tools.back },
+        { "Save new version first...", "OPEN", "Then come back here for the new project.", "", into = function() return askForProjects("save"); end },
+        { "New project", "START", "One drum track, no sounds. Unsaved work is", "lost, and Undo cannot bring it back.", run = function()
+            close();
+            start.open("New project", { step = "empty", path = true, name = "New project" });
+        end },
+    } };
+end
+
 function start.load(path)
     local atStart = tools.atStart;
     close();
@@ -7526,7 +7539,7 @@ function tools.tick()
     end
     if job == nil then
         return;
-    elseif (job.step == "save" or job.step == "load") and effects.isRecording() then
+    elseif (job.step == "save" or job.step == "load" or job.step == "empty") and effects.isRecording() then
         job = nil;
         show("Project", "not while recording");
     elseif job.atStart and not start.isPage() then
@@ -14279,7 +14292,7 @@ function sequences.tools(forArrange)
                 wanted[#wanted + 1] = string.sub(line[1], 1, #start) == start and line or nil;
             end
         end
-        wanted[#wanted + 1] = { "Project...", "OPEN", "Save a new version, open, export.", "", into = tools.forProject };
+        wanted[#wanted + 1] = { "Project...", "OPEN", "New, open, save a version, export.", "", into = tools.forProject };
         return { title = "Arrange tools", name = title(sequence), lines = wanted };
     end
     return { title = "Sequence tools", name = title(sequence), lines = lines };
