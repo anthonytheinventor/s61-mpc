@@ -1,0 +1,155 @@
+/* manual.css - the look of the S61 MK2 for MPC user manual: the keyboard's two dark screens on paper.
+   Near-black pages, the screens' own font (Titillium Web), the lavender of a lit button for keys and numbers,
+   the crimson of the knob bars for marks, and the eight track colors as a thin strip.
+   A template: tools/make_manual.py fills the tokens in double braces. Sizes are in mm and pt. The page is A4. */
+
+@font-face { font-family: "Titillium Web"; font-weight: 400; src: url(data:font/ttf;base64,{{font_regular}}) format("truetype"); }
+@font-face { font-family: "Titillium Web"; font-weight: 600; src: url(data:font/ttf;base64,{{font_semibold}}) format("truetype"); }
+@font-face { font-family: "Titillium Web"; font-weight: 700; src: url(data:font/ttf;base64,{{font_bold}}) format("truetype"); }
+
+@page {
+  size: A4;
+  margin: 15mm 16mm 22mm 16mm;
+  background-color: #0d0f13;
+  @bottom-left   { content: "S61 MK2 FOR MPC   /   USER MANUAL"; font: 600 7pt "Titillium Web", sans-serif; letter-spacing: .16em; color: #a9b0bd;
+                   background: linear-gradient(#2c313b, #2c313b) left 4mm / 100% .2mm no-repeat; padding-top: 6mm; vertical-align: top; }
+  @bottom-center { content: ""; background: linear-gradient(#2c313b, #2c313b) left 4mm / 100% .2mm no-repeat,
+                   linear-gradient(90deg, {{strip}}) center 6.8mm / 32mm 1mm no-repeat; }
+  @bottom-right  { content: counter(page); font: 600 10pt "Titillium Web", sans-serif; color: #c6cbe8;
+                   background: linear-gradient(#2c313b, #2c313b) left 4mm / 100% .2mm no-repeat; padding-top: 5.4mm; vertical-align: top; }
+}
+@page full {
+  margin: 0;
+  @bottom-left { content: none; background: none; } @bottom-center { content: none; background: none; } @bottom-right { content: none; background: none; }
+}
+
+:root {
+  --bg: #0d0f13; --panel: #171a20; --panel2: #1f232b; --line: #2c313b; --line2: #3b414d;
+  --text: #dfe3ea; --soft: #a9b0bd; --quiet: #7d8594; --ink: #ffffff;
+  --lav: #c6cbe8; --lavdark: #14161c; --red: #e3234a; --green: #1fdd77; --amber: #ffb020;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media screen { html { background: #0d0f13; } body { max-width: 178mm; margin: 10mm auto; } }
+body { margin: 0; font: 400 10pt/1.5 "Titillium Web", "Segoe UI", Arial, sans-serif; color: var(--text); }
+p { margin: 0 0 2.6mm; orphans: 3; widows: 3; }
+a { color: inherit; text-decoration: none; }
+strong { font-weight: 600; color: var(--ink); }
+code { font: 600 9.2pt "Titillium Web", sans-serif; color: var(--lav); background: var(--panel2); padding: .2mm 1.1mm; border-radius: .6mm; white-space: nowrap; }
+kbd { font: 600 8.4pt/1 "Titillium Web", sans-serif; letter-spacing: .04em; text-transform: uppercase; color: var(--lavdark); background: var(--lav);
+      padding: .75mm 1.6mm .7mm; border-radius: .8mm; white-space: nowrap; display: inline-block; vertical-align: .25mm; }
+ul, ol { margin: 0 0 3mm; padding-left: 5.2mm; break-inside: avoid; }
+li { margin-bottom: 1.2mm; break-inside: avoid; }
+ul li::marker { color: var(--red); }
+.pb { break-before: page; height: 0; }
+.pg { color: var(--lav); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- headings */
+h2 { font: 600 13pt/1.2 "Titillium Web", sans-serif; letter-spacing: .1em; text-transform: uppercase; color: var(--ink);
+     margin: 7mm 0 2.8mm; display: flex; align-items: center; gap: 3mm; break-after: avoid; break-inside: avoid; }
+h2::before { content: ""; width: 5mm; height: 1mm; background: var(--red); flex: none; }
+h2::after { content: ""; flex: 1; height: .2mm; background: var(--line); }
+p.lead { break-after: avoid; }
+h3 { font: 600 10.5pt/1.25 "Titillium Web", sans-serif; color: var(--ink); margin: 4.5mm 0 1.6mm; break-after: avoid; }
+section.chapter > h2:first-of-type { margin-top: 5mm; }
+
+/* a chapter starts with a band: the track row of the screens, with the chapter's number as the lit track */
+header.band { margin: 9mm 0 5mm; break-inside: avoid; break-after: avoid; background: var(--panel); border-radius: 1.2mm; overflow: hidden; }
+section.chapter:first-of-type header.band, .pb + section.chapter header.band, section.chapter.top header.band { margin-top: 0; }
+header.band .strip { display: flex; height: 1.3mm; }
+header.band .strip i { flex: 1; }
+header.band .in { display: flex; align-items: center; gap: 5mm; padding: 4mm 6mm 4.4mm 5mm; }
+header.band .no { font: 700 22pt/1 "Titillium Web", sans-serif; color: var(--lavdark); background: var(--lav); border-radius: 1mm;
+                  width: 15mm; height: 15mm; display: flex; align-items: center; justify-content: center; flex: none; }
+header.band h1 { font: 600 19pt/1.1 "Titillium Web", sans-serif; letter-spacing: .02em; color: var(--ink); margin: 0 0 1.2mm; }
+header.band p { margin: 0; color: var(--soft); font-size: 10pt; line-height: 1.35; }
+
+/* ---------------------------------------------------------------- steps */
+ol.steps { list-style: none; padding: 0; counter-reset: step; margin: 0 0 3.4mm; }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 8.6mm; margin-bottom: 2mm; min-height: 6mm; }
+ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: -.1mm; width: 5.8mm; height: 5.8mm; border-radius: 50%;
+                        background: var(--lav); color: var(--lavdark); font: 700 9pt/5.8mm "Titillium Web", sans-serif; text-align: center; }
+.twocol { margin-bottom: 2mm; }
+.twocol ol.steps { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8mm; }
+.twocol ol.steps > li { margin-bottom: 1.5mm; }
+
+/* ---------------------------------------------------------------- tables */
+table { width: 100%; border-collapse: collapse; margin: 1mm 0 4.2mm; font-size: 9.6pt; line-height: 1.38; }
+thead { display: table-header-group; }
+th { text-align: left; font: 600 7.6pt/1.2 "Titillium Web", sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet);
+     padding: 1.4mm 2.4mm 1.3mm; background: var(--panel); border-bottom: .3mm solid var(--line2); }
+td { padding: 1.45mm 2.4mm; border-bottom: .2mm solid var(--line); vertical-align: top; }
+td:first-child { color: var(--ink); }
+tr { break-inside: avoid; }
+table.keep { break-inside: avoid; }
+table.long td { padding: 1.2mm 2.4mm; }
+td.tab { font-weight: 600; }
+tr.group td { border-top: .3mm solid var(--line2); }
+
+/* ---------------------------------------------------------------- tip and note */
+.box { display: flex; gap: 3.4mm; align-items: baseline; margin: 2mm 0 4.2mm; padding: 2.4mm 4mm 2.5mm 3.4mm; background: var(--panel); border-radius: 1mm;
+       break-inside: avoid; border-left: 1mm solid var(--lav); }
+.box.note { border-left-color: var(--red); }
+.box .tag { font: 700 7.6pt/1 "Titillium Web", sans-serif; letter-spacing: .16em; color: var(--lav); flex: none; width: 9mm; }
+.box.note .tag { color: #ff6f8b; }
+.box p { margin: 0; }
+
+/* ---------------------------------------------------------------- the two screens */
+figure { margin: 2.6mm 0 4.6mm; break-inside: avoid; }
+figcaption { font-size: 8.8pt; line-height: 1.35; color: var(--soft); margin-top: 1.5mm; }
+figcaption b { font-weight: 600; color: var(--quiet); letter-spacing: .12em; font-size: 7.4pt; margin-right: 2mm; text-transform: uppercase; }
+.screens { display: flex; gap: 2.2mm; background: #000; padding: 2mm; border-radius: 1.6mm; border: .3mm solid var(--line2); }
+.scr { position: relative; flex: 1; line-height: 0; }
+.scr img { width: 100%; display: block; image-rendering: auto; }
+.mk { position: absolute; z-index: 2; width: 3.9mm; height: 3.9mm; margin: -1.95mm 0 0 -1.95mm; border-radius: 50%; background: var(--lav); color: var(--lavdark);
+      font: 700 7.6pt/3.9mm "Titillium Web", sans-serif; text-align: center; box-shadow: 0 0 0 .4mm #000; }
+ol.legend { list-style: none; padding: 0; margin: 2.2mm 0 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 7mm; font-size: 9.6pt; line-height: 1.38; }
+ol.legend li { position: relative; padding-left: 6.6mm; margin-bottom: 1.3mm; break-inside: avoid; }
+ol.legend li i { position: absolute; left: 0; top: .2mm; width: 4.6mm; height: 4.6mm; border-radius: 50%; background: var(--lav); color: var(--lavdark);
+                 font: 700 8pt/4.6mm "Titillium Web", sans-serif; text-align: center; }
+figure.fig svg { width: 100%; height: auto; display: block; }
+figure.fig .frame { background: var(--panel); border-radius: 1.6mm; padding: 3mm; }
+figure.floatr { float: right; width: 68mm; margin: 0 0 3mm 6mm; }
+.tree { background: var(--panel); border-radius: 1.4mm; padding: 3mm 3.4mm; font-size: 8.8pt; line-height: 1.5; }
+.tree .dir { font-weight: 600; color: var(--lav); position: relative; padding-left: 4.4mm; }
+.tree .dir::before { content: ""; position: absolute; left: 0; top: 1.25mm; width: 3mm; height: 2.2mm; background: var(--lav); border-radius: .4mm; }
+.tree .in { margin-left: 1.4mm; padding-left: 3.6mm; border-left: .25mm solid var(--line2); }
+.tree .file { color: var(--text); }
+
+/* ---------------------------------------------------------------- page map */
+.map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.4mm; }
+.map .card { background: var(--panel); border-radius: 1.2mm; padding: 2.6mm 3mm 2.4mm; border-top: 1mm solid var(--c, var(--lav)); break-inside: avoid; }
+.map .card.wide { grid-column: 1 / -1; display: flex; align-items: center; gap: 4mm; }
+.map .to { font: 600 12pt/1.2 "Titillium Web", sans-serif; color: var(--ink); margin: 1.6mm 0 .4mm; }
+.map .wide .to { margin: 0; }
+.map .sub { font-size: 8.8pt; color: var(--soft); line-height: 1.35; }
+.map .sh { margin-top: 1.6mm; padding-top: 1.4mm; border-top: .2mm solid var(--line2); font-size: 8.8pt; color: var(--soft); line-height: 1.35; }
+.map .sh b { color: var(--text); font-weight: 600; }
+.map .pages { display: flex; gap: 1.6mm; flex: 1; }
+.map .pages span { flex: 1; text-align: center; font: 600 8.6pt/1 "Titillium Web", sans-serif; letter-spacing: .08em; padding: 2mm 0; background: var(--panel2); border-radius: .8mm; color: var(--text); }
+.map .pages span i { display: block; font-style: normal; font-weight: 400; letter-spacing: 0; color: var(--quiet); margin-top: 1.2mm; font-size: 8pt; }
+
+/* ---------------------------------------------------------------- cover */
+.cover { page: full; width: 210mm; height: 297mm; position: relative; overflow: hidden; background: #08090c; break-after: page; }
+.cover .strip { position: absolute; left: 0; right: 0; top: 0; height: 3mm; display: flex; }
+.cover .strip i { flex: 1; }
+.cover .kicker { position: absolute; left: 20mm; top: 30mm; font: 600 10pt/1 "Titillium Web", sans-serif; letter-spacing: .34em; color: var(--lav); }
+.cover h1 { position: absolute; left: 19.2mm; top: 38mm; margin: 0; font: 700 46pt/1.02 "Titillium Web", sans-serif; letter-spacing: -.005em; color: #fff; }
+.cover h1 span { color: var(--lav); font-weight: 400; }
+.cover .lead { position: absolute; left: 20mm; top: 84mm; width: 120mm; font-size: 12.5pt; line-height: 1.45; color: var(--soft); }
+.cover .shots { position: absolute; left: 20mm; right: 20mm; top: 116mm; }
+.cover .shots .screens { margin-bottom: 4mm; }
+.cover .kb { position: absolute; left: 0; right: 0; bottom: 0; line-height: 0; }
+.cover .kb svg { width: 100%; height: auto; display: block; }
+.cover .by { position: absolute; left: 20mm; right: 20mm; bottom: 58mm; display: flex; justify-content: space-between; font: 600 8.4pt/1 "Titillium Web", sans-serif;
+             letter-spacing: .22em; color: var(--quiet); }
+
+/* ---------------------------------------------------------------- contents */
+.contents { break-after: page; }
+.toc { margin-top: 2mm; }
+.toc a { display: grid; grid-template-columns: 9mm 50mm 1fr 8mm; gap: 2.5mm; align-items: baseline; padding: 1.1mm 0; border-bottom: .2mm solid var(--line); break-inside: avoid; }
+.toc .n { font: 700 9pt/1 "Titillium Web", sans-serif; color: var(--lavdark); background: var(--lav); border-radius: .7mm; text-align: center; padding: 1mm 0 .9mm; }
+.toc .t { font-weight: 600; color: var(--ink); font-size: 10.6pt; }
+.toc .s { color: var(--soft); font-size: 9.5pt; line-height: 1.25; }
+.toc .p { text-align: right; font-weight: 600; color: var(--lav); }
