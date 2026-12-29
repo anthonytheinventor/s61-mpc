@@ -1,4 +1,4 @@
-// The S61 through Linux's USB device files, /dev/bus/usb. Both MPC generations have these; Gen 2 has no /dev/hidraw.
+// The S61 or S49 through Linux's USB device files, /dev/bus/usb. Both MPC generations have these; Gen 2 has no /dev/hidraw.
 //
 // The controls and the screens each open the device on their own and claim one interface of it: here the HID interface
 // with the buttons, knobs and lights, in display.c the screens. The MPC keeps the MIDI ports.
@@ -11,7 +11,11 @@
 
 #define KEYBOARD_READY POLLOUT               /* what poll() says when a report has arrived */
 
-int usb_open(char *path, size_t n);          /* find the S61: an open fd, or -1. errno is ENODEV if there is none */
+int usb_open(char *path, size_t n);          /* find the keyboard: an open fd, or -1. errno is ENODEV if there is none */
+
+// The S49 and the S61 differ in their number of keys and in their names. This is the one that was found last.
+struct keyboard_model { int product, keys; const char *name, *client; };                       /* client: of its MIDI ports */
+extern const struct keyboard_model *volatile keyboard_model;
 
 int keyboard_open(char *path, size_t n);     /* and claim its controls */
 void keyboard_close(int fd);

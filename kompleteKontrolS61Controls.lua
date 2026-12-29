@@ -2422,7 +2422,7 @@ setup.tabs = {
     },
     { title = "Screens",
         { name = "Idle screen after", key = "idle", choices = { "1 min", "3 min", "10 min", "Never" }, start = 2,
-            hints = { "Shows a large tempo and position when", "nobody has touched the S61 for this long." } },
+            hints = { "Shows a large tempo and position when", "nobody has touched the keyboard for this long." } },
         { name = "In the Track Mixer", key = "mixerPage", choices = { "Mixer page", "Knob page" },
             hints = { "What the screens and knobs show while the", "MPC shows its Track Mixer." } },
         { name = "The MPC, for clips", key = "clipScreen", choices = { "Track Mixer", "Clip Launch" },
@@ -3568,7 +3568,7 @@ function screen.stepPage(direction)
         kompleteKontrolS61Controls.ShowMessage("Q-Links " .. (screen.half == 0 and "1-8" or "9-16"));
     else
         screen.left = now;
-        kompleteKontrolS61Controls.ShowMessage("S61 pages. " .. now .. " is still open on the MPC");
+        kompleteKontrolS61Controls.ShowMessage(now .. " is still open on the MPC");
     end
 end
 
@@ -4883,7 +4883,7 @@ local function startReading()
         stale, wait = true, lookTicks;
         return;
     elseif not effects.connected then
-        none("The S61 is not connected.");
+        none("The keyboard is not connected.");
         return;
     end
     local again = samePlace(found);
@@ -10442,7 +10442,7 @@ function sound.updatePad(page, pages, there)
         setText(slots.hint, "");
         setText(slots.hint + 1, "");
         setText(slots.shape, "wave");
-        setText(slots.option + 2, #pages == 0 and "" or "The MPC shows a page that the S61 does not have");
+        setText(slots.option + 2, #pages == 0 and "" or "This page is only on the MPC's screen");
         for i = 1, fieldCount do
             setText(slots.choice + i - 1, "");
         end
@@ -12317,7 +12317,7 @@ local function updateSound()
         end
     end
     kompleteKontrolS61.knobOrder = sound.orderOf(page);
-    setText(slots.title, page ~= nil and page[1] or sound.kind == nil and "SOUND" or "NOT ON THE S61");
+    setText(slots.title, page ~= nil and page[1] or sound.kind == nil and "SOUND" or "ONLY ON THE MPC");
     setText(slots.popup, step ~= nil and #pages == 0 and "Opening" or sound.text(pages[wanted or shown or 0]) .. (sound.saving and "  Reading..." or ""));
     for i = 0, 7 do
         local tab = sound.kind ~= nil and sound.tabs[sound.kind][i + 1];
@@ -14456,7 +14456,7 @@ addStep = function(sequence)
             added[#added + 1] = sequence;
         end
     elseif count == nil then
-        tell(playing() and "The S61 reads the song when it stops" or "Reading the song...");
+        tell(playing() and "Reads the song when it stops" or "Reading the song...");
     elseif count >= longest then
         tell("The song is full");
     else
@@ -16101,7 +16101,7 @@ function kompleteKontrolS61Controls.OnLoad()
 
     updateLights();
     kompleteKontrolS61Controls.timer.Start(timerMs);
-    show("S61 buttons and encoder connected");
+    show("Buttons and encoder connected");
 
     if kompleteKontrolS61 ~= nil and kompleteKontrolS61.HelperConnected ~= nil then
         kompleteKontrolS61.HelperConnected();

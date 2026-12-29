@@ -4,7 +4,15 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 29, 2026
 
-### The instrument's name
+### The S49 MK2
+
+**Added**
+- The scripts support the Komplete Kontrol S49 MK2, with the same pages, buttons, knobs, and lights. The helper recognizes the model by itself.
+
+**Changed**
+- The MPC lists the keyboard as **Komplete Kontrol S49 / S61 MK2**.
+
+### [The instrument's name](https://github.com/anthonytheinventor/s61-mpc/commit/02508d40)
 
 **Added**
 - On a plugin track, the Track page shows the name of the instrument above its preset. The name appears about a second after you first select the track.

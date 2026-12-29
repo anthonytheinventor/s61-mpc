@@ -1,6 +1,6 @@
 # Controls
 
-Every page, button, knob, and option of the S61 MK2 on the MPC. For the overview and the install steps, see the [README](../README.md).
+Every page, button, knob, and option of the S61 MK2 and S49 MK2 on the MPC. This guide says S61 for both. For the overview and the install steps, see the [README](../README.md).
 
 **Pages:** [Knobs](#knobs) · [Track](#track-page) · [Instruments, keygroups, and kits](#instruments-keygroups-and-kits) · [Plugin and sound settings](#plugin-and-sound-settings) · [Effects](#effects) · [Mixer](#mixer) · [Clips](#clips) · [Arrange](#arrange) · [Sequences](#sequences) · [Song](#song) · [Notes and automation](#notes-and-automation) · [Projects](#projects)
 

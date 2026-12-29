@@ -15,7 +15,6 @@
 
 #define DEVICES "/sys/bus/usb/devices"
 #define VENDOR 0x17CC
-#define PRODUCT 0x1620
 #define READS 32                             /* reads that wait at the same time, so that no report is missed */
 #define READ_SIZE 64                         /* the longest report is 51 bytes */
 #define READ_MAX 1024
@@ -23,6 +22,12 @@
 #define ERRORS_MS 1000                       /* a keyboard whose reads fail for this long counts as gone. */
 #define ERROR_GAP_MS 300                     /* after a pause of this length, count anew */
 #define ERROR_REST_MS 20                     /* after every round of failed reads */
+
+static const struct keyboard_model models[] = {
+    {0x1620, 61, "S61", "KOMPLETE KONTROL S61 MK2"},
+    {0x1610, 49, "S49", "KOMPLETE KONTROL S49 MK2"},
+};
+const struct keyboard_model *volatile keyboard_model = &models[0];
 
 static int interface = -1;                   /* of the controls */
 static unsigned char in, out;                /* its endpoints */
@@ -47,6 +52,13 @@ static int number_of(const char *folder, const char *name, int base) {
     return number;
 }
 
+static const struct keyboard_model *model_of(const char *folder) {
+    if (number_of(folder, "idVendor", 16) != VENDOR) return NULL;
+    int product = number_of(folder, "idProduct", 16);
+    for (size_t i = 0; i < sizeof models / sizeof models[0]; i++) if (models[i].product == product) return &models[i];
+    return NULL;
+}
+
 int usb_open(char *path, size_t n) {
     path[0] = 0;
     DIR *d = opendir(DEVICES);
@@ -54,12 +66,14 @@ int usb_open(char *path, size_t n) {
     struct dirent *e;
     int fd = -1, error = ENODEV;
     while (fd < 0 && (e = readdir(d)) != NULL) {
-        if (number_of(e->d_name, "idVendor", 16) != VENDOR || number_of(e->d_name, "idProduct", 16) != PRODUCT) continue;
+        const struct keyboard_model *model = model_of(e->d_name);
+        if (!model) continue;
         int bus = number_of(e->d_name, "busnum", 10), device = number_of(e->d_name, "devnum", 10);
         if (bus < 0 || device < 0) continue;                             // unplugged at this moment
         snprintf(path, n, "/dev/bus/usb/%03d/%03d", bus, device);
         fd = open(path, O_RDWR | O_CLOEXEC);
         error = errno;
+        if (fd >= 0) keyboard_model = model;
     }
     closedir(d);
     errno = error;

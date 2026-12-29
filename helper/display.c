@@ -69,6 +69,7 @@ static int open_screens(void) {
         return -1;
     }
     unsigned interface = INTERFACE;
+    screens_model(keyboard_model->name);
     if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &interface) == 0) return fd;
     logf_("screens: claim failed: %s", strerror(errno));
     close(fd);

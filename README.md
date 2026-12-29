@@ -1,7 +1,7 @@
 <h1 align="center">S61 MK2 for MPC</h1>
 
 <p align="center">
-Run a standalone Akai MPC from a Native Instruments Komplete Kontrol S61 MK2:<br>
+Run a standalone Akai MPC from a Native Instruments Komplete Kontrol S61 MK2 or S49 MK2:<br>
 both color screens, every knob and button, the 4-D encoder, the touch strip, and the key lights.
 </p>
 
@@ -15,7 +15,7 @@ both color screens, every knob and button, the 4-D encoder, the touch strip, and
 
 ## What it does
 
-The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard.
+The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard. The S49 MK2 has the same controls and screens, so everything here applies to both.
 
 ### Play and record clips
 
@@ -52,7 +52,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
 ## What you need
 
 - An Akai MPC running MPC OS 3.11 or later in standalone mode.
-- A Komplete Kontrol S61 MK2 and a USB cable to the MPC.
+- A Komplete Kontrol S61 MK2 or S49 MK2 and a USB cable to the MPC.
 - A USB drive, an SD card, or a computer on the same network, to copy a folder onto the MPC.
 
 ## Install
@@ -63,7 +63,7 @@ The S61's keys, wheels, and pedals already play MPC tracks over USB. This projec
    - the four files in `helper/out`
 2. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage. If `Devices` doesn't exist yet, create it.
 3. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**.
-4. Connect the S61 by USB.
+4. Connect the keyboard by USB.
 
 **Update:** replace the files, save your project, and restart the MPC app. Keep `options.txt`, which holds your Setup options.
 

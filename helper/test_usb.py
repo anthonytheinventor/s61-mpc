@@ -41,10 +41,12 @@ def configuration(packet):
 
 
 class Keyboard:
-    """A simulated S61. written holds the reports that the helper sent, screens the pictures that are complete, and transfer
+    """A simulated S61 or S49. written holds the reports that the helper sent, screens the pictures that are complete, and transfer
     is the number of the picture transfer that the keyboard has not taken yet."""
 
-    def __init__(self, stall_reads=0, packet=64, screen_delay=0.0):
+    def __init__(self, stall_reads=0, packet=64, screen_delay=0.0, model=61):
+        self.model = model
+        self.device = DEVICE[:10] + bytes([{61: 0x20, 49: 0x10}[model]]) + DEVICE[11:]
         self.configuration = configuration(packet)
         self.written, self.reads, self.queue = [], [], []
         self.screens, self.picture, self.pieces, self.transfer, self.screen_delay = [], b"", 0, 0, screen_delay
@@ -112,9 +114,9 @@ class Keyboard:
             what = value >> 8
             if kind == 0x81 and what == 0x22:
                 return HID_REPORT[:size]
-            strings = {0: b"\x09\x04", 1: "Native Instruments".encode("utf-16le"), 2: "KOMPLETE KONTROL S61 MK2".encode("utf-16le")}
+            strings = {0: b"\x09\x04", 1: "Native Instruments".encode("utf-16le"), 2: f"KOMPLETE KONTROL S{self.model} MK2".encode("utf-16le")}
             text = strings.get(value & 255, "TEST".encode("utf-16le"))
-            return {1: DEVICE, 2: self.configuration, 3: bytes([len(text) + 2, 3]) + text}[what][:size] if what in (1, 2, 3) else None
+            return {1: self.device, 2: self.configuration, 3: bytes([len(text) + 2, 3]) + text}[what][:size] if what in (1, 2, 3) else None
         return bytes(size) if kind & 0x80 else b""
 
     def serve(self):
@@ -203,7 +205,7 @@ def wait_for(test, seconds=8):
 
 def driver(number):
     for d in glob.glob("/sys/bus/usb/devices/*/idProduct"):
-        if open(d).read().strip() == "1620":
+        if open(d).read().strip() in ("1620", "1610"):
             for i in glob.glob(os.path.dirname(d) + f"/*:1.{number}/driver"):
                 return os.path.basename(os.readlink(i))
     return None
@@ -365,6 +367,13 @@ def main(program, folder):
         expect("starts again after it was killed", wait_for(lambda: k.kinds()[-3:] == TAKEN), (k.kinds(), h.log))
         h.tell(sysex(b"\x02"))
         expect("gives the controls back when the script asks", wait_for(lambda: k.written[-1] == GIVE), k.kinds())
+        k.unplug()
+        wait_for(lambda: h.logged("keyboard gone"))
+        k = Keyboard(model=49)
+        h.tell(sysex(b"\x01"), sysex(b"\x04" + bytes([31]) * 128), *MIXER)
+        expect("an S49 in its place is found", wait_for(lambda: h.logged(", S49") and (0x81, 250) in k.kinds()), h.log[-5:])
+        expect("with 49 key lights", wait_for(lambda: k.written[-1][:1] == b"\x81" and k.written[-1][1:] == bytes([31]) * 49 + bytes(200)), k.kinds())
+        expect("and both screens", wait_for(lambda: {s[0] for s in k.screens} == {0, 1}) and all(s[3] for s in k.screens), k.screens)
         expect("and goes on reading the buttons", (h.midi.clear(), k.report([14]), wait_for(lambda: h.midi[-1:] == ["+14"]))[2], h.midi)
     finally:
         h.p.kill()

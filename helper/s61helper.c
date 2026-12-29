@@ -100,7 +100,6 @@
 #define STRIP_LIGHT_COUNT 25
 #define KEY_REPORT_ID 0x81
 #define KEY_REPORT_SIZE 250          /* report id, one byte per key, the rest 0 */
-#define KEY_COUNT 61
 #define NOTE_COUNT 128
 #define LAST_COLOR (17 * 4 + 3)
 #define MODE_REPORT_ID 0xA0
@@ -108,7 +107,6 @@
 #define VIOLET (13 * 4 + 3)          /* brightest */
 #define BLUE_KEY 124                 /* a key light from the script, to 127: BLUE by brightness, VIOLET while held */
 #define NOTES_NAME "S61 Fixed Velocity"
-#define KEYS_CLIENT "KOMPLETE KONTROL S61 MK2"
 
 static snd_seq_t *seq;
 static int port = -1;
@@ -298,11 +296,12 @@ static void forget_keys(void) {
 // Listen to the keyboard's own MIDI port, next to the MPC. Port 0 carries the keys. The port can
 // appear a moment after the HID device, so this is called again until it is there.
 static void listen_to_keys(void) {
+    const char *name = keyboard_model->client;
     snd_seq_client_info_t *client;
     snd_seq_client_info_alloca(&client);
     snd_seq_client_info_set_client(client, -1);
     while (keys_client < 0 && snd_seq_query_next_client(seq, client) >= 0) {
-        if (strncasecmp(snd_seq_client_info_get_name(client), KEYS_CLIENT, strlen(KEYS_CLIENT)) != 0) continue;
+        if (strncasecmp(snd_seq_client_info_get_name(client), name, strlen(name)) != 0) continue;
         int id = snd_seq_client_info_get_client(client);
         if (snd_seq_connect_from(seq, port, id, 0) < 0) continue;
         keys_client = id;
@@ -336,7 +335,7 @@ static unsigned char key_color(int note) {
 // already shows them.
 static void send_key_lights(int fd) {
     unsigned char now[KEY_REPORT_SIZE] = {KEY_REPORT_ID};
-    for (int key = 0; key < KEY_COUNT && first_key + key < NOTE_COUNT; key++)
+    for (int key = 0; key < keyboard_model->keys && first_key + key < NOTE_COUNT; key++)
         now[1 + key] = key_color(first_key + key);
     if (taken_fd < 0 || memcmp(now, key_lights, sizeof now) == 0) return;
     if (write_report(fd, now, sizeof now, "key lights")) memcpy(key_lights, now, sizeof now);
@@ -792,7 +791,7 @@ int main(int argc, char **argv) {
         char path[64];
         int fd = keyboard_open(path, sizeof path);
         if (fd >= 0) {
-            logf_("reading %s", path);
+            logf_("reading %s, %s", path, keyboard_model->name);
             last_error = 0;
             open_fd = fd;
             use_keyboard(fd);

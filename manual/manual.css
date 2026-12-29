@@ -11,7 +11,7 @@
   size: A4;
   margin: 15mm 16mm 22mm 16mm;
   background-color: #0d0f13;
-  @bottom-left   { content: "S61 MK2 FOR MPC   /   USER MANUAL"; font: 600 7pt "Titillium Web", sans-serif; letter-spacing: .16em; color: #a9b0bd;
+  @bottom-left   { content: "S61 AND S49 MK2 FOR MPC   /   USER MANUAL"; font: 600 7pt "Titillium Web", sans-serif; letter-spacing: .16em; color: #a9b0bd;
                    background: linear-gradient(#2c313b, #2c313b) left 4mm / 100% .2mm no-repeat; padding-top: 6mm; vertical-align: top; }
   @bottom-center { content: ""; background: linear-gradient(#2c313b, #2c313b) left 4mm / 100% .2mm no-repeat,
                    linear-gradient(90deg, {{strip}}) center 6.8mm / 32mm 1mm no-repeat; }

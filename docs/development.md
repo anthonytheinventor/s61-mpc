@@ -4,6 +4,8 @@
 
 The S61 talks over USB in several ways. Its MIDI port carries the keys, wheels, and pedals. Its HID interface carries the buttons, knobs, encoder, touch strip, and lights, and a bulk interface carries the screens. MPC controller scripts reach only the MIDI port, so a small helper program bridges that gap.
 
+The S49 MK2 works the same way. `kompleteKontrolS61.ini` lists the port names of both keyboards, and the helper tells them apart by their USB product number: `0x1620` for the S61, `0x1610` for the S49. The table `models` in `helper/usb.c` holds the number of keys and the names.
+
 | Part | Role |
 | --- | --- |
 | `kompleteKontrolS61.ini` / `.lua` | Controller script for the S61's MIDI port. Handles the knob pages and starts the helper on load. |
@@ -44,7 +46,7 @@ helper/build.sh ../gen1-lib -
 
 The script writes the files to `helper/out`.
 
-`helper/test.sh` tests the helper on the computer, with a simulated keyboard. It needs `gcc`, `python3`, and the ALSA headers. Run it as root on Linux to include the USB test, which plugs a simulated S61 into a virtual USB port.
+`helper/test.sh` tests the helper on the computer, with a simulated keyboard. It needs `gcc`, `python3`, and the ALSA headers. Run it as root on Linux to include the USB test, which plugs a simulated S61, and then an S49, into a virtual USB port.
 
 `helper/make_fonts.py` writes `font_data.h` from the Titillium Web fonts.
 

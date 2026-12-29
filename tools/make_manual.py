@@ -45,7 +45,7 @@ MANUAL = os.path.join(PROJECT, "manual")
 IMG = os.path.join(MANUAL, "img")
 OUT_HTML = os.path.join(MANUAL, "S61-MK2-for-MPC-Manual.html")
 OUT_PDF = os.path.join(MANUAL, "S61-MK2-for-MPC-Manual.pdf")
-TITLE = "S61 MK2 for MPC User Manual"
+TITLE = "S61 and S49 MK2 for MPC User Manual"
 AUTHOR = "anthonytheinventor"
 DATE = "December 29, 2026"
 
@@ -266,7 +266,7 @@ def encoder_svg():
     W, H = 178.0, 50.0
     o = []
     for i, (title, sub, color, lines) in enumerate((
-            ("WHITE LIGHTS", "The encoder works the page on the S61.", "#ffffff",
+            ("WHITE LIGHTS", "The encoder works the page on the keyboard.", "#ffffff",
              (("TURN", "Move the white frame, or change the framed field"), ("PUSH", "Open, pick, or confirm"), ("TILT", "Go where a light is bright. A dim light leads nowhere"))),
             ("RED LIGHTS", "The encoder works the MPC.", RED,
              (("TURN", "The MPC's data wheel"), ("PUSH", "The push of the data wheel"), ("TILT", "The MPC's cursor keys"))))):
@@ -610,7 +610,7 @@ class Book:
 
 def cover_html():
     strip = "".join('<i style="background:%s"></i>' % c for c in TRACKS)
-    return ('<div class="cover"><div class="strip">%s</div><div class="kicker">USER MANUAL</div><h1>S61 MK2 <span>for</span> MPC</h1>'
+    return ('<div class="cover"><div class="strip">%s</div><div class="kicker">USER MANUAL</div><h1>S61 <span>and</span> S49 MK2 <span>for</span> MPC</h1>'
             '<div class="lead">Run a standalone MPC from the keyboard: both color screens, every knob and button, the 4-D encoder, the touch strip, and the key lights.</div>'
             '<div class="shots">%s%s</div><div class="by"><span>%s</span><span>%s</span></div><div class="kb">%s</div></div>'
             % (strip, screens_html("clips"), screens_html("mixer"), AUTHOR.upper(), DATE.upper(), cover_keys_svg()))

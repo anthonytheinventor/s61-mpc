@@ -2,9 +2,11 @@
      Syntax: "# id | Title | Summary" starts a chapter. [[Rec]] draws a button. {p:id} prints the page of a chapter
      or heading. @screen, @fig, @cols, @break and "> TIP |" are described at the top of the script. -->
 
-# meet | Meet the keyboard | Two screens, eight knobs, and every button of the S61, at work on a standalone MPC.
+# meet | Meet the keyboard | Two screens, eight knobs, and every button of the S61 and S49, at work on a standalone MPC.
 
-The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard: both color screens, the eight knobs, every button, the 4-D encoder, the touch strip, and the key lights.
+The keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard: both color screens, the eight knobs, every button, the 4-D encoder, the touch strip, and the key lights.
+
+The Komplete Kontrol S61 MK2 and S49 MK2 have the same controls, screens, and pages. The S49 has 49 keys.
 
 @fig keyboard | The S61 MK2 from above. The numbers match the list below.
 
@@ -37,7 +39,7 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 @c 5 120 240 | **Knob columns.** Each column shows the name and the value of the knob below it.
 @c 6 216 185 | **Meter.** The level of the track.
 
-## What you can do from the S61 {#what}
+## What you can do from the keyboard {#what}
 
 {cols: 26 60 14}
 | To | Use | Page |
@@ -52,12 +54,12 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 | Mix | Eight channel strips with live meters, sends, and returns | {p:mixer} |
 | Add effects | Four slots for each track, with presets and racks | {p:effects} |
 
-# install | Install | Copy one folder to the MPC, switch on two preferences, and plug in the S61.
+# install | Install | Copy one folder to the MPC, switch on two preferences, and plug in the keyboard.
 
 ## What you need
 
 - An Akai MPC with MPC OS 3.11 or later, in standalone mode.
-- A Komplete Kontrol S61 MK2 and a USB cable to the MPC.
+- A Komplete Kontrol S61 MK2 or S49 MK2 and a USB cable to the MPC.
 - A USB drive, an SD card, or a computer on the same network, to copy a folder to the MPC.
 
 ## Install the scripts {#steps}
@@ -65,10 +67,10 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 @fig folder | The folder on the MPC after step 2.
 
 1. Download the project: `github.com/anthonytheinventor/s61-mpc`
-2. Create a folder named **Komplete Kontrol S61 MK2**. Put the four script files and the four files from `helper/out` in it, side by side.
+2. Create a folder named **Komplete Kontrol S61 MK2**, for either model. Put the four script files and the four files from `helper/out` in it, side by side.
 3. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage. Create `Devices` if the MPC has none.
 4. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**.
-5. Connect the S61 to the MPC by USB. The screens light up.
+5. Connect the keyboard to the MPC by USB. The screens light up.
 
 {cols: 22 78}
 | To | Do this |
@@ -76,11 +78,11 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 | Update | Replace the files, save your project, and restart the MPC app. Keep `options.txt`: it holds your Setup options. |
 | Uninstall | Delete the folder and restart the MPC app. |
 
-> NOTE | The helper takes over the S61's controls in the keyboard's memory and returns them when it stops. It leaves the keyboard's settings and firmware alone.
+> NOTE | The helper takes over the controls in the keyboard's memory and returns them when it stops. It leaves the keyboard's settings and firmware alone.
 
 # first | A first song in ten minutes | From power-on to a mixed loop: a project, a track, a sound, a clip, and levels.
 
-1. **Open a project.** Switch on the MPC. The S61 lists **Empty project** and your newest projects. Turn the encoder and push it.
+1. **Open a project.** Switch on the MPC. The keyboard lists **Empty project** and your newest projects. Turn the encoder and push it.
 2. **Select a track.** Press one of [[F1]]–[[F8]]. The white button after the last track adds a new one.
 3. **Pick a sound.** Press [[Browser]]. Turn the encoder through the list and push to load.
 4. **Play.** The keys play the current track. On a drum track, the key lights show the colors of the pads.
@@ -111,7 +113,7 @@ A page with a white frame keeps the encoder whatever the MPC shows. Hold [[Shift
 
 ## 2. A finger on the encoder {#finger}
 
-Rest a finger on the encoder. A bar on the right screen names what turn, push, and tilt do on this page. **S61** in the bar means the encoder works the S61's page, and **MPC** means it works the MPC.
+Rest a finger on the encoder. A bar on the right screen names what turn, push, and tilt do on this page. **S61** or **S49** in the bar means the encoder works the keyboard's page, and **MPC** means it works the MPC.
 
 @screen finger | A finger rests on the encoder on the Track page. The bar at the bottom right names its jobs.
 
@@ -139,7 +141,7 @@ Hold only [[Shift]] for half a second. The screens list what each button does wi
 
 ## 5. Setup {#setupidea}
 
-[[Setup]] opens the options of the S61: what buttons and the touch strip do, the speed of the knobs, the lights, and the screens. [[F1]]–[[F7]] pick a tab, the encoder picks an option, and a push changes it. {p:setup} lists every option.
+[[Setup]] opens the options of the keyboard: what buttons and the touch strip do, the speed of the knobs, the lights, and the screens. [[F1]]–[[F7]] pick a tab, the encoder picks an option, and a push changes it. {p:setup} lists every option.
 
 ## The status line {#status}
 
@@ -172,7 +174,7 @@ Hold [[M]] or [[S]] and press an F button to mute or solo that track. This works
 
 ## The Track page {#trackpage}
 
-Press [[Track]]. The MPC shows Main, and the S61 shows the current track with a live meter. Tilt the encoder left or right to move the white frame between the fields at the top.
+Press [[Track]]. The MPC shows Main, and the keyboard shows the current track with a live meter. Tilt the encoder left or right to move the white frame between the fields at the top.
 
 @screen track-drums | The Track page on a drum track. The column of knob 1 names the two buttons that lead to the kit and its pads.
 
@@ -239,7 +241,7 @@ Turn the encoder on the **Type** field. The right screen shows what stays and wh
 
 [[Undo]] right after the change brings everything back.
 
-> NOTE | If the track has clips, save your project before you change its type or load another sound. The MPC can crash on that Undo, so the S61 warns you and waits for a second press.
+> NOTE | If the track has clips, save your project before you change its type or load another sound. The MPC can crash on that Undo, so the keyboard warns you and waits for a second press.
 
 ## Remove a track {#remove}
 
@@ -251,7 +253,7 @@ The last track stays, and so does a track with clips. Remove a track with clips 
 
 ## Pick a sound {#browser}
 
-Press [[Browser]] on any page. The S61 opens the list for the current track: instruments on a plugin track, keygroups on a keygroup track, kits on a drum track. Press [[Browser]] again for the MPC's own Browser.
+Press [[Browser]] on any page. The keyboard opens the list for the current track: instruments on a plugin track, keygroups on a keygroup track, kits on a drum track. Press [[Browser]] again for the MPC's own Browser.
 
 @screen instruments | Instruments for the Keys track. The right screen lists the presets of the framed instrument.
 
@@ -720,13 +722,13 @@ On these pages the encoder selects tracks. Push it to open the list of tracks.
 
 ## Q-Link mode {#qmode}
 
-Some controls on the S61 need the MPC's Q-Links in **Screen** mode:
+Some controls on the keyboard need the MPC's Q-Links in **Screen** mode:
 
 - the loop and length of the arrangement and of sequences
 - the input and Monitor of an audio track
 - the settings of plugins, effects, drum tracks, and keygroup tracks
 
-The S61 switches the mode when you use one of them. The MPC's Q-Links window opens for a moment, and the Q-Links stay in Screen mode afterward. On the Arrange and Sequences pages, the first turn of a knob switches the mode, and the next turn changes the value.
+The keyboard switches the mode when you use one of them. The MPC's Q-Links window opens for a moment, and the Q-Links stay in Screen mode afterward. On the Arrange and Sequences pages, the first turn of a knob switches the mode, and the next turn changes the value.
 
 To pick another mode, press [[Shift]] + [[Plug-in]]. [[F2]] is **Screen**, [[F3]] **Track**, [[F4]] **Project**, and [[F5]] **Pad Scene**.
 
@@ -758,11 +760,11 @@ For a calmer look, set **Lights > Keys show** to **Blue** in Setup. All keys are
 
 [[Fixed Vel]] presses the MPC's Full Level, and all keys play at 127. [[Shift]] + [[Fixed Vel]] is Half Level, and all keys play at 64.
 
-# projects | Projects and the MPC's own pages | Open and save projects, and work the MPC's Browser, Sampler, and windows from the S61.
+# projects | Projects and the MPC's own pages | Open and save projects, and work the MPC's Browser, Sampler, and windows from the keyboard.
 
 ## Open a project at power-on {#open}
 
-When the MPC asks for a project, the S61 lists **Empty project** and your newest projects. Turn the encoder and push it to open one.
+When the MPC asks for a project, the keyboard lists **Empty project** and your newest projects. Turn the encoder and push it to open one.
 
 **Look on the drives** at the end goes through all folders. A tap on the MPC works at any time, too.
 
@@ -785,12 +787,12 @@ Press [[Shift]] + [[Clear]] outside the clip, Arrange, sequence, and song pages.
 [[Shift]] + [[Browser]] saves the project.
 
 - When you open a project, the MPC asks first if you have unsaved work.
-- The S61 refuses a damaged file.
-- For a project from MPC 2, the MPC may ask what to import. The S61 shows that question: turn the encoder to change it, and press [[F4]], **DO IT**.
+- The keyboard refuses a damaged file.
+- For a project from MPC 2, the MPC may ask what to import. The keyboard shows that question: turn the encoder to change it, and press [[F4]], **DO IT**.
 
 ## The MPC's own pages {#mpcpages}
 
-The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper appear on the S61's screens while they are open on the MPC. You see the parts you work with, large enough to read. The encoder is the MPC's data wheel, push, and cursor here.
+The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper appear on the keyboard's screens while they are open on the MPC. You see the parts you work with, large enough to read. The encoder is the MPC's data wheel, push, and cursor here.
 
 {cols: 30 70}
 | Control | Action |
@@ -799,17 +801,17 @@ The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper appear on the S61
 | [[F7]] | **CLOSE**, or **BACK** from a list, number pad, or keyboard |
 | [[F8]] | **TOUCH**: knobs 1 and 2, or a tilt, move a finger over the MPC's screen, and a push touches |
 | Knobs | Q-Links 1–8 of the page, and 9–16 after [[Page]] right |
-| [[Page]] beyond either end | The S61's own pages. Press the button of the MPC's page to return |
+| [[Page]] beyond either end | The keyboard's own pages. Press the button of the MPC's page to return |
 
 In the Sampler, [[F6]] is **REC**: press once to arm and again to start. While it records, [[F5]] stops and [[F6]] adds a slice. After a take, **DISCARD** asks first.
 
 ## Windows {#windows}
 
-When the MPC opens a window, the S61 shows a copy of it under the window's buttons on F1–F8. The encoder works it as on the MPC. If a window is wide, the right screen enlarges the field with the cursor.
+When the MPC opens a window, the keyboard shows a copy of it under the window's buttons on F1–F8. The encoder works it as on the MPC. If a window is wide, the right screen enlarges the field with the cursor.
 
 ## The Quantize window {#quantize}
 
-[[Quantize]] opens the MPC's Timing Correct window, and the S61 draws its own page for it. Tilt left or right to move the frame.
+[[Quantize]] opens the MPC's Timing Correct window, and the keyboard draws its own page for it. Tilt left or right to move the frame.
 
 @screen quantize | Timing Correct at 1/16 with 58% swing.
 
@@ -831,15 +833,15 @@ When the MPC opens a window, the S61 shows a copy of it under the window's butto
 
 ## The idle screen {#idle}
 
-After three minutes without a touch, the screens show a large tempo and position. Any control brings the page back. A button or a knob on the S61 also wakes a dimmed MPC screen.
+After three minutes without a touch, the screens show a large tempo and position. Any control brings the page back. A button or a knob on the keyboard also wakes a dimmed MPC screen.
 
 @screen idle | The idle screen while Night Drive plays.
 
-# setup | Setup: every option | Seven tabs. The first choice in each row is the one the S61 starts with, unless the row names another.
+# setup | Setup: every option | Seven tabs. The first choice in each row is the one the keyboard starts with, unless the row names another.
 
 Press [[Setup]]. [[F1]]–[[F7]] pick a tab, and so does a tilt left or right. Turn the encoder to an option and push to change it.
 
-The top line shortens two names: **SHIFT** and **STRIP**. The S61 keeps your options in `options.txt`, next to the scripts.
+The top line shortens two names: **SHIFT** and **STRIP**. The keyboard keeps your options in `options.txt`, next to the scripts.
 
 @screen setup-track | The Track tab works on the current track.
 
@@ -923,7 +925,7 @@ The button lights follow the MPC. Rec blinks while the MPC overdubs, and Tempo b
 | [[Mixer]] | Track Mixer, with the Mixer page | On the Mixer page: Out 1/2 and back. Elsewhere: Pad Mixer |
 | [[Instance]] | Sequences | Song |
 | [[MIDI]] | MIDI Learn | List Edit |
-| [[Setup]] | Options of the S61 | MPC Menu |
+| [[Setup]] | Options of the keyboard | MPC Menu |
 | [[Fixed Vel]] | Full Level, and all keys play at 127 | Half Level, and all keys play at 64 |
 
 ## The encoder on every page {#encodertable}
@@ -952,13 +954,13 @@ The button lights follow the MPC. Rec blinks while the MPC overdubs, and Tempo b
 {cols: 36 64}
 | What you see | What to do |
 | --- | --- |
-| The S61's screens stay dark | Check **Enable Enhancements** and **Unverified Controller Scripts** in **Preferences > Enhancements**. Check that all eight files sit side by side in the folder, and that the folder sits in `MPC Documents/Devices`. Then restart the MPC app |
+| The keyboard's screens stay dark | Check **Enable Enhancements** and **Unverified Controller Scripts** in **Preferences > Enhancements**. Check that all eight files sit side by side in the folder, and that the folder sits in `MPC Documents/Devices`. Then restart the MPC app |
 | The scripts stopped after an MPC crash | The MPC turns enhancements off when it restarts from a crash. Turn both switches on again |
 | The encoder does nothing on a page | Look at its lights. Red lights mean it works the MPC. Rest a finger on it to read its jobs |
 | Rec ignores the clip slot | Turn on **Use Clip Workflow** in the MPC's Preferences |
 | The key lights show no scale | Set Pad Perform to the **Chromatic** layout, and check **Lights > Keys show** in Setup |
 | The touch strip does nothing on a plugin track | Touch a knob first. The strip is a fader for the knob you touched last |
-| Bars and beats look wrong in an odd time signature | Press [[Shift]] + [[Plug-in]] and [[F4]] for Project mode once. The S61 reads the time signature there |
+| Bars and beats look wrong in an odd time signature | Press [[Shift]] + [[Plug-in]] and [[F4]] for Project mode once. The keyboard reads the time signature there |
 | A knob on Arrange or Sequences skips its first turn | That turn switches the Q-Links to Screen mode. Turn again |
 | No list of projects at power-on | Set **Screens > Projects at start** to **On** in Setup |
 | The meters stand still | The meters need the MPC on Main or on the Volume tab of its Track Mixer |
@@ -968,9 +970,9 @@ For a closer look, the helper writes a log to `/tmp/s61helper.log` on the MPC. A
 
 # credits | Credits and license | Who made this, and under which terms.
 
-**S61 MK2 for MPC** by anthonytheinventor. December 29, 2026.
+**S61 and S49 MK2 for MPC** by anthonytheinventor. December 29, 2026.
 
-S61 MK2 for MPC is an independent project. Akai Professional and Native Instruments neither made nor endorse it, and all product names belong to their owners.
+S61 and S49 MK2 for MPC is an independent project. Akai Professional and Native Instruments neither made nor endorse it, and all product names belong to their owners.
 
 - Source, updates, and the full reference: `github.com/anthonytheinventor/s61-mpc`
 - License: MIT. See `LICENSE` in the repository.

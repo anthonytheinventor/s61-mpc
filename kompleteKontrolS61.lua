@@ -957,7 +957,7 @@ end
 
 function kompleteKontrolS61.OnLoad()
     resetState();
-    show("Komplete Kontrol S61 connected", startHelper());
+    show("Komplete Kontrol connected", startHelper());
     loaded = true;
     askForControls(true);
 end

@@ -241,6 +241,9 @@ void screens_window(int from, int to, uint32_t picture[SCREEN_H][CANVAS_W]);
 struct wave;
 void screens_wave(const struct wave *wave);
 
+// What the pages call the keyboard, "S61" or "S49".
+void screens_model(const char *name);
+
 // Draw everything again the next time.
 void screens_redraw_all(void);
 

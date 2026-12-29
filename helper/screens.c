@@ -74,6 +74,10 @@ enum {
 typedef struct { int x0, y0, x1, y1; } Rect;
 
 static char slots[SLOT_COUNT][SLOT_SIZE];
+static const char *model_name = "S61";
+
+void screens_model(const char *name) { model_name = name; }
+
 static uint32_t canvas[SCREEN_H][CANVAS_W];
 static uint32_t window[SCREEN_H][CANVAS_W];   /* the copy of the MPC's window */
 #define DIRTY_MAX 32
@@ -378,7 +382,7 @@ static void encoder_jobs(void) {
     fill(SCREEN_W, top, SCREEN_W, SCREEN_H - KNOB_Y, FIELD);
     fill(SCREEN_W, top, SCREEN_W, 2, color);
     tile(486, top + 18, 54, 32, color);
-    text(513, top + 40, here ? "S61" : "MPC", F_VALUE_S, here ? BLACK : WHITE, CENTER, 0);
+    text(513, top + 40, here ? model_name : "MPC", F_VALUE_S, here ? BLACK : WHITE, CENTER, 0);
     for (int k = 0; k < 4; k++) {
         const char *job = text_of(S_JOB + k);
         text(moves[k].x, top + 26 - up, moves[k].how, F_LABEL, job[0] ? LABEL : OUTLINE, LEFT, 0);

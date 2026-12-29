@@ -7,6 +7,8 @@
 #define main s61helper_main
 #include "s61helper.c"
 #undef main
+static const struct keyboard_model small = {0x1610, 49, "S49", "KOMPLETE KONTROL S49 MK2"}, large = {0x1620, 61, "S61", "KOMPLETE KONTROL S61 MK2"};
+const struct keyboard_model *volatile keyboard_model = &large;
 int keyboard_open(char *path, size_t n) { (void)path; (void)n; return -1; }       // the real ones are tested by test_usb.py
 void keyboard_close(int fd) { close(fd); }
 void keyboard_release(int fd) { (void)fd; }
@@ -53,6 +55,7 @@ int snd_seq_poll_descriptors(snd_seq_t *h, struct pollfd *p, unsigned n, short e
 
 // The ALSA clients on this pretend MPC. The keyboard's own port appears when keyboard_client is set.
 static int keyboard_client = -1, connects;
+static const char *client_name = "KOMPLETE KONTROL S61 MK2";
 int snd_seq_query_next_client(snd_seq_t *h, snd_seq_client_info_t *info) {
     (void)h;
     if (snd_seq_client_info_get_client(info) >= 0) return -ENOENT;
@@ -60,7 +63,7 @@ int snd_seq_query_next_client(snd_seq_t *h, snd_seq_client_info_t *info) {
     return 0;
 }
 const char *snd_seq_client_info_get_name(snd_seq_client_info_t *info) {
-    return snd_seq_client_info_get_client(info) == 14 ? "Midi Through" : "KOMPLETE KONTROL S61 MK2";
+    return snd_seq_client_info_get_client(info) == 14 ? "Midi Through" : client_name;
 }
 int snd_seq_connect_from(snd_seq_t *h, int p, int client, int other) {
     (void)h; (void)p;
@@ -367,6 +370,21 @@ static int check_keys(void) {
     read_seq(sv[0]);
     bad += expect("a key held before the keys turn blue is violet", GOT_KEYS(sv[1], 36, 55) && nothing_left(sv[1]));
     held[60] = 0;
+
+    held[60] = 0;
+    forget_keys();
+    client_name = "KOMPLETE KONTROL S49 MK2 MIDI 1";
+    listen_to_keys();
+    bad += expect("an S61 does not listen to the port of an S49", keys_client < 0);
+    keyboard_model = &small;
+    listen_to_keys();
+    bad += expect("an S49 does", keys_client == 20);
+    KEYS(71, 7, 72, 9, 73, 11);                          // an octave down, so its keys play 24 to 72
+    read_seq(sv[0]);
+    bad += expect("an S49 has 49 key lights", GOT_KEYS(sv[1], 47, 7, 48, 9) && nothing_left(sv[1]));
+    keyboard_model = &large;
+    client_name = "KOMPLETE KONTROL S61 MK2";
+    connects = 1;
 
     COMMAND("\x02");
     read_seq(sv[0]);
