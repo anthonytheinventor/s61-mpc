@@ -87,6 +87,7 @@ The encoder has two jobs. A white frame on the screens and white lights around t
 
 - [Controls](docs/controls.md): every page, button, knob, and option.
 - [How it works, building, and troubleshooting](docs/development.md)
+- [Changelog](CHANGELOG.md): what changed and when.
 
 ## Build
 

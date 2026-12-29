@@ -1,0 +1,137 @@
+# Changelog
+
+The newest changes come first. Each heading links to its commit.
+
+## December 29, 2026
+
+### [Track pages first](https://github.com/anthonytheinventor/s61-mpc/commit/5fa249f)
+
+**Changed**
+- The knob pages have a new order: Track, Effects, Q-Links 1-8, Q-Links 9-16. The right screen names all four.
+- The encoder selects tracks on the Q-Links pages. Push it to open the list of tracks.
+- The Track page names what **Browser** and **Plug-in** open.
+- **Track** returns to the Track page from the MPC's Main page.
+- A drum kit opens on its sample page. The pages for layers 5-8 appear once one of those layers has a sound.
+- **Plug-in** opens the effects on a track without an instrument.
+- A new plugin or keygroup track opens its list by itself.
+
+**Added**
+- Hold **Quantize** and turn the encoder to set the swing.
+- **F2-F5** pick the mode in the Q-Links window.
+
+**Removed**
+- The Perform page. Its knobs are on other pages.
+
+**Fixed**
+- Sequence tools stay with the sequence they started on when another one starts to play.
+- Picking or queuing a sequence waits until the MPC has finished a tool.
+- The notes page starts a new undo history after a change from elsewhere.
+- A new sequence name appears once the MPC has drawn it.
+
+## December 28, 2026
+
+### [Q-Links in Screen mode](https://github.com/anthonytheinventor/s61-mpc/commit/f194b9c)
+
+**Added**
+- The S61 switches the MPC's Q-Links to Screen mode when a control needs it, such as the loop, the input of an audio track, or a plugin's settings.
+
+**Fixed**
+- The message about a new sequence fits on the screen.
+- A sequence tool stops cleanly when the MPC interrupts it.
+
+### [Samples, names, and the MPC's own pages](https://github.com/anthonytheinventor/s61-mpc/commit/6c990e2)
+
+**Added**
+- Load samples from any drive into drum pads and keygroups. Keygroups have their own SAMPLE page.
+- Insert effects for drum pads, with their presets and settings.
+- Names for tracks, returns, submixes, and outputs.
+- The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper on the S61's screens.
+- A list of projects at power-on.
+- The MPC's import question for projects from MPC 2.
+- Any button or knob on the S61 wakes a dimmed MPC screen.
+
+**Changed**
+- The README has four pictures, and the full reference is in [docs](docs/controls.md).
+
+### [Sequences, songs, and drum pads](https://github.com/anthonytheinventor/s61-mpc/commit/51d7357)
+
+**Added**
+- Sequences (**Instance**): pick, queue, name, copy, and edit sequences.
+- Song (**Shift** + **Instance**): build a song from your sequences.
+- Drum pad pages with waveforms, oscillators, layers, and envelopes, and a list of effects for each Drum FX slot.
+- Duplicate and delete clips, and make a new row from the clips that play.
+- Insert, delete, double, and halve bars on the Arrange page.
+- A list of tracks with the state of each one.
+- Undo says what it took back.
+
+**Changed**
+- **Scene** opens Arrange, and **Shift** + **Scene** opens the clips.
+- **Pattern** opens the notes, and **Shift** + **Pattern** opens the Step Sequencer.
+
+**Fixed**
+- The sound pages stay open when the MPC takes long to save.
+
+## December 27, 2026
+
+### [Arrangement, notes, and plugin settings](https://github.com/anthonytheinventor/s61-mpc/commit/ba5aea3)
+
+**Added**
+- An Arrange page with the loop, punch points, song length, and playhead.
+- A Notes page that edits notes and automation.
+- Every setting of plugins, effects, drum pads, and keygroups, with envelopes and the mod matrix.
+- A copy of the plugin's screen that you control from the S61.
+- The master, outputs, returns, and submixes on the Mixer page, with their insert slots.
+- Lists of drum kits, clip tools, and project tools.
+- Blue key lights.
+
+**Changed**
+- **Fixed Vel** plays the S61's keys at full velocity.
+
+**Fixed**
+- A note keeps its modifiers when you move it.
+
+### [Track types and Quantize](https://github.com/anthonytheinventor/s61-mpc/commit/4bd8ef6)
+
+**Added**
+- Change a track's type or remove a track on the Track page. Undo takes either one back.
+- The encoder sets division, triplet, on/off, swing, and strength in the Quantize window.
+- Names and types for add-on effects in the effects list.
+
+**Changed**
+- On the Track page, tilt the encoder left or right to move between the track, its type, and its preset or keygroup.
+- The **+ Track** button lights up.
+
+### [Instruments and keygroups](https://github.com/anthonytheinventor/s61-mpc/commit/0f0aaa3)
+
+**Added**
+- Push the encoder on the Track page to pick a synth, a DrumSynth, or your own VST instrument, with its presets.
+- Pick keygroups from expansions, MPC Documents, and every drive. The track keeps its volume, pan, sends, monitor setting, color, and effects.
+
+### [One rule for the encoder](https://github.com/anthonytheinventor/s61-mpc/commit/66d184a)
+
+**Added**
+- A white frame and white lights show that the encoder works the S61's screens. Red lights show that it works the MPC.
+- Rest a finger on the encoder to see what turn, push, and tilt do.
+- **Shift** gives the encoder to the MPC on every page.
+
+### [Monitoring, one track, and effects](https://github.com/anthonytheinventor/s61-mpc/commit/05dc24b)
+
+**Added**
+- A Monitor row on the Mixer page.
+- A Track page with the settings and the meter of the current track.
+- An Effects page that loads the track's four effects, switches them on and off, and picks their presets.
+
+## December 26, 2026
+
+### [A deeper mixer](https://github.com/anthonytheinventor/s61-mpc/commit/495837f)
+
+**Added**
+- The knobs move volume, pan, or sends 1-4 on the Mixer page and in Clip Launch. Tilt the encoder up or down to pick the row.
+- The encoder selects tracks on the Mixer page.
+- Returns, outputs, and submixes follow the last tracks.
+- **Shift** and an encoder push stop all clips in Clip Launch.
+
+### [First version](https://github.com/anthonytheinventor/s61-mpc/commit/d289b3a)
+
+- The S61's knobs, buttons, lights, encoder, and touch strip control a standalone MPC.
+- Both of the S61's screens show what the MPC is doing.
