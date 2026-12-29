@@ -209,7 +209,7 @@ def keyboard_svg(numbers=True):
             o.append(btn(6 + c * 12.2, (8, 14.4, 27, 33.4)[r], 11.6, s))
     # 3 and 4: mute, solo, presets, pages
     o.append(btn(44.6, 8, 5.5, "M") + btn(50.7, 8, 5.5, "S"))
-    o.append(btn(44.6, 16, 11.6, "PRESET   ") + tri(54, 18.7, 0, -1) + btn(44.6, 22.2, 11.6, "PRESET   ") + tri(54, 24.9, 0, 1))
+    o.append(btn(44.6, 16, 11.6, "PRESET\u00a0\u00a0\u00a0\u00a0\u00a0") + tri(54, 18.7, 0, -1) + btn(44.6, 22.2, 11.6, "PRESET\u00a0\u00a0\u00a0\u00a0\u00a0") + tri(54, 24.9, 0, 1))
     o.append(T(50.4, 31.9, "PAGE", 1.8, SOFT, "middle", 600, 0.1))
     o.append(btn(44.6, 33.4, 5.5, "") + tri(47.35, 36.1, -1, 0) + btn(50.7, 33.4, 5.5, "") + tri(53.45, 36.1, 1, 0))
     # 5: the mode buttons

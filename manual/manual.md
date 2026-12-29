@@ -4,7 +4,7 @@
 
 # meet | Meet the keyboard | Two screens, eight knobs, and every button of the S61, at work on a standalone MPC.
 
-The S61's keys, wheels, and pedals play MPC tracks over USB as they are. This project adds the rest of the keyboard: both color screens, the eight knobs, every button, the 4-D encoder, the touch strip, and the key lights.
+The S61's keys, wheels, and pedals already play MPC tracks over USB. This project adds the rest of the keyboard: both color screens, the eight knobs, every button, the 4-D encoder, the touch strip, and the key lights.
 
 @fig keyboard | The S61 MK2 from above. The numbers match the list below.
 
@@ -33,7 +33,7 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 @c 1 208 19 | **Tracks.** Eight tracks in their colors. The F button above a name selects that track. A dot marks record arm, and **M** marks mute.
 @c 2 165 68 | **Current track.** Its number, name, type, and sound. The white frame shows where the encoder works.
 @c 3 860 52 | **Knob pages.** [[Page]] steps through these four. The current one is white with a red line under it.
-@c 4 640 86 | **Position and tempo.** A green triangle shows while the MPC plays.
+@c 4 640 86 | **Position and tempo.** A green triangle shows while the MPC plays. Ticks follow **Display Resolution** in the MPC's Preferences.
 @c 5 120 240 | **Knob columns.** Each column shows the name and the value of the knob below it.
 @c 6 216 185 | **Meter.** The level of the track.
 
@@ -581,6 +581,8 @@ Press [[Shift]] + [[Clear]] on the Arrange page.
 
 The tools insert or delete bars, double or halve the length, copy the arrangement to a new sequence, and clear it. The MPC shows its Next Sequence screen meanwhile and comes back at the end.
 
+@break
+
 # notes | Notes and automation | A piano roll on the screens: move, stretch, copy, and delete notes with the knobs.
 
 [[Pattern]] opens the notes of the selected clip, or of the arrangement, together with the MPC's Grid View. Press it again to close both.
@@ -697,7 +699,7 @@ Turn the encoder to pick a slot, and push it to open the list of effects. Tilt l
 
 [[Undo]] brings the old effects back. If slot 1 was empty, the MPC's Undo loses or moves the others: load them again from the list.
 
-> NOTE | The MPC loads all four effects of the track again for each change, so make big changes while the track is quiet. It shows a Progress window for a moment when the page reads or loads effects.
+> NOTE | The MPC loads all four effects of the track again for each change. Make big changes while the track is quiet. It shows a Progress window for a moment when the page reads or loads effects.
 
 ## Effect settings {#fxsettings}
 
@@ -781,7 +783,7 @@ Press [[Shift]] + [[Clear]] outside the clip, Arrange, sequence, and song pages.
 [[Shift]] + [[Browser]] saves the project.
 
 - When you open a project, the MPC asks first if you have unsaved work.
-- The S61 refuses a damaged file, because the MPC can crash on it.
+- The S61 refuses a damaged file.
 - For a project from MPC 2, the MPC may ask what to import. The S61 shows that question: turn the encoder to change it, and press [[F4]], **DO IT**.
 
 ## The MPC's own pages {#mpcpages}
