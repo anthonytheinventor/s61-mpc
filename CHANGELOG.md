@@ -2,15 +2,26 @@
 
 The newest changes come first. Each heading links to its commit.
 
+## December 30, 2026
+
+### Releases in Open MPC's format
+
+**Added**
+- Releases carry a zip for each MPC generation, with an installer for MPCs you reach over SSH.
+
+**Changed**
+- The folder is now called **Komplete-Kontrol-S61-MK2**.
+- The helper needs GLIBC 2.35 instead of 2.38, to fit that format.
+
 ## December 29, 2026
 
-### Ready for a beta
+### [Ready for a beta](https://github.com/anthonytheinventor/s61-mpc/commit/7e70be7e)
 
 **Added**
 - Setup and the helper's log show the version. This one is 0.9.0.
 - The helper starts again by itself after a fault.
 - The README and the manual tell how to copy the folder, how to update, and which projects helped.
-- Releases carry a zip with the folder ready to copy, and a form collects the details of a problem.
+- A form collects the details of a problem.
 
 **Changed**
 - The requirements name MPC OS 3.11.

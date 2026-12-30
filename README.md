@@ -57,8 +57,10 @@ The keys, wheels, and pedals already play MPC tracks over USB. This project adds
 
 ## Install
 
-1. Download the newest zip from [Releases](https://github.com/anthonytheinventor/s61-mpc/releases) and unpack it. The folder **Komplete Kontrol S61 MK2** holds the files for either model.
-2. Copy the folder to `MPC Documents/Devices` on the MPC's internal storage in one of the ways below. If `Devices` doesn't exist yet, create it.
+1. Download the zip for your MPC from [Releases](https://github.com/anthonytheinventor/s61-mpc/releases) and unpack it:
+   - **Gen 1** (One, One+, Live, Live II, X, Key 37, Key 61): `Komplete-Kontrol-S61-MK2-<version>-mpc-armv7.zip`
+   - **Gen 2** (Live III, One G2, Key 37 G2): `Komplete-Kontrol-S61-MK2-<version>-mpc-aarch64.zip`
+2. Inside is the folder **Komplete-Kontrol-S61-MK2**, for either keyboard. Copy it to `MPC Documents/Devices` on the MPC's internal storage in one of the ways below. If `Devices` doesn't exist yet, create it.
 3. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**. If both are on already, turn **Unverified Controller Scripts** off and on again, so the MPC finds the new folder.
 4. Connect the keyboard by USB.
 
@@ -74,6 +76,13 @@ The MPC shows **Komplete Kontrol connected** with **helper started**, and both s
 2. On a computer on the same network, open `\\<mpc-address>` in Windows File Explorer, or `smb://<mpc-address>` from **Go > Connect to Server** in the macOS Finder. Sign in as `mpc` with that password.
 3. Open the share for the internal storage and copy the folder into `MPC Documents/Devices`.
 
+**With the installer:** if you reach your MPC over SSH as root, the installer finds the `Devices` folder, checks the files, and restarts the MPC app for you. Save your project, then run these from the folder that holds the unpacked files:
+
+```sh
+scp -r Komplete-Kontrol-S61-MK2-<version> root@<mpc-address>:/tmp/
+ssh -t root@<mpc-address> sh /tmp/Komplete-Kontrol-S61-MK2-<version>/install.sh
+```
+
 ### Update
 
 1. Save your project.
@@ -81,11 +90,15 @@ The MPC shows **Komplete Kontrol connected** with **helper started**, and both s
 3. Copy the files from the new zip into the folder.
 4. Switch the MPC off and on.
 
+If you used the installer, run the new version's `install.sh` instead. It keeps both files.
+
+The MPC loads only one copy of each script. If you have an older copy in a folder with another name, move `options.txt` and `samples.txt` to the new folder and delete the old one.
+
 Press **Setup** to see the version at the top right.
 
 ### Uninstall
 
-Delete the folder, then switch the MPC off and on.
+Delete the folder, then switch the MPC off and on. If you used the installer, you can run `uninstall.sh` in the folder over SSH instead.
 
 ## First steps
 

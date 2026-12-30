@@ -50,6 +50,12 @@ The script writes the files to `helper/out`.
 
 `helper/make_fonts.py` writes `font_data.h` from the Titillium Web fonts.
 
+`tools/make_release.py` packs a zip for each MPC generation from the last commit, in [Open MPC's format for controller scripts with a helper](https://github.com/open-mpc/mpc-vst-plugins/blob/main/docs/ADDINS.md). It needs a checkout of that project:
+
+```sh
+python tools/make_release.py dist --packager ../mpc-vst-plugins
+```
+
 ## Troubleshooting
 
 **Script errors.** Watch the MPC's log over SSH while you reload the scripts:

@@ -421,9 +421,9 @@ def keylights_svg():
 
 def folder_html():
     files = ["kompleteKontrolS61.ini", "kompleteKontrolS61.lua", "kompleteKontrolS61Controls.ini", "kompleteKontrolS61Controls.lua",
-             "libs61launch.so", "libs61launch64.so", "s61helper", "s61helper64"]
+             "LICENSE", "OFL-TitilliumWeb.txt", "libs61launch.so", "s61helper"]
     return ('<div class="tree"><div class="dir">MPC Documents</div><div class="in"><div class="dir">Devices</div><div class="in">'
-            '<div class="dir">Komplete Kontrol S61 MK2</div><div class="in">%s</div></div></div></div>' % "".join('<div class="file">%s</div>' % f for f in files))
+            '<div class="dir">Komplete-Kontrol-S61-MK2</div><div class="in">%s</div></div></div></div>' % "".join('<div class="file">%s</div>' % f for f in files))
 
 
 def pagemap_html(book):

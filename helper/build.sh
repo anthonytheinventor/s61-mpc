@@ -18,7 +18,7 @@ mkdir -p "$OUT"
 build() {
     local cc=$1 libdir=$2 suffix=$3
     shift 3
-    local cflags="-O2 -Wall -Wextra $* -isystem $INC"
+    local cflags="-O2 -Wall -Wextra $* -isystem $INC -D_GNU_SOURCE= -include $HERE/older_glibc.h"
     libdir=$(cd "$libdir" && pwd)
     $cc-gcc $cflags -o "$OUT/s61helper$suffix" "$HERE/s61helper.c" "$HERE/usb.c" "$HERE/display.c" "$HERE/screens.c" "$HERE/levels.c" "$HERE/meters.c" "$HERE/window.c" "$HERE/wave.c" "$HERE/sequences.c" "$HERE/effects.c" "$HERE/instruments.c" "$HERE/notes.c" "$HERE/library.c" -pthread \
         "$libdir/libasound.so.2" -Wl,-rpath-link,"$libdir" -Wl,--allow-shlib-undefined -lm -ldl

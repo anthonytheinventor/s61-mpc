@@ -64,10 +64,10 @@ Both screens form one page. The top line belongs to F1–F8, and the bottom line
 
 ## Install the scripts {#steps}
 
-@fig folder | The folder on the MPC after step 3.
+@fig folder | The folder on a Gen 1 MPC after step 3. On Gen 2, the last two names end in 64.
 
-1. Download the newest zip: `github.com/anthonytheinventor/s61-mpc/releases`
-2. Unpack it. The folder **Komplete Kontrol S61 MK2** holds the eight files, for either model.
+1. Download the zip for your MPC: `github.com/anthonytheinventor/s61-mpc/releases`. Its name ends in **armv7** for Gen 1 (One, One+, Live, Live II, X, Key 37, Key 61) and in **aarch64** for Gen 2 (Live III, One G2, Key 37 G2).
+2. Unpack it. The folder **Komplete-Kontrol-S61-MK2** holds the eight files, for either keyboard.
 3. Copy the folder to a USB drive or SD card and plug it into the MPC. In the MPC's Browser, copy it to `MPC Documents/Devices` on the **User** drive. Create `Devices` if the MPC has none.
 4. On the MPC, open **Preferences > Enhancements**. Turn on **Enable Enhancements**, then **Unverified Controller Scripts**.
 5. Connect the keyboard to the MPC by USB. The MPC shows **Komplete Kontrol connected**, and the screens light up.
