@@ -12,7 +12,7 @@ The newest changes come first. Each heading links to its commit.
 
 **Changed**
 - **Key Mode** and **Keys show** work without the Chromatic layout. Chromatic adds the scale.
-- **Keys show > Blue** follows the track too: your notes are violet, and the notes the track plays are green.
+- **Keys show > Blue** follows the track too: your notes are violet, and the notes the track plays are green. Drum pads keep their colors.
 
 ### [Releases in Open MPC's format](https://github.com/anthonytheinventor/s61-mpc/commit/2c1e0c7)
 

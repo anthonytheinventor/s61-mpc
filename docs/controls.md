@@ -476,7 +476,7 @@ The keys show the notes that the current track plays, from the arrangement or fr
 
 The keyboard reads the notes of a track about a second after you select it, and again after you change them. The MPC shows a Progress window for a moment while it does. Notes you record light up after you stop recording.
 
-For a calmer look, press **Setup** and set **Lights > Keys show** to **Blue**. All keys are dim blue, the notes you play are violet, and the notes the track plays are green. This works on every track, and in every Pad Perform layout.
+For a calmer look, press **Setup** and set **Lights > Keys show** to **Blue**. All keys are dim blue, the notes you play are violet, and the notes the track plays are green. On a drum track, the keys that have a pad keep its color.
 
 ## Status line
 

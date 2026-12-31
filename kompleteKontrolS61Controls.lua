@@ -952,18 +952,22 @@ local function isYours(note, sounds)
     return true;
 end
 
--- All keys are blue. The notes of the track are green, and yours violet.
+-- All keys are blue. The notes of the track are green, and yours violet. The keys of drum pads keep the pads' colors.
 local function blueLights(sounding)
     local shown, lights = currentKeys(), {};
     local isDrum = mpc.tracks.currentTrack.Type.value == "Drum";
+    local colors = isDrum and drumLights[mpc.tracks.currentTrack.Index.value] or {};
+    local padLights = drumKeys(colors);
     for note = 0, noteCount - 1 do
         local padSounds = not isDrum and shown ~= nil and shown[note + 1] == colorLight(green, true);
         local mine = isYours(note, padSounds);
         local played = sounding ~= nil and sounding[note] or padSounds and not mine;
-        lights[note + 1] = played and playedKey or blueKeys + options.keyLevel - 1;
+        local color = colors[note + 1];
+        lights[note + 1] = color and (played and colorLight(color, true) or padLights[note + 1]) or
+            played and playedKey or blueKeys + options.keyLevel - 1;
     end
     for note in pairs(padHits()) do
-        lights[note + 1] = violetKey;
+        lights[note + 1] = colors[note + 1] and colorLight(colors[note + 1], true) or violetKey;
     end
     return string.char(table.unpack(lights));
 end
