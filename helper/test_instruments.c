@@ -7,8 +7,12 @@ static DIR *open_folder(const char *path) {
     if (slow_drive && strstr(path, "/Slow/")) usleep(20000);
     return opendir(path);
 }
+static int asked;                            // how often it asked what something is
+static int ask_what(const char *path) { asked++; return is_folder(path); }
 #define opendir open_folder
+#define is_folder ask_what
 #include "instruments.c"
+#undef is_folder
 #undef opendir
 #include "notes.c"
 #include <fcntl.h>
@@ -610,13 +614,15 @@ int main(void) {
     put_file("root/sdcard/Projects/Album/My Other Song.xpj", "x", 0);
     put_file("root/sdcard/Expansions/A Pack/Demos/Pack Demo.xpj", "x", 0);
     slow_drive = 1;
+    asked = 0;
     long long began = now_ms();
     listed = send('J', 0) == PROJECTS_THERE;
     long long took = now_ms() - began;
     slow_drive = 0;
+    bad += expect("it does not ask what each folder is", asked == 0);
     all = projects_text();
     demos = strstr(all, "demos = {");
-    bad += expect("a slow card shows your own projects and the demos in time", listed && took < PROJECT_MS + 1000 && strstr(all, "\"My Song\"") &&
+    bad += expect("a slow card shows your own projects and the demos in time", listed && took < USUAL_MS + 1000 && strstr(all, "\"My Song\"") &&
                   strstr(all, "\"My Other Song\"") && demos && strstr(demos, "\"Pack Demo\""));
     free(all);
     if (system("rm -r root/sdcard/Many* root/sdcard/Projects root/sdcard/Expansions/A\\ Pack root/sdcard/Expansions/Many*") != 0) return 1;

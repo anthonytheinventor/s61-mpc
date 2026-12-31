@@ -133,6 +133,8 @@ static void find_drives(void) {
 #define PROJECTS 20
 #define STARTERS 200
 #define PROJECT_MS 4000                      /* then tell what was found so far */
+#define USUAL_MS 8000                        /* where projects usually are, it can take longer. The script waits 10 s */
+#define FAR_MS 3000                          /* after this it goes nowhere else */
 static struct {
     struct { char *path; time_t at; int drive, bought; } project[PROJECTS + 1];              /* newest first */
     int count;
@@ -204,7 +206,8 @@ static void look_for_projects(const char *folder, int drive, int row) {
         if (e->d_name[0] == '.' || e->d_type == DT_LNK || ends_with(e->d_name, "Data]") || ends_with(e->d_name, "[AutoSave]")) continue;
         if ((size_t)snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= sizeof path) continue;
         if (!ends_with(path, ".xpj")) {
-            if (e->d_type != DT_REG && is_folder(path)) wait_in_row(is_usual(e->d_name) ? row : row + 1, drive, path);
+            // The listing says what is a folder. Asking for each one is slow: on exFAT the system then reads all that is in it.
+            if (e->d_type == DT_DIR || (e->d_type == DT_UNKNOWN && is_folder(path))) wait_in_row(is_usual(e->d_name) ? row : row + 1, drive, path);
             continue;
         }
         if (stat(path, &s) != 0 || !S_ISREG(s.st_mode)) continue;
@@ -232,13 +235,20 @@ static void look_for_projects(const char *folder, int drive, int row) {
 }
 
 static void look_on_all_drives(void) {
+    long long began = now_ms();
+    int looked_in = 0, left = 0;
     for (int i = 0; i < drives.count; i++) wait_in_row(0, i, drives.entry[i].path);
     for (int row = 0; row <= DEPTH; row++)
         for (Waiting *w; (w = waiting[row].first) != NULL; free(w)) {
             waiting[row].first = w->next;
             if (!w->next) waiting[row].last = NULL;
-            if (now_ms() < newest.until) look_for_projects(w->path, w->drive, row);
+            newest.until = began + (row < 2 ? USUAL_MS : FAR_MS);
+            if (now_ms() < newest.until) {
+                look_for_projects(w->path, w->drive, row);
+                looked_in++;
+            } else left++;
         }
+    logf_("projects: looked in %d folders, %d left, %lld ms", looked_in, left, now_ms() - began);
 }
 
 // A text for Lua: every byte as a number.
@@ -336,7 +346,6 @@ static int tell_projects(void) {
     for (int i = 0; i < newest.count; i++) free(newest.project[i].path);
     newest.count = 0;
     for (int kind = 0; kind < 2; kind++) while (newest.starters[kind] > 0) free(newest.starter[kind][--newest.starters[kind]].path);
-    newest.until = now_ms() + PROJECT_MS;
     while (walked.count > 0) free(walked.path[walked.count--]);
     find_drives();
     look_on_all_drives();
