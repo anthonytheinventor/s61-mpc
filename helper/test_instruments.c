@@ -301,6 +301,22 @@ int main(void) {
     lua = notes_command(0) == NOTES_READ ? read_file(NOTES_FILE) : NULL;
     bad += expect("the arrangement's sequences", lua && strstr(lua, "{key=0,") && strstr(lua, "{key=1,") && strstr(lua, "{key=2,") && strstr(lua, "0,60,0.5,240,90,2,0,\n"));
     free(lua);
+    // What plays: of all clips, without muted notes, which count as events.
+    {
+        const char *data = member(strchr(track, '{'), "data");
+        notes_play(data);
+        lua = read_file(PLAY_FILE);
+        bad += expect("what plays", lua && !strncmp(lua, "return {drum=true,clips={\n{row=0,sequence=0,from=0,to=7680,loopFrom=0,loopTo=3840,notes={},count=0},\n", 96) &&
+            strstr(lua, "{row=0,sequence=2,from=0,to=7680,loopFrom=0,loopTo=3840,notes={0,60,240,},count=1},\n") &&
+            strstr(lua, "{row=70,from=0,to=7680,loopFrom=0,loopTo=3840,notes={960,61,240,},count=3},\n}}\n"));
+        free(lua);
+        notes_play("{\"program\": {\"type\": 3}, \"sharedClipMap\": [{\"key\": 1, \"value\": {\"eventList\": {\"events\": [{\"time\": 5, \"muted\": true, \"note\": {\"note\": 60, \"length\": 9}}]}}}]}");
+        lua = read_file(PLAY_FILE);
+        bad += expect("a muted note does not", lua && !strcmp(lua, "return {drum=false,clips={\n{row=1,from=0,to=0,loopFrom=0,loopTo=0,notes={},count=1},\n}}\n"));
+        free(lua);
+        notes_play(NULL);
+        bad += expect("nothing plays without a file", access(PLAY_FILE, F_OK) != 0);
+    }
     // Modifiers: two at once, pan without level, one without a name, a muted note.
     static const struct { const char *event, *want; } kinds[] = {
         {"\"muted\": false, \"note\": {\"note\": 60, \"velocity\": 1, \"length\": 9, \"modifierValue2\": 0.25, \"modifierActiveState2\": true, \"modifierValue14\": 1e-05, \"modifierActiveState14\": true, \"EnumCerealisationWrapper(selectedModifierType)\": \"Cutoff\"}", "0,60,1,9,100,1,\"14=1e-05;2=0.25;\",\n"},

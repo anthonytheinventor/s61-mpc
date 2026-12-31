@@ -22,11 +22,12 @@
 
 // The MPC copies the track's samples into a folder next to the file. A file with the folder's name prevents
 // that: on the MPC /tmp is memory.
-#define NO_SAMPLES TRACK_FILE "_[TrackData]"
-
 void notes_start(void) {
-    FILE *f = fopen(NO_SAMPLES, "w");
-    if (f) fclose(f);
+    static const char *const folders[] = {TRACK_FILE "_[TrackData]", EFFECTS_FOLDER "/track.xty_[TrackData]"};
+    for (int i = 0; i < 2; i++) {
+        FILE *f = fopen(folders[i], "w");
+        if (f) fclose(f);
+    }
 }
 
 // The first and the next item of a JSON list.
@@ -149,6 +150,48 @@ static void put_clip(Text *t, long long key, const char *clip) {
     put(t, "},others=");
     put_number(t, others);
     put(t, "},\n");
+}
+
+static void put_played(Text *t, const char *map, int arrangement) {
+    static const char *const places[][2] = {{"from", "startPulses"}, {"to", "endPulses"}, {"loopFrom", "loopStartPulses"}, {"loopTo", "loopEndPulses"}};
+    for (const char *p = item(map); p; p = next_item(p)) {
+        const char *clip = member(p, "value");
+        int count = 0;
+        put(t, arrangement ? "{row=0,sequence=" : "{row=");
+        put_member(t, p, "key", -1);
+        for (int i = 0; i < 4; i++) {
+            put(t, places[i][0]);
+            put(t, "=");
+            put_member(t, clip, places[i][1], 0);
+        }
+        put(t, "notes={");
+        for (const char *e = item(member(member(clip, "eventList"), "events")); e; e = next_item(e)) {
+            const char *note = member(e, "note");
+            count++;
+            if (!note || true_at(member(e, "muted"))) continue;
+            put_member(t, e, "time", 0);
+            put_member(t, note, "note", 0);
+            put_member(t, note, "length", 1);
+        }
+        put(t, "},count=");
+        put_number(t, count);
+        put(t, "},\n");
+    }
+}
+
+void notes_play(const char *track) {
+    unlink(PLAY_FILE);
+    if (!track) return;
+    Text t = {0};
+    put(&t, number_at(member(member(track, "program"), "type"), -1) == 0 ? "return {drum=true,clips={\n" : "return {drum=false,clips={\n");
+    put_played(&t, member(track, "arrangementClipMap"), 1);
+    put_played(&t, member(track, "sharedClipMap"), 0);
+    put(&t, "}}\n");
+    FILE *f = t.failed ? NULL : fopen(PLAY_FILE ".new", "w");
+    int good = f && fwrite(t.data, 1, t.size, f) == t.size;
+    if (f && fclose(f) != 0) good = 0;
+    if (!good || rename(PLAY_FILE ".new", PLAY_FILE) != 0) logf_("notes: cannot write what plays");
+    free(t.data);
 }
 
 int notes_command(int row) {

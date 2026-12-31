@@ -467,7 +467,14 @@ Its lights show what it does. With no finger on it, they show the position while
 
 ## Key lights
 
-The keys show the scale from Pad Perform with its root in red, and the notes that sound in green. Set Pad Perform to the **Chromatic** layout. On a drum track they show the colors of the pads. **Key Mode** switches the key lights on and off.
+The keys show the notes that the current track plays, from the arrangement or from a clip:
+
+- **On a drum track** the keys have the colors of the pads, and each hit flashes white.
+- **On other tracks** the notes light up green. Set Pad Perform to the **Chromatic** layout to see its scale as well, with the root in red.
+
+**Key Mode** switches the key lights on and off.
+
+The keyboard reads the notes of a track about a second after you select it, and again after you change them. The MPC shows a Progress window for a moment while it does. Notes you record light up after you stop recording.
 
 For a calmer look, press **Setup** and set **Lights > Keys show** to **Blue**: all keys are blue, and a key turns violet while you hold it. This works on every track and in every Pad Perform layout.
 

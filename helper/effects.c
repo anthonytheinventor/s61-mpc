@@ -702,6 +702,7 @@ static int tell_pages(int which) {
     } else {
         char *data;
         const char *p = read_track(&data);
+        notes_play(p ? member(p, "data") : NULL);
         if (p) {
             const char *plugin = member(member(member(member(p, "data"), "program"), "plugin"), "plugin");
             string_at(member(member(plugin, "description"), "name"), name, sizeof name);

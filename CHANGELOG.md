@@ -4,7 +4,15 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 30, 2026
 
-### Releases in Open MPC's format
+### Key lights play along
+
+**Added**
+- The keys show the notes that the current track plays, from the arrangement and from clips. This works in every Pad Perform layout, and drum tracks flash white.
+
+**Changed**
+- **Key Mode** and **Keys show** work without the Chromatic layout. Chromatic adds the scale.
+
+### [Releases in Open MPC's format](https://github.com/anthonytheinventor/s61-mpc/commit/2c1e0c7)
 
 **Added**
 - Releases carry a zip for each MPC generation, with an installer for MPCs you reach over SSH.

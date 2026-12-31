@@ -24,7 +24,7 @@ The Komplete Kontrol S61 MK2 and S49 MK2 have the same controls, screens, and pa
 11. **Fixed Vel and Octave.** Full Level, and the keyboard's octave.
 12. **Pitch and mod wheels.** They play the MPC directly.
 13. **Touch strip.** Drum rolls, a fader, or the song position.
-14. **Keys and key lights.** The scale, the notes that sound, and drum pads.
+14. **Keys and key lights.** The notes that play, the scale, and drum pads.
 @endcols
 
 ## Read the screens {#screens}
@@ -737,7 +737,7 @@ To pick another mode, press [[Shift]] + [[Plug-in]]. [[F2]] is **Screen**, [[F3]
 
 > NOTE | Bars and beats follow the time signature while the Q-Links are in Project mode. In the other modes the last time signature stays, starting from 4/4.
 
-# play | Touch strip and key lights | Rolls, a fader, the song position, and a keyboard that shows the scale.
+# play | Touch strip and key lights | Rolls, a fader, the song position, and keys that play along.
 
 ## Touch strip {#strip}
 
@@ -753,9 +753,14 @@ The lights of the strip show what it does. With no finger on it, they show the p
 
 @fig keylights | The key lights on a plugin track, in a C minor scale.
 
-The lights follow the scale of the MPC's Pad Perform. Set Pad Perform to the **Chromatic** layout.
+The keys show the notes that the current track plays, from the arrangement or from a clip.
 
-On a drum track, the keys show the colors of the pads. [[Key Mode]] switches the key lights on and off.
+- **On a drum track** the keys have the colors of the pads, and each hit flashes white.
+- **On other tracks** the notes light up green. Set the MPC's Pad Perform to the **Chromatic** layout to see its scale as well.
+
+[[Key Mode]] switches the key lights on and off.
+
+The keyboard reads the notes of a track about a second after you select it, and again after you change them. The MPC shows a Progress window for a moment. Notes you record light up after you stop recording.
 
 For a calmer look, set **Lights > Keys show** to **Blue** in Setup. All keys are blue, and a key turns violet while you hold it. This works on every track and in every Pad Perform layout.
 

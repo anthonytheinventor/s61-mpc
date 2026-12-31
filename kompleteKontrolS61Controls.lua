@@ -848,7 +848,15 @@ local function drumKeys(colors)
     for i, color in ipairs(colors) do
         lights[i] = color and keyLight(color) or keyOff;
     end
-    return string.char(table.unpack(lights));
+    return lights;
+end
+
+local function darkKeys()
+    local lights = {};
+    for i = 1, noteCount do
+        lights[i] = keyOff;
+    end
+    return lights;
 end
 
 local function scaleKeys(track, layout, showSounding)
@@ -858,7 +866,8 @@ local function scaleKeys(track, layout, showSounding)
         local color = options.keys == setup.keysScale and layout[(note - firstNote) % 12] or nil;
         lights[note + 1] = color == padRoot and keyLight(red) or color == padScale and keyLight(yellow) or keyOff;
     end
-    if showSounding then
+    -- Until a key has told the octave of the pads, the notes that the track has are the better answer.
+    if showSounding and (firstNotes[track] ~= nil or keyLights.sounding() == nil) then
         for pad = 0, padCount - 1 do
             local note = firstNote + padSemitones(pad, layout.byBank);
             if pads[pad] == padSounding and note >= 0 and note < noteCount then
@@ -866,10 +875,10 @@ local function scaleKeys(track, layout, showSounding)
             end
         end
     end
-    return string.char(table.unpack(lights));
+    return lights;
 end
 
--- The key lights for the current track, one byte per note, or nil if its pads do not tell the notes.
+-- The key lights for the current track as its pads tell them, one for each note, or nil if they do not tell the notes.
 local function currentKeys()
     local track = mpc.tracks.currentTrack.Index.value;
     local drum = mpc.tracks.currentTrack.Type.value == "Drum";
@@ -904,7 +913,15 @@ local function keysToShow()
     elseif options.keys == setup.keysBlue then
         return string.rep(string.char(blueKeys + options.keyLevel - 1), noteCount);
     end
-    return currentKeys() or noKeys;
+    local lights, sounding = currentKeys(), keyLights.sounding();
+    if sounding ~= nil and next(sounding) ~= nil then
+        lights = lights or darkKeys();
+        local light = colorLight(mpc.tracks.currentTrack.Type.value == "Drum" and white or green, true);
+        for note in pairs(sounding) do
+            lights[note + 1] = light;
+        end
+    end
+    return lights ~= nil and string.char(table.unpack(lights)) or noKeys;
 end
 
 -- Send the key lights when they change, and now and then in between. Returns true if it did.
@@ -928,8 +945,8 @@ function keyLights.toggle()
     end
     if options.keys == setup.keysOff then
         show("Key lights off");
-    elseif options.keys ~= setup.keysBlue and currentKeys() == nil then
-        show("Key lights on", "Pad Perform needs Chromatic");
+    elseif options.keys == setup.keysScale and currentKeys() == nil then
+        show("Key lights on", "Scale: Pad Perform Chromatic");
     else
         show("Key lights on");
     end
@@ -947,7 +964,15 @@ function keyLights.reset()
     pressedKey = nil;
     likelyFirstNote = nil;
     drumLights = {};
+    keyLights.forgetPlaying();
     keyLights.sendAgain();
+end
+
+-- A note of the track starts on its own, so its pad lights up now: that tells the octave of the pads as a key does.
+function keyLights.noteStarts(note)
+    if pressedKey == nil and firstNotes[mpc.tracks.currentTrack.Index.value] == nil then
+        keyLights.keyPressed(note);
+    end
 end
 
 end)();
@@ -2296,7 +2321,7 @@ setup.note, setup.light = 35, 40;
 -- Numbers of choices that the rest of the script asks for.
 setup.shiftMonitor = 2;
 setup.stripRoll, setup.stripFader = 1, 2;
-setup.keysScale, setup.keysOff, setup.keysBlue = 1, 3, 4;
+setup.keysScale, setup.keysNotes, setup.keysOff, setup.keysBlue = 1, 2, 3, 4;
 setup.mixerFollows = 1;
 setup.recOverdubs = 2;
 
@@ -4272,11 +4297,13 @@ function instruments.followNames()
     end
 end
 
--- No script function tells which instrument a plugin track has, but a file with the track does. So the MPC saves one and the
--- helper looks it up. The MPC shows a window meanwhile, so this waits until nothing has been touched for a moment, and
--- each track is read once.
+-- No script function tells which instrument a plugin track has or which notes a track plays, but a file with the track does.
+-- So the MPC saves one and the helper looks them up. The MPC shows a window meanwhile, so this waits until nothing has been
+-- touched for a moment, and each track is read once, and again when something has changed.
 instruments.known = {};                                  -- name of a track -> { name = of its instrument, or "",
-                                                         -- sure = whether it still has it, for all we know, misses }
+                                                         -- sure = whether it still has it, for all we know, misses,
+                                                         -- kind = of the track, notes = see keyLights.learn, heard =
+                                                         -- whether these are still its notes, for all we know }
 instruments.reading = nil;                               -- the track the helper is asked about, and ticks to wait for it
 instruments.settles = 20;                                -- ticks on a track before it is read, or after a loaded one
 instruments.calm = 0;                                    -- ticks after a read: the MPC can still show its window for it
@@ -4293,7 +4320,9 @@ end
 
 -- track: its name. We know what it has.
 function instruments.learn(track, itsName)
-    instruments.known[track] = { name = itsName or "", sure = true, misses = 0, settling = instruments.settles };
+    local known = instruments.known[track] or { heard = false };
+    instruments.known[track] = known;                    -- its notes stay as they are
+    known.name, known.sure, known.misses, known.settling, known.kind = itsName or "", true, 0, instruments.settles, "Plugin";
 end
 
 -- The current track's presets are other ones now, so it has another instrument.
@@ -4307,7 +4336,7 @@ end
 -- The MPC loaded something or took something back: it can be an instrument.
 function instruments.doubt()
     for _, known in pairs(instruments.known) do
-        known.sure, known.misses = false, 0;
+        known.sure, known.heard, known.misses = false, false, 0;
     end
 end
 
@@ -4321,10 +4350,11 @@ function instruments.forgetOld()
     end
 end
 
--- Whether the page that shows the name is there, and the MPC is free to save.
-local function canRead()
-    local page = knobPages[(kompleteKontrolS61.GetPage())];
-    return (page == "track" or page == "qlinks") and buttonView() == nil and not idle and effects.connected and effects.isIdle() and
+-- Whether the MPC is free to save, and the page that shows the name is there, or for the notes one where nothing is chosen.
+local function canRead(forNotes)
+    local page, view = knobPages[(kompleteKontrolS61.GetPage())], buttonView();
+    local fits = view == nil and (forNotes or page == "track" or page == "qlinks") or forNotes and view == "clips";
+    return fits and not idle and effects.connected and effects.isIdle() and
         not instruments.loading() and not panel.isOpen() and not tools.isBusy() and not sequences.isBusy() and not effects.isRecording() and
         mpc.engineMode.CurrentPopup.value == "No Popup" and (kompleteKontrolS61Controls.timer.Now() - lastTouch) & 0xFFFFFFFF >= 1000;
 end
@@ -4341,23 +4371,28 @@ function instruments.tickNames()
             local known = instruments.known[reading.track];
             instruments.reading = nil;
             if known ~= nil then
-                known.sure, known.misses = false, known.misses + 1;
+                known.sure, known.heard, known.misses = false, false, known.misses + 1;
             end
         end
         return;
-    elseif current.Type.value ~= "Plugin" then
+    elseif not keyLights.canPlay(current) then
         instruments.known[track] = nil;
         return;
     end
-    local known = instruments.known[track] or { name = "", sure = false, misses = 0, settling = 0 };
-    instruments.known[track] = known;
+    local known, kind = instruments.known[track], current.Type.value;
+    if known == nil or known.kind ~= kind then
+        known = { name = "", sure = false, misses = 0, settling = 0, kind = kind };
+        instruments.known[track] = known;
+    end
     -- Instruments without a list of presets for scripts tell only the name of the one that was loaded.
-    if known.settling == 0 and known.preset ~= nil and known.preset ~= current.PluginPresetName.value and not known.listed then
+    if kind == "Plugin" and known.settling == 0 and known.preset ~= nil and known.preset ~= current.PluginPresetName.value and not known.listed then
         instruments.wasChanged();
     end
     known.settling = math.max(0, known.settling - 1);
     known.preset, known.listed = current.PluginPresetName.value, instruments.hasPresets();
-    if known.sure or known.misses >= 2 or instruments.restsOn ~= track or not canRead() then
+    local needed = kind == "Plugin" and not known.sure and canRead() or
+        not known.heard and keyLights.wantNotes(known) and canRead(true);
+    if not needed or known.misses >= 2 or instruments.restsOn ~= track then
         instruments.restsOn, instruments.rests = track, 0;
         return;
     end
@@ -4365,7 +4400,7 @@ function instruments.tickNames()
     if instruments.rests < instruments.settles then
         return;
     end
-    known.sure = true;                                   -- unless something changes it meanwhile
+    known.sure, known.heard = true, true;                -- unless something changes them meanwhile
     instruments.reading = { track = track, ticks = 200 };          -- the helper waits up to 8 s for the MPC to have saved
     local saved = effects.run(mpc.project.SaveTrack, track, folder .. "track.xty");
     if instruments.reading == nil then
@@ -4374,17 +4409,371 @@ function instruments.tickNames()
         instruments.reading.ticks, instruments.calm = 200, 40;
         tell("V", 4);
     else
-        instruments.reading, known.sure, known.misses = nil, false, known.misses + 1;
+        instruments.reading, known.sure, known.heard, known.misses = nil, false, false, known.misses + 1;
     end
 end
 
--- The helper has written what it knows about the instrument.
+-- The helper has written what it knows about the instrument and the notes.
 function instruments.nameRead()
     local known = instruments.known[instruments.reading.track];
     instruments.reading = nil;
     local ok, plugin, which = pcall(dofile, folder .. "pages.lua");
     if known ~= nil and ok and type(plugin) == "table" and which == 4 then
-        known.name, known.misses = plugin.name or "", 0;
+        known.name = plugin.name or "";
+        known.misses = keyLights.learn(known) and 0 or known.misses + 1;
+    end
+end
+
+---------------- the notes that sound, for the key lights
+
+-- Scripts cannot ask the MPC which notes sound. But the file has all notes of the track, and the playhead tells the place in the
+-- arrangement. A clip starts at its beginning when the MPC says that it plays, and then goes round by itself: neither a jump
+-- of the playhead nor the loop of the sequence moves it. So a clock for each track follows them.
+-- When another sequence follows, the MPC tells that all clips are stopped, but the arrangements play on. In Next Sequence and
+-- Song the playhead also counts on from sequence to sequence.
+local playFile = "/tmp/s61fx/play.lua";                  -- must match helper/notes.h
+local notesOn = { Drum = true, Keygroup = true, Plugin = true, MIDI = true, CV = true };       -- tracks that have notes
+-- On these screens notes are made and changed by hand, and the window that opens for a read would get in the way.
+local editors = { ["Grid View"] = true, ["List Edit"] = true, ["Step Sequencer"] = true, ["Arrange"] = true };
+local shortestMs = 100;                                  -- how long a very short note shows
+local gapMs = 40;                                        -- dark before the end, so that a repeated note shows
+local aheadMs = 25;                                      -- the lights follow in steps of 50 ms
+local lateMs = 150;                                      -- how late a clip can be noticed that started on a beat
+local checkTicks = 5;                                    -- how often to look for changed notes
+local handsOffTicks = 60;                                -- without a change on the screens above before a read
+local editedTicks = 20;                                  -- how long after one of them was open a change counts as made there
+
+local runs = {};                                         -- column -> { row = of the clip that plays, at = pulses since it
+                                                         -- began, nil if not known, waits = pulses left in which another
+                                                         -- one can follow }
+local wasPlaying = nil;                                  -- nil: nothing is known yet
+local countsOn = { ["Next Sequence"] = true, ["Song"] = true };
+local carried, wereStopped = false, false;               -- whether the arrangements play though all clips count as stopped
+local pass = { from = 0, length = nil };                 -- where this round of the sequence began, nil if not known, and its length
+local shown = { track = nil, sequence = nil };           -- the arrangement last shown
+local lastPulse, lastMs, columns = nil, nil, 0;
+local sounds, soundsFor = nil, nil;                      -- note -> true, and the name of the track
+local changes, steady, watched, taken = 0, 0, 0, false;  -- commands of the MPC, ticks without a new one, ticks, and
+                                                         -- whether a take was recorded since the last look
+local editing = 0;                                       -- ticks left in which a change counts as one of the notes
+
+function keyLights.forgetPlaying()
+    runs, wasPlaying, lastPulse, lastMs, sounds, soundsFor = {}, nil, nil, nil, nil, nil;
+    changes, steady, watched, taken = 0, 0, 0, false;
+    carried, wereStopped, pass.from, pass.length, shown.track = false, false, 0, nil, nil;
+end
+
+-- Whether a track can have notes.
+function keyLights.canPlay(track)
+    return notesOn[track.Type.value] == true and currentNormalTrack() ~= nil;
+end
+
+-- The notes that sound on the current track: note -> true, or nil if that is not known.
+function keyLights.sounding()
+    return soundsFor == mpc.tracks.currentTrack.Name.value and sounds or nil;
+end
+
+-- The helper has written the notes of a track. Returns whether they are good.
+function keyLights.learn(known)
+    local ok, file = pcall(dofile, playFile);
+    if not ok or type(file) ~= "table" then
+        known.heard = false;
+        return false;
+    end
+    local clips = { rows = {}, sequences = {} };
+    for _, one in ipairs(file.clips) do
+        local list, longest = {}, 0;
+        for i = 1, #one.notes, 3 do
+            table.insert(list, { t = one.notes[i], n = one.notes[i + 1], l = one.notes[i + 2] });
+            longest = math.max(longest, one.notes[i + 2]);
+        end
+        table.sort(list, function(a, b) return a.t < b.t; end);
+        one.same = table.concat(one.notes, " ");         -- copies of a sequence have the same notes
+        one.notes, one.longest = list, longest;
+        if one.row == 0 then
+            clips.sequences[one.sequence] = one;
+        else
+            clips.rows[one.row] = one;
+        end
+    end
+    known.notes, known.sooner, known.sizes = clips, false, known.sizes or {};
+    return true;
+end
+
+-- Which sequence's arrangement plays. If the S61 cannot tell, the number of events in the selected clip and the length do.
+local function arrangementOf(known, column)
+    local sequencesHere, current = known.notes.sequences, sequences.current();
+    if current == nil then
+        local matrix = mpc.clipMatrix;
+        local size = matrix.GetSelectedClipColumn() == column and matrix.GetSelectedClipRow() == 0 and
+            matrix.selectedClip.events.GetSize() or nil;
+        local length, best, several = mpc.sequencer.GetEndOrLoop(), 0, false;
+        for sequence, clip in pairs(sequencesHere) do
+            if size ~= nil and clip.count == size or size == nil and clip.count > 0 then
+                local fits = (clip.to == length and 2 or 1) + (sequence == known.sequence and 0.5 or 0);
+                if fits > best then
+                    current, best, several = sequence, fits, false;
+                elseif fits == best then
+                    several = several or clip.same ~= sequencesHere[current].same;
+                    current = math.min(current, sequence);
+                end
+            end
+        end
+        current = not several and current or known.sequence;
+    end
+    known.sequence = current;
+    if shown.track == column and shown.sequence ~= current and mpc.clipMatrix.AllClipsStopped() then
+        carried = mpc.sequencer.Playing.value;           -- the next sequence has begun
+    end
+    shown.track, shown.sequence = column, current;
+    return sequencesHere[current];
+end
+
+-- How far a clip is that was just noticed. The MPC starts them on a bar, or as set in its Preferences.
+local function begunAgo(pulse, late)
+    for _, length in ipairs({ pulsesPerBar, pulsesPerBeat }) do
+        local over = pulse % length;
+        if over <= math.min(late, length / 2) then
+            return over;
+        elseif length - over <= late / 4 then
+            return 0;
+        end
+    end
+    return late / 6;
+end
+
+local function rowPlaying(column, likely)
+    local matrix = mpc.clipMatrix;
+    local function plays(row)                            -- one that records does not count as playing
+        return matrix.ClipIsPlaying(column, row) or matrix.ClipIsRecording(column, row);
+    end
+    if likely ~= nil and plays(likely) then
+        return likely;
+    end
+    for row = 0, matrix.GetRows() - 1 do
+        if plays(row) then
+            return row;
+        end
+    end
+    return nil;
+end
+
+-- The clocks of all tracks, so that the right place is known when another one is selected.
+local function followClips(pulse, moved, late)
+    local matrix, count = mpc.clipMatrix, mpc.tracks.normalTracks.Count.value;
+    local known = wasPlaying ~= nil and (columns == count or wasPlaying == false);
+    if columns ~= count then
+        runs, columns = {}, count;                       -- the tracks can have other columns now
+    end
+    local _, current = currentNormalTrack();
+    local stopped = matrix.AllClipsStopped();
+    carried = stopped and (carried or not wereStopped and wasPlaying == true and countsOn[mpc.engineMode.CurrentMode.value] == true);
+    wereStopped = stopped;
+    local arranged = carried or effects.isRecording();
+    for column = 0, count - 1 do
+        local run = runs[column];
+        if matrix.TrackIsPlaying(column) or matrix.TrackIsRecording(column) then
+            local starts, row = run == nil or run.waits ~= nil, nil;
+            if starts or column == current or column == watched % count then
+                row = rowPlaying(column, run ~= nil and run.row or nil);
+            end
+            if starts or row ~= nil and row ~= run.row then
+                runs[column] = { row = row, at = known and begunAgo(pulse, late) or nil };
+            elseif run.at ~= nil then
+                run.at = run.at + moved;
+            end
+        elseif run ~= nil and not (arranged and run.row == 0) then
+            -- Another clip was launched or this one is to stop, and until the next bar it still sounds.
+            run.at = run.at ~= nil and run.at + moved or nil;
+            run.waits = (run.waits or pulsesPerBar - pulse % pulsesPerBar + late) - moved;
+            if run.waits <= 0 or matrix.TrackIsStopped(column) then
+                runs[column] = nil;
+            end
+        elseif run == nil and arranged then
+            runs[column] = { row = 0 };                  -- the MPC does not call a take in the arrangement playing either
+        end
+    end
+end
+
+-- How far the MPC has played since the last tick, also round the loop and past a jump of the playhead.
+local function movedSince(pulse, ms, perMs)
+    if lastPulse == nil then
+        return 0;
+    end
+    local expected, by = ((ms - lastMs) & 0xFFFFFFFF) * perMs, pulse - lastPulse;
+    local slack = expected / 2 + 100 * perMs;
+    if math.abs(by - expected) <= slack then
+        return by;
+    elseif mpc.sequencer.Loop.value then
+        local length = mpc.sequencer.GetEndOrLoop() - mpc.sequencer.GetLoopStart();
+        if length > 0 then
+            local round = by + length * math.max(1, math.floor((expected - by) / length + 0.5));
+            if math.abs(round - expected) <= slack then
+                return round;
+            end
+        end
+    end
+    return expected;
+end
+
+-- The place in the sequence, or nil if it is not known.
+local function placeInSequence(pulse)
+    local length = mpc.sequencer.GetEndOrLoop();
+    if not countsOn[mpc.engineMode.CurrentMode.value] then
+        pass.from, pass.length = 0, length;
+        return pulse;
+    end
+    if lastPulse == nil and pulse < pulsesPerBeat or pass.from ~= nil and pass.from > 0 and pulse < pass.length then
+        pass.from = 0;                                   -- from the start again
+    elseif pass.from ~= nil and pass.length ~= nil and pulse >= pass.from + pass.length then
+        pass.from = pass.from + pass.length;
+    end
+    if length ~= pass.length and pass.length ~= nil then
+        pass.from = (pulse + pulsesPerBeat // 4) // pulsesPerBar * pulsesPerBar;         -- the next one has just begun
+    elseif pass.from ~= nil and (pulse < pass.from or pulse >= pass.from + length) then
+        pass.from = nil;                                 -- a jump. The next sequence with another length tells it again
+    end
+    pass.length = length;
+    return pass.from ~= nil and pulse - pass.from or nil;
+end
+
+-- The place in a clip: once from its start, then round its loop.
+local function placeIn(clip, at)
+    local place, length = clip.from + at, clip.loopTo - clip.loopFrom;
+    if length > 0 and place >= clip.loopTo then
+        return clip.loopFrom + (place - clip.loopFrom) % length;
+    end
+    return place;
+end
+
+local function notesAt(clip, place, perMs)
+    local list, found = clip.notes, {};
+    local shortest, gap = shortestMs * perMs, gapMs * perMs;
+    local low, high = 1, #list + 1;                      -- the first note that is still to come
+    while low < high do
+        local middle = (low + high) // 2;
+        if list[middle].t <= place then
+            low = middle + 1;
+        else
+            high = middle;
+        end
+    end
+    for i = low - 1, 1, -1 do
+        local one = list[i];
+        if one.t < place - math.max(clip.longest, shortest) then
+            break;
+        elseif place < one.t + math.max(shortest, one.l - gap) then
+            found[one.n] = true;
+        end
+    end
+    return found;
+end
+
+local function isEditing()
+    local popup = mpc.engineMode.CurrentPopup.value;     -- Progress: a file is saved or loaded
+    return editors[mpc.engineMode.CurrentMode.value] == true or notes.open or popup ~= "No Popup" and popup ~= "Progress";
+end
+
+-- Notice when the current track has other notes than those read.
+local function watch(track, column)
+    watched, steady, editing = watched + 1, steady + 1, isEditing() and editedTicks or math.max(0, editing - 1);
+    local isTake = mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0;
+    taken = taken or isTake;
+    if watched % checkTicks ~= 0 then
+        return;
+    end
+    local known, commands = instruments.known[track.Name.value], mpc.commandManager.NumCommands();
+    local before = changes;
+    changes = commands;
+    if commands ~= before then
+        steady = 0;
+    end
+    if known == nil or known.notes == nil or isTake then
+        return;
+    elseif commands < before or commands > before and editing > 0 then
+        known.heard, known.misses = false, 0;
+    end
+    local matrix = mpc.clipMatrix;
+    if matrix.GetSelectedClipColumn() ~= column then
+        return;
+    end
+    local row = matrix.GetSelectedClipRow();
+    local clip = row > 0 and known.notes.rows[row] or row == 0 and arrangementOf(known, column) or nil;
+    local size = matrix.selectedClip.events.GetSize();
+    if size == (clip ~= nil and clip.count or 0) then
+        known.sizes[row] = nil;
+    elseif known.sizes[row] ~= size then                 -- each size asks for one read
+        known.sizes[row] = size;
+        known.heard, known.misses, known.sooner = false, 0, taken;
+    end
+    taken = false;
+end
+
+-- Whether to read the notes of the current track now, as far as the MPC is concerned.
+function keyLights.wantNotes(known)
+    if options.keys ~= setup.keysScale and options.keys ~= setup.keysNotes or
+        mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0 then
+        return false;
+    elseif editors[mpc.engineMode.CurrentMode.value] and not known.sooner and
+        (steady < handsOffTicks or known.notes ~= nil and not mpc.sequencer.Playing.value) then
+        return false;
+    end
+    for pad = 1, 16 do
+        if mpc.controlSurface.pads.IsPressed(pad) then
+            return false;                                -- a hit can get lost while the MPC saves
+        end
+    end
+    return true;
+end
+
+-- Each tick, before the key lights are sent.
+function keyLights.follow()
+    local track, column = currentNormalTrack();
+    local before = keyLights.sounding();
+    if track ~= nil then
+        watch(track, column);
+    end
+    sounds, soundsFor = nil, nil;
+    local known = track ~= nil and instruments.known[track.Name.value] or nil;
+    if not mpc.sequencer.Playing.value then
+        runs, wasPlaying, lastPulse = {}, false, nil;
+        if known ~= nil and known.notes ~= nil then
+            sounds, soundsFor = {}, track.Name.value;
+        end
+        return;
+    end
+    local pulse, ms = mpc.sequencer.PlayheadPosition(), kompleteKontrolS61Controls.timer.Now();
+    local perMs = mpc.sequencer.GetBPM() * pulsesPerQuarter / 60000;
+    local stands = pulse == lastPulse;                   -- in a count-in
+    followClips(pulse, movedSince(pulse, ms, perMs), lateMs * perMs);
+    local inSequence = placeInSequence(pulse);
+    wasPlaying, lastPulse, lastMs = true, pulse, ms;
+    if known == nil or known.notes == nil then
+        return;
+    end
+    sounds, soundsFor = {}, track.Name.value;
+    local run, ahead = runs[column], aheadMs * perMs;
+    if run == nil or run.row == nil or stands or track.Mute.value then
+        return;
+    elseif run.row == 0 then
+        local clip, place = arrangementOf(known, column), (inSequence or 0) + ahead;
+        local ownLength = mpc.tracks.GetTrackIndependentLength(track.Name.value) or -1;
+        if ownLength > 0 then
+            place = place % ownLength;
+        end
+        sounds = clip ~= nil and inSequence ~= nil and notesAt(clip, place, perMs) or sounds;
+    elseif run.at ~= nil and known.notes.rows[run.row] ~= nil then
+        local clip = known.notes.rows[run.row];
+        sounds = notesAt(clip, placeIn(clip, run.at + ahead), perMs);
+    end
+    local new, several = nil, false;
+    for note in pairs(sounds) do
+        if before ~= nil and not before[note] then
+            new, several = note, new ~= nil;
+        end
+    end
+    if new ~= nil and not several then
+        keyLights.noteStarts(new);
     end
 end
 
@@ -16028,6 +16417,7 @@ function kompleteKontrolS61Controls.HandleTimer()
         end
         grammar.safely(display.readSlowValues);
         grammar.safely(display.update);
+        grammar.safely(keyLights.follow);
         display.sendTexts(messagesPerTick - (keyLights.update() and 1 or 0) - (touchStrip.updateLights() and 1 or 0));
     else
         setup.open = false;

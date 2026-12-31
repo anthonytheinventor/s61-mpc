@@ -44,7 +44,7 @@ The keys, wheels, and pedals already play MPC tracks over USB. This project adds
 - **Knobs** drive all 16 Q-Links. They turn endlessly, and **Shift** makes small steps.
 - **Four effects** for each track, with lists of effects, presets, and racks.
 - **The touch strip** rolls drums, works as a fader, and moves through the sequence.
-- **The key lights** show the scale and the notes that sound.
+- **The key lights** play along: every note of the current track lights its key, from the arrangement and from clips.
 - **The button lights** follow the MPC.
 - **The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper** appear on the keyboard's screens while they are open.
 - **Projects:** press **Shift** + **Clear** to start a new project, open a saved one, or save a numbered version. At power-on, the screens list your newest projects.

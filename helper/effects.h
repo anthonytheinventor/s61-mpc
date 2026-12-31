@@ -22,7 +22,7 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   I k      open the list of instruments or keygroups, see instruments.h. T, F, R, L, P and C are for it then
 //   V s      which pages does the plugin in slot s have on the MPC? 4 = the instrument of the current track, which
 //            the MPC has saved to track.xty. pages.lua returns { name = "", pages = { { name, button, place }, ... } }
-//            and s
+//            and s. The notes of that track go to play.lua, see notes_play
 //   U        what are the columns of the Effects tab in the MPC's Track Mixer? strips.lua returns 8 texts, see
 //            meters_effects_strips, or none if the tab is not on the screen
 //   D        what is in the current track, a drum or keygroup one, which the MPC has saved to track.xty? sound.lua
