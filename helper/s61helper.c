@@ -29,7 +29,8 @@
 //                   upper half (160-255) are sent as byte 2 and the character minus 128. The helper
 //                   keeps the texts, so a page returns when the keyboard is plugged back in.
 //   F0 7D 53 36 31 04 ... F7   key lights: 128 values, one per MIDI note, each a color (1-17) * 4 +
-//                   brightness 0-3, or below 4 = off. The helper shows the part that the keys play now, so
+//                   brightness 0-3, or below 4 = off. 72 + (color - 1) * 3 + brightness 0-2 is a color that is
+//                   brightest while the key is held. The helper shows the part that the keys play now, so
 //                   the lights stay on their notes when Octave - or + moves the keyboard.
 //   F0 7D 53 36 31 05 ... F7   the 25 lights of the touch strip, left to right, with the same values. These are
 //                   lights 44-68.
@@ -107,6 +108,7 @@
 #define MODE_REPORT_ID 0xA0
 #define BLUE (11 * 4)                 /* the keyboard's colors, dimmest */
 #define VIOLET (13 * 4 + 3)          /* brightest */
+#define PAD_KEY 72                   /* a key light from the script, to 122: (color - 1) * 3 + brightness 0-2, brightest while held */
 #define BLUE_KEY 124                 /* a key light from the script, to 127: BLUE by brightness, VIOLET while held */
 #define NOTES_NAME "S61 Fixed Velocity"
 
@@ -354,11 +356,14 @@ static void send_lights(int fd) {
     if (taken_fd >= 0) write_report(fd, lights, sizeof lights, "lights");
 }
 
-// Blue keys turn violet while they are held, as on a keyboard that nothing controls. The helper hears
-// the keys itself, so this does not wait for the script.
+// Blue keys turn violet while they are held, as on a keyboard that nothing controls, and the keys of drum pads light up
+// in their color. The helper hears the keys itself, so this does not wait for the script.
 static unsigned char key_color(int note) {
     unsigned char value = note_lights[note];
-    return value < BLUE_KEY ? value : held[note] ? VIOLET : (unsigned char)(BLUE + value - BLUE_KEY);
+    if (value >= BLUE_KEY) return held[note] ? VIOLET : (unsigned char)(BLUE + value - BLUE_KEY);
+    if (value < PAD_KEY) return value;
+    value -= PAD_KEY;
+    return (unsigned char)((value / 3 + 1) * 4 + (held[note] ? 3 : value % 3));
 }
 
 // Show the script's key lights on the keys that play those notes now. Sends nothing if the keyboard
@@ -564,7 +569,7 @@ static void handle_sysex(int fd) {
         const unsigned char *value = sysex + sizeof id + 1;
         if (sysex_length != sizeof id + 1 + NOTE_COUNT + 1) return;
         for (int note = 0; note < NOTE_COUNT; note++)
-            note_lights[note] = value[note] >= BLUE_KEY && value[note] < 128 ? value[note] : color(value[note]);
+            note_lights[note] = value[note] >= PAD_KEY && value[note] < 128 && value[note] != BLUE_KEY - 1 ? value[note] : color(value[note]);
         if (fd >= 0) send_key_lights(fd);
     } else if (command == 5) {
         const unsigned char *value = sysex + sizeof id + 1;

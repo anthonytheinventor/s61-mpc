@@ -7,7 +7,8 @@ The newest changes come first. Each heading links to its commit.
 ### Key lights play along
 
 **Added**
-- The keys show the notes that the current track plays, from the arrangement and from clips. This works in every Pad Perform layout, and drum tracks flash white.
+- The keys show the notes that the current track plays, from the arrangement and from clips. This works in every Pad Perform layout.
+- On a drum track the keys show the pad colors dimly. A key lights up brightly when its pad plays, when you hit the pad, or when you press the key.
 
 **Changed**
 - **Key Mode** and **Keys show** work without the Chromatic layout. Chromatic adds the scale.

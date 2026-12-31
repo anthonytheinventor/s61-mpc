@@ -755,7 +755,7 @@ The lights of the strip show what it does. With no finger on it, they show the p
 
 The keys show the notes that the current track plays, from the arrangement or from a clip.
 
-- **On a drum track** the keys have the colors of the pads, and each hit flashes white.
+- **On a drum track** each key has the color of its pad. The colors are dim, and a key lights up brightly when its pad plays, when you hit the pad, or when you press the key.
 - **On other tracks** the notes light up green. Set the MPC's Pad Perform to the **Chromatic** layout to see its scale as well.
 
 [[Key Mode]] switches the key lights on and off.

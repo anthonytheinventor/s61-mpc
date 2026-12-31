@@ -833,6 +833,8 @@ end
 local noKeys = string.rep(string.char(keyOff), noteCount);
 local blueKeys = 124;                      -- 124-127, by brightness: the helper makes them blue, and
                                            -- violet while they are held
+local padKeys = 72;                        -- 72-122, by color and brightness: the helper makes them bright
+                                           -- while they are held
 
 local function drumColors()
     local colors = {};
@@ -846,7 +848,7 @@ end
 local function drumKeys(colors)
     local lights = {};
     for i, color in ipairs(colors) do
-        lights[i] = color and keyLight(color) or keyOff;
+        lights[i] = color and padKeys + (color - 1) * 3 + options.keyLevel - 1 or keyOff;
     end
     return lights;
 end
@@ -907,6 +909,23 @@ local function currentKeys()
     return layouts[track] ~= nil and scaleKeys(track, layouts[track], not busy) or nil;
 end
 
+-- The notes of a drum track that sound now, or whose pad is held.
+local function drumHits(sounding)
+    local hits = {};
+    for note in pairs(sounding or hits) do
+        hits[note] = true;
+    end
+    if not padsBusy[mpc.engineMode.CurrentMode.value] then
+        local first = firstDrumNote + mpc.controlSurface.pads.CurrentBank.value * padsPerBank;
+        for pad = 1, padsPerBank do
+            if first + pad <= noteCount and mpc.controlSurface.pads.IsPressed(pad) then
+                hits[first + pad - 1] = true;
+            end
+        end
+    end
+    return hits;
+end
+
 local function keysToShow()
     if options.keys == setup.keysOff then
         return noKeys;
@@ -914,11 +933,15 @@ local function keysToShow()
         return string.rep(string.char(blueKeys + options.keyLevel - 1), noteCount);
     end
     local lights, sounding = currentKeys(), keyLights.sounding();
+    local colors = nil;
+    if mpc.tracks.currentTrack.Type.value == "Drum" then
+        sounding, colors = drumHits(sounding), drumLights[mpc.tracks.currentTrack.Index.value];
+    end
     if sounding ~= nil and next(sounding) ~= nil then
         lights = lights or darkKeys();
-        local light = colorLight(mpc.tracks.currentTrack.Type.value == "Drum" and white or green, true);
         for note in pairs(sounding) do
-            lights[note + 1] = light;
+            local color = mpc.tracks.currentTrack.Type.value ~= "Drum" and green or colors and colors[note + 1] or white;
+            lights[note + 1] = colorLight(color, true);
         end
     end
     return lights ~= nil and string.char(table.unpack(lights)) or noKeys;
@@ -4452,6 +4475,7 @@ local carried, wereStopped = false, false;               -- whether the arrangem
 local pass = { from = 0, length = nil };                 -- where this round of the sequence began, nil if not known, and its length
 local shown = { track = nil, sequence = nil };           -- the arrangement last shown
 local lastPulse, lastMs, columns = nil, nil, 0;
+local tickMs, mostMs = 50, 5000;                         -- from one tick to the next: usual, and the most that is believed
 local sounds, soundsFor = nil, nil;                      -- note -> true, and the name of the track
 local changes, steady, watched, taken = 0, 0, 0, false;  -- commands of the MPC, ticks without a new one, ticks, and
                                                          -- whether a take was recorded since the last look
@@ -4600,10 +4624,14 @@ local function movedSince(pulse, ms, perMs)
     if lastPulse == nil then
         return 0;
     end
-    local expected, by = ((ms - lastMs) & 0xFFFFFFFF) * perMs, pulse - lastPulse;
+    local passed = (ms - lastMs) & 0xFFFFFFFF;
+    if passed > mostMs then
+        passed = tickMs;                                 -- the clock was set
+    end
+    local expected, by = passed * perMs, pulse - lastPulse;
     local slack = expected / 2 + 100 * perMs;
-    if math.abs(by - expected) <= slack then
-        return by;
+    if math.abs(by - expected) <= slack or by >= 0 and by <= 3 * tickMs * perMs then
+        return by;                                       -- the second case: a usual tick, but the clock was set
     elseif mpc.sequencer.Loop.value then
         local length = mpc.sequencer.GetEndOrLoop() - mpc.sequencer.GetLoopStart();
         if length > 0 then
