@@ -1,6 +1,15 @@
 // Tests instruments.c on a PC with a folder that looks like an MPC's drives. Run helper/test.sh.
 #include "library.c"
+#include <dirent.h>
+#include <unistd.h>
+static int slow_drive;                       // each folder below a folder Slow then takes 20 ms
+static DIR *open_folder(const char *path) {
+    if (slow_drive && strstr(path, "/Slow/")) usleep(20000);
+    return opendir(path);
+}
+#define opendir open_folder
 #include "instruments.c"
+#undef opendir
 #include "notes.c"
 #include <fcntl.h>
 #include <unistd.h>
@@ -586,6 +595,27 @@ int main(void) {
     bad += expect("a folder Demos of your own is no expansion", strstr(all, "\"My Demo\"") && strstr(all, "\"My Demo\"") < demos);
     free(all);
     if (system("rm -r root/sdcard/Expansions/A\\ Course root/sdcard/Expansions/Keys\\ Demos\\ and\\ Templates root/storage/Expansions/Demos root/sdcard/Songs/Demos") != 0) return 1;
+
+    // A card that takes far longer to go through than there is time: the usual places come first.
+    for (int i = 0; i < 8 * 250; i++) {
+        char name[200];
+        snprintf(name, sizeof name, "root/sdcard/%s%d/Slow/Set %02d/Kit %02d/Far.xpj", i % 8 ? "Many " : "Expansions/Many ", i % 8, i / 8 / 25, i / 8 % 25);
+        put_file(name, "x", 0);
+    }
+    put_file("root/sdcard/Projects/My Song.xpj", "x", 0);
+    put_file("root/sdcard/Projects/Album/My Other Song.xpj", "x", 0);
+    put_file("root/sdcard/Expansions/A Pack/Demos/Pack Demo.xpj", "x", 0);
+    slow_drive = 1;
+    long long began = now_ms();
+    listed = send('J', 0) == PROJECTS_THERE;
+    long long took = now_ms() - began;
+    slow_drive = 0;
+    all = projects_text();
+    demos = strstr(all, "demos = {");
+    bad += expect("a slow card shows your own projects and the demos in time", listed && took < PROJECT_MS + 1000 && strstr(all, "\"My Song\"") &&
+                  strstr(all, "\"My Other Song\"") && demos && strstr(demos, "\"Pack Demo\""));
+    free(all);
+    if (system("rm -r root/sdcard/Many* root/sdcard/Projects root/sdcard/Expansions/A\\ Pack root/sdcard/Expansions/Many*") != 0) return 1;
     put_file("root/data/Settings/MPC/CurrentProject", "<VALUE name=\"lastProjectPath\" val=\"/storage/MPC Documents/Projects/Old &amp; &quot;new&quot;.xpj\"/>", 0);
     struct timespec later[2] = {{1900000000, 0}, {1900000000, 0}};
     if (utimensat(AT_FDCWD, "root/data/Settings/MPC/CurrentProject", later, 0) != 0) return 1;

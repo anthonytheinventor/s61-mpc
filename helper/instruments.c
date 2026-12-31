@@ -169,7 +169,32 @@ static const char *after(const char *path, const char *name) {
     return p ? p + strlen(name) - 1 : NULL;
 }
 
-static void look_for_projects(const char *folder, int drive, int depth) {
+// A card with sounds on it can have thousands of folders, and going through all of them takes minutes after the MPC was
+// switched on. So the folders wait in rows: first those where projects usually are, then what is one level away from
+// one of those, and so on, on all drives at once. What the time is not enough for is far from any of them.
+typedef struct Waiting { struct Waiting *next; int drive; char path[]; } Waiting;
+static struct { Waiting *first, *last; } waiting[DEPTH + 1];
+
+static void wait_in_row(int row, int drive, const char *path) {
+    if (row > DEPTH) return;
+    size_t size = strlen(path) + 1;
+    Waiting *w = malloc(sizeof *w + size);
+    if (!w) abort();
+    w->next = NULL;
+    w->drive = drive;
+    memcpy(w->path, path, size);
+    if (waiting[row].last) waiting[row].last->next = w;
+    else waiting[row].first = w;
+    waiting[row].last = w;
+}
+
+static int is_usual(const char *name) {
+    static const char *const names[] = {"MPC Documents", "Projects", "Expansions", "Demos", "Templates"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) if (strcasecmp(name, names[i]) == 0) return 1;
+    return 0;
+}
+
+static void look_for_projects(const char *folder, int drive, int row) {
     DIR *d = opendir(folder);
     struct dirent *e;
     while (d && now_ms() < newest.until && (e = readdir(d)) != NULL) {
@@ -178,7 +203,7 @@ static void look_for_projects(const char *folder, int drive, int depth) {
         if (e->d_name[0] == '.' || e->d_type == DT_LNK || ends_with(e->d_name, "Data]") || ends_with(e->d_name, "[AutoSave]")) continue;
         if ((size_t)snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= sizeof path) continue;
         if (!ends_with(path, ".xpj")) {
-            if (depth < DEPTH && is_folder(path)) look_for_projects(path, drive, depth + 1);
+            if (e->d_type != DT_REG && is_folder(path)) wait_in_row(is_usual(e->d_name) ? row : row + 1, drive, path);
             continue;
         }
         if (stat(path, &s) != 0 || !S_ISREG(s.st_mode)) continue;
@@ -203,6 +228,16 @@ static void look_for_projects(const char *folder, int drive, int depth) {
         if (++newest.count > PROJECTS) free(newest.project[--newest.count].path);
     }
     if (d) closedir(d);
+}
+
+static void look_on_all_drives(void) {
+    for (int i = 0; i < drives.count; i++) wait_in_row(0, i, drives.entry[i].path);
+    for (int row = 0; row <= DEPTH; row++)
+        for (Waiting *w; (w = waiting[row].first) != NULL; free(w)) {
+            waiting[row].first = w->next;
+            if (!w->next) waiting[row].last = NULL;
+            if (now_ms() < newest.until) look_for_projects(w->path, w->drive, row);
+        }
 }
 
 // A text for Lua: every byte as a number.
@@ -286,7 +321,7 @@ static int tell_projects(void) {
     newest.until = now_ms() + PROJECT_MS;
     while (walked.count > 0) free(walked.path[walked.count--]);
     find_drives();
-    for (int i = 0; i < drives.count; i++) look_for_projects(drives.entry[i].path, i, 0);
+    look_on_all_drives();
     FILE *f = fopen(PROJECTS_FILE ".new", "w");
     if (!f) return PROJECTS_FAILED;
     fputs("return {\n", f);

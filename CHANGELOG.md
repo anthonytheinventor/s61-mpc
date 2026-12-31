@@ -12,6 +12,9 @@ The newest changes come first. Each heading links to its commit.
 **Changed**
 - Your own projects come before the projects in expansions.
 
+**Fixed**
+- The project list finds your own projects on a card with thousands of folders, right after power-on.
+
 ## December 30, 2026
 
 ### Key lights play along
