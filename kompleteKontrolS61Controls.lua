@@ -726,6 +726,7 @@ local firstNotes = {};                     -- track index -> the note of pad A01
 local lastFirstNote = firstPadNote;        -- for tracks where no key has told yet
 local pressedKey = nil;                    -- a key whose pad is to be found
 local likelyFirstNote = nil;               -- what the last key told while the sequence played
+local yours = {};                          -- note -> the ticks its pad has to light up after you played it, or true: it has
 local sentKeys = nil;                      -- the key lights last sent
 local keysAge = 0;                         -- ticks since then
 
@@ -822,7 +823,7 @@ local function followPressedKey(track, layout)
     end
 end
 
-function keyLights.keyPressed(note)
+local function findKey(note)
     local before = {};
     for pad = 0, padCount - 1 do
         before[pad] = pads[pad] == padSounding;
@@ -830,9 +831,16 @@ function keyLights.keyPressed(note)
     pressedKey = { note = note, before = before, ticks = 0, track = mpc.tracks.currentTrack.Index.value };
 end
 
+function keyLights.keyPressed(note)
+    yours[note] = keyWaitTicks;
+    findKey(note);
+end
+
 local noKeys = string.rep(string.char(keyOff), noteCount);
 local blueKeys = 124;                      -- 124-127, by brightness: the helper makes them blue, and
                                            -- violet while they are held
+local playedKey = 123;                     -- the helper makes it green, and violet while it is held
+local violetKey = 13 * 4 + 3;
 local padKeys = 72;                        -- 72-122, by color and brightness: the helper makes them bright
                                            -- while they are held
 
@@ -909,33 +917,71 @@ local function currentKeys()
     return layouts[track] ~= nil and scaleKeys(track, layouts[track], not busy) or nil;
 end
 
--- The notes of a drum track that sound now, or whose pad is held.
-local function drumHits(sounding)
-    local hits = {};
-    for note in pairs(sounding or hits) do
-        hits[note] = true;
+-- The notes of the pads that are held, as far as the pads tell their notes.
+local function padHits()
+    local hits, track = {}, mpc.tracks.currentTrack.Index.value;
+    local drum = mpc.tracks.currentTrack.Type.value == "Drum";
+    local layout, firstNote = not drum and layouts[track] or nil, firstNotes[track];
+    if padsBusy[mpc.engineMode.CurrentMode.value] or not drum and (layout == nil or firstNote == nil) then
+        return hits;
     end
-    if not padsBusy[mpc.engineMode.CurrentMode.value] then
-        local first = firstDrumNote + mpc.controlSurface.pads.CurrentBank.value * padsPerBank;
-        for pad = 1, padsPerBank do
-            if first + pad <= noteCount and mpc.controlSurface.pads.IsPressed(pad) then
-                hits[first + pad - 1] = true;
+    local first = mpc.controlSurface.pads.CurrentBank.value * padsPerBank;
+    for pad = 1, padsPerBank do
+        if mpc.controlSurface.pads.IsPressed(pad) then
+            local note = drum and firstDrumNote + first + pad - 1 or not drum and firstNote + padSemitones(first + pad - 1, layout.byBank);
+            if note >= 0 and note < noteCount then
+                hits[note] = true;
             end
         end
     end
     return hits;
 end
 
+-- Whether a note that the pads show is one you play: its key told so just before. It stays yours until its pad is dark.
+local function isYours(note, sounds)
+    local mine = yours[note];
+    if mine == nil then
+        return false;
+    elseif sounds then
+        yours[note] = true;
+    elseif mine == true or mine <= 1 then
+        yours[note] = nil;
+    else
+        yours[note] = mine - 1;
+    end
+    return true;
+end
+
+-- All keys are blue. The notes of the track are green, and yours violet.
+local function blueLights(sounding)
+    local shown, lights = currentKeys(), {};
+    local isDrum = mpc.tracks.currentTrack.Type.value == "Drum";
+    for note = 0, noteCount - 1 do
+        local padSounds = not isDrum and shown ~= nil and shown[note + 1] == colorLight(green, true);
+        local mine = isYours(note, padSounds);
+        local played = sounding ~= nil and sounding[note] or padSounds and not mine;
+        lights[note + 1] = played and playedKey or blueKeys + options.keyLevel - 1;
+    end
+    for note in pairs(padHits()) do
+        lights[note + 1] = violetKey;
+    end
+    return string.char(table.unpack(lights));
+end
+
 local function keysToShow()
     if options.keys == setup.keysOff then
         return noKeys;
     elseif options.keys == setup.keysBlue then
-        return string.rep(string.char(blueKeys + options.keyLevel - 1), noteCount);
+        return blueLights(keyLights.sounding());
     end
     local lights, sounding = currentKeys(), keyLights.sounding();
     local colors = nil;
     if mpc.tracks.currentTrack.Type.value == "Drum" then
-        sounding, colors = drumHits(sounding), drumLights[mpc.tracks.currentTrack.Index.value];
+        local hits = padHits();
+        for note in pairs(sounding or {}) do
+            hits[note] = true;
+        end
+        sounding, colors = hits, drumLights[mpc.tracks.currentTrack.Index.value];
     end
     if sounding ~= nil and next(sounding) ~= nil then
         lights = lights or darkKeys();
@@ -987,6 +1033,7 @@ function keyLights.reset()
     pressedKey = nil;
     likelyFirstNote = nil;
     drumLights = {};
+    yours = {};
     keyLights.forgetPlaying();
     keyLights.sendAgain();
 end
@@ -994,7 +1041,7 @@ end
 -- A note of the track starts on its own, so its pad lights up now: that tells the octave of the pads as a key does.
 function keyLights.noteStarts(note)
     if pressedKey == nil and firstNotes[mpc.tracks.currentTrack.Index.value] == nil then
-        keyLights.keyPressed(note);
+        findKey(note);
     end
 end
 
@@ -2463,7 +2510,7 @@ setup.tabs = {
     },
     { title = "Lights",
         { name = "Keys show", key = "keys", choices = { "Scale", "Notes only", "Off", "Blue" },     -- saved by number: new ones go last
-            hints = { "The scale, green notes that sound, drum pads.", "Blue: all keys, violet while you press them." } },
+            hints = { "The scale, green notes that sound, drum pads.", "Blue: your notes violet, the track's green." } },
         { name = "Key brightness", key = "keyLevel", choices = levels,
             hints = { "For the scale, the colors of pads, and blue." } },
         { name = "Button brightness", key = "buttonLevel", choices = { "Low", "Medium" },
@@ -4739,7 +4786,7 @@ end
 
 -- Whether to read the notes of the current track now, as far as the MPC is concerned.
 function keyLights.wantNotes(known)
-    if options.keys ~= setup.keysScale and options.keys ~= setup.keysNotes or
+    if options.keys == setup.keysOff or
         mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0 then
         return false;
     elseif editors[mpc.engineMode.CurrentMode.value] and not known.sooner and

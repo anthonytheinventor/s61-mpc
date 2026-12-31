@@ -278,7 +278,7 @@ static int check_keys(void) {
     report[31] = 24;
     SEND();
     bad += expect("Octave - does too", GOT_KEYS(sv[1], 12, 7));
-    KEYS(36, 3, 37, 123, 38, 2, 39, 71);
+    KEYS(36, 3, 37, 1, 38, 2, 39, 71);
     read_seq(sv[0]);
     bad += expect("values that are no color stay dark", GOT_KEYS(sv[1], 15, 71));
     queue_sysex("\xF0\x7D" "S61\x04\x07\x07\xF7", 9);
@@ -302,7 +302,7 @@ static int check_keys(void) {
     bad += expect("tells the script a key went down, and nothing else", strcmp(sent, "cc110=60 ") == 0);
     bad += expect("the wheel and pedal are not taken for lights", nothing_left(sv[1]));
 
-    KEYS(59, 72, 60, 73, 61, 122, 62, 123);
+    KEYS(59, 72, 60, 73, 61, 122, 62, 3);
     read_seq(sv[0]);
     bad += expect("the colors of drum pads, by brightness", GOT_KEYS(sv[1], 35, 4, 36, 5, 37, 70, 38, 0) && nothing_left(sv[1]));
     queue_played(20, SND_SEQ_EVENT_NOTEON, 60, 100);
@@ -315,6 +315,16 @@ static int check_keys(void) {
     queue_played(20, SND_SEQ_EVENT_NOTEOFF, 62, 64);
     read_seq(sv[0]);
     bad += expect("and dim again when it is released", GOT_KEYS(sv[1], 35, 4, 36, 5, 37, 70, 38, 0) && nothing_left(sv[1]));
+
+    KEYS(59, 123, 60, 123, 61, 124, 62, 124);
+    read_seq(sv[0]);
+    bad += expect("notes of the track are green among blue keys", GOT_KEYS(sv[1], 35, 31, 36, 31, 37, 44, 38, 44) && nothing_left(sv[1]));
+    queue_played(20, SND_SEQ_EVENT_NOTEON, 60, 100);
+    read_seq(sv[0]);
+    bad += expect("a note of the track is green, and violet while its key is held", GOT_KEYS(sv[1], 35, 31, 36, 55, 37, 44, 38, 44) && nothing_left(sv[1]));
+    queue_played(20, SND_SEQ_EVENT_NOTEOFF, 60, 64);
+    read_seq(sv[0]);
+    bad += expect("and green again when it is released", GOT_KEYS(sv[1], 35, 31, 36, 31, 37, 44, 38, 44) && nothing_left(sv[1]));
 
     KEYS(59, 124, 60, 124, 61, 127, 62, 31);
     read_seq(sv[0]);

@@ -30,7 +30,8 @@
 //                   keeps the texts, so a page returns when the keyboard is plugged back in.
 //   F0 7D 53 36 31 04 ... F7   key lights: 128 values, one per MIDI note, each a color (1-17) * 4 +
 //                   brightness 0-3, or below 4 = off. 72 + (color - 1) * 3 + brightness 0-2 is a color that is
-//                   brightest while the key is held. The helper shows the part that the keys play now, so
+//                   brightest while the key is held. 124-127 is blue, by brightness, and 123 green: both are violet
+//                   while the key is held. The helper shows the part that the keys play now, so
 //                   the lights stay on their notes when Octave - or + moves the keyboard.
 //   F0 7D 53 36 31 05 ... F7   the 25 lights of the touch strip, left to right, with the same values. These are
 //                   lights 44-68.
@@ -109,6 +110,8 @@
 #define BLUE (11 * 4)                 /* the keyboard's colors, dimmest */
 #define VIOLET (13 * 4 + 3)          /* brightest */
 #define PAD_KEY 72                   /* a key light from the script, to 122: (color - 1) * 3 + brightness 0-2, brightest while held */
+#define GREEN (7 * 4 + 3)
+#define PLAYED_KEY 123               /* a key light from the script: GREEN, VIOLET while held */
 #define BLUE_KEY 124                 /* a key light from the script, to 127: BLUE by brightness, VIOLET while held */
 #define NOTES_NAME "S61 Fixed Velocity"
 
@@ -361,6 +364,7 @@ static void send_lights(int fd) {
 static unsigned char key_color(int note) {
     unsigned char value = note_lights[note];
     if (value >= BLUE_KEY) return held[note] ? VIOLET : (unsigned char)(BLUE + value - BLUE_KEY);
+    if (value == PLAYED_KEY) return held[note] ? VIOLET : GREEN;
     if (value < PAD_KEY) return value;
     value -= PAD_KEY;
     return (unsigned char)((value / 3 + 1) * 4 + (held[note] ? 3 : value % 3));
@@ -569,7 +573,7 @@ static void handle_sysex(int fd) {
         const unsigned char *value = sysex + sizeof id + 1;
         if (sysex_length != sizeof id + 1 + NOTE_COUNT + 1) return;
         for (int note = 0; note < NOTE_COUNT; note++)
-            note_lights[note] = value[note] >= PAD_KEY && value[note] < 128 && value[note] != BLUE_KEY - 1 ? value[note] : color(value[note]);
+            note_lights[note] = value[note] >= PAD_KEY && value[note] < 128 ? value[note] : color(value[note]);
         if (fd >= 0) send_key_lights(fd);
     } else if (command == 5) {
         const unsigned char *value = sysex + sizeof id + 1;
