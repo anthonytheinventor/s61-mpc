@@ -4,6 +4,12 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 31, 2026
 
+### Meters with wide channel strips
+
+**Fixed**
+- The meters on the S61 keep moving while the wide channel strips are open on the MPC's Main page, on all four tabs.
+- The meter of the current track works while the MPC shows a single pad, a keygroup, or a return beside it.
+
 ### [Version 0.9.2](https://github.com/anthonytheinventor/s61-mpc/releases/tag/v0.9.2)
 
 This release makes the MPC's screen smooth again and brings scale lights, the memory check, and the new job for **MIDI**.

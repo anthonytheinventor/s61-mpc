@@ -182,6 +182,22 @@ static void draw_main(uint32_t color, int left, int right) {
     fill(202, 730 - right, 34, right, 0xA2A9AD);
 }
 
+// The same page with wide strips. The right one shows the main output, or a return.
+static void draw_main_wide(uint32_t color, int left, int right, int with_return) {
+    uint32_t other = with_return ? 0xECEC24 : 0xA2A9AD;
+    fill(0, 0, 1280, 800, 0x171717);
+    fill(120, 118, 268, 612, 0x242428);
+    fill(392, 118, 268, 612, 0x242428);
+    fill(120, 118, 268, 5, color);
+    fill(392, 118, 268, 5, other);
+    fill(141, 674 - left, 22, left, color);
+    fill(413, 674 - right, 22, right, other);
+    if (with_return) {
+        fill(412, 148, 14, 2, other);
+        fill(424, 148, 2, 14, other);
+    }
+}
+
 // The Arrange screen with a lane of h rows for each track, and a note in cell 3 * track + 1.
 static void draw_arrange(int count, int h) {
     fill(0, 0, 1280, 800, 0x171717);
@@ -1245,6 +1261,14 @@ static void test_thread(void) {
     view.current = 2;
     usleep(150000);
     expect("the Main page is read too", sent[2] == METER_H && sent[8] == METER_H / 2);
+    draw_main_wide(0x00AAFF, 181, 362, 0);
+    show_page(0, 0);
+    usleep(250000);
+    expect("its wide strips give the same levels", sent[2] == METER_H / 2 && sent[8] == METER_H);
+    draw_main_wide(0x00AAFF, 362, 181, 1);
+    show_page(0, 0);
+    usleep(250000);
+    expect("a return beside the track is not the main output", sent[2] == METER_H && sent[8] == -1);
 
     // What the script asks for on its page with the sequences: here the MPC's keyboard is all there is to see.
     char line[200] = "";

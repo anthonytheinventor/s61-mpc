@@ -39,6 +39,73 @@ static void strip(int s, uint32_t color, int left, int right, int fader, int pea
 
 static int failures;
 
+// The Main page. what: '=' the track and the output, 'r' the track and a return, '1' a single pad and the track.
+static void main_page(int wide, char what, uint32_t color, int left, int right) {
+    static const int cap[2][2][2] = { { { 120, 184 }, { 188, 252 } }, { { 120, 388 }, { 392, 660 } } };
+    static const int bars[2][2][2][2] = { { { { 134, 150 }, { 152, 168 } }, { { 202, 218 }, { 220, 236 } } },
+        { { { 141, 151 }, { 153, 163 } }, { { 413, 423 }, { 425, 435 } } } };
+    int bottom = wide ? 674 : 730, full = wide ? 362 : METER_FULL, x = wide ? 412 : 198, y = wide ? 148 : 142;
+    fill(0, 1280, 0, 800, 0x171717);
+    for (int m = 0; m < 2; ++m) {
+        uint32_t c = m == 0 ? what == '1' ? 0x00FF66 : color : what == '=' ? 0xA2A9AD : what == 'r' ? 0xECEC24 : color;
+        fill(cap[wide][m][0], cap[wide][m][1], 118, 730, 0x242428);
+        fill(cap[wide][m][0], cap[wide][m][1], 118, 123, c);
+        if (wide) fill(cap[1][m][0], cap[1][m][0] + 64, 294, 730, 0x1E1D1E);
+        int with_track = (m == 1) == (what == '1');
+        for (int side = 0; side < 2; ++side) {
+            int level = !with_track ? (what == '=' ? full / 2 : full / 3) : side ? right : left;
+            fill(bars[wide][m][side][0], bars[wide][m][side][1], bottom - (level > 3 ? level : 3), bottom, c);
+            // The input beside it, and the fader.
+            int beside = side ? bars[wide][m][1][1] + 3 : bars[wide][m][0][0] - 5;
+            fill(beside, beside + 2, bottom - full, bottom, 0xD0FF7F);
+        }
+        if (wide) fill(cap[1][m][0] + 8, cap[1][m][0] + 64, 417, 420, 0xFFFFFF);
+        if (m == 1 && what == 'r') {
+            fill(x, x + 14, y, y + 2, c);
+            fill(x + 12, x + 14, y, y + 14, c);
+            fill(x, x + 6, y + 6, y + 12, c);
+        } else if (m == 1) {
+            for (int k = 0; k < 4; ++k) fill(x + 8 * (k & 1), x + 6 + 8 * (k & 1), y + 8 * (k >> 1), y + 6 + 8 * (k >> 1), c);
+        }
+    }
+}
+
+static void check_main(void) {
+    struct strip strips[2];
+    int worst = 0;
+    for (int wide = 0; wide < 2; ++wide) for (const char *what = "=r1"; *what; ++what) for (int level = 0; level <= (wide ? 362 : METER_FULL); ++level) {
+        int full = wide ? 362 : METER_FULL, right = (level * 7 + 90) % (full + 1);
+        main_page(wide, *what, 0x3366FF, level, right);
+        struct picture p = { &page[0][0], 0, 0 };
+        meters_read_main(&p, strips);
+        int found = meters_main_shown(&p) && !meters_mixer_shown(&p) && strips[0].used && strips[0].color == 0x3366FF && strips[1].used == (*what == '=');
+        int off_left = abs(strips[0].level[0] - level * METER_FULL / full), off_right = abs(strips[0].level[1] - right * METER_FULL / full);
+        int off = off_left > off_right ? off_left : off_right;
+        worst = off > worst ? off : worst;
+        if (!found || off > 9 || (strips[1].used && abs(strips[1].level[0] - METER_FULL / 2) > 3)) {
+            if (failures++ < 5) printf("Main, wide %d, %c, level %d: found %d, off %d\n", wide, *what, level, found, off);
+        }
+    }
+    // The MPC has cleared the lowest rows of the bars and not drawn them yet.
+    for (int wide = 0; wide < 2; ++wide) {
+        int bottom = wide ? 674 : 730, level = wide ? 181 : METER_FULL / 2;
+        main_page(wide, '=', 0x3366FF, level, level);
+        fill(wide ? 128 : 134, wide ? 435 : 236, bottom - 10, bottom, 0x171717);
+        struct picture p = { &page[0][0], 0, 0 };
+        meters_read_main(&p, strips);
+        if (!strips[0].used || !strips[1].used || abs(strips[0].level[0] - METER_FULL / 2) > 3) { printf("a half drawn Main page, wide %d, is not read\n", wide); ++failures; }
+    }
+    // Under a window the page is dimmed.
+    for (int wide = 0; wide < 2; ++wide) {
+        main_page(wide, '=', 0x3366FF, 100, 100);
+        for (int y = 0; y < 800; ++y) for (int x = 0; x < 1280; ++x) page[y][x] = page[y][x] >> 1 & 0x7F7F7F;
+        struct picture p = { &page[0][0], 0, 0 };
+        meters_read_main(&p, strips);
+        if (meters_main_shown(&p) || strips[0].used || strips[1].used) { printf("a dimmed Main page taken for the page\n"); ++failures; }
+    }
+    printf("Main page: worst error %d rows, %d failures\n", worst, failures);
+}
+
 static void turn(void) {
     for (int y = 0; y < 800; ++y) for (int x = 0; x < 1280; ++x) turned[1279 - x][y] = page[y][x] | 0xFF000000;
 }
@@ -84,6 +151,7 @@ int main(int count, char **names) {
         fill(0, 1280, 739, 745, 0x242428);
         struct picture p = { &page[0][0], 0, 0 };
         if (meters_mixer_shown(&p)) { printf("wrong tab taken for the mixer\n"); ++failures; }
+        check_main();
         printf("%ld bars, worst error %d rows, at most %lu pixels per reading, %d failures\n", cases, worst, most, failures);
         return failures != 0;
     }
@@ -96,12 +164,13 @@ int main(int count, char **names) {
         for (int k = 0; k < 800 * 1280; ++k) page[k / 1280][k % 1280] = (uint32_t)rgb[3 * k] << 16 | (uint32_t)rgb[3 * k + 1] << 8 | rgb[3 * k + 2];
         struct picture p = { &page[0][0], 0, 0 };
         const char *name = strrchr(names[i], '/') ? strrchr(names[i], '/') + 1 : names[i];
-        int mixer = meters_mixer_shown(&p), main_page = meters_main_shown(&p), first = 0;
-        if (mixer && main_page) { printf("%s: both pages at once\n", name); ++failures; continue; }
-        if (main_page) {
+        int mixer = meters_mixer_shown(&p), on_main = meters_main_shown(&p), first = 0;
+        if (mixer && on_main) { printf("%s: both pages at once\n", name); ++failures; continue; }
+        if (on_main) {
             meters_read_main(&p, strips);
-            printf("%s: Main page, track %06x %.1f %.1f, output %.1f %.1f\n", name, (unsigned)strips[0].color, meters_db(strips[0].level[0]),
-                   meters_db(strips[0].level[1]), meters_db(strips[1].level[0]), meters_db(strips[1].level[1]));
+            if (!strips[0].used) { printf("%s: Main page, no track, output %d\n", name, strips[1].used); continue; }
+            printf("%s: Main page, track %06x %.1f %.1f, output%s %.1f %.1f\n", name, (unsigned)strips[0].color, meters_db(strips[0].level[0]),
+                   meters_db(strips[0].level[1]), strips[1].used ? "" : " hidden", meters_db(strips[1].level[0]), meters_db(strips[1].level[1]));
             continue;
         }
         if (!mixer) { printf("%s: neither page\n", name); continue; }

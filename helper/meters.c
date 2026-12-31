@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define WIDTH 1280
 #define HEIGHT 800
@@ -79,25 +80,26 @@ static int in_place(struct picture *p, int gaps) {
 
 int meters_mixer_shown(struct picture *p) { return tab_marked(p, 0) && in_place(p, 0); }
 
-// How high a bar reaches. The fader's line can cross it and a peak line can hang over it, but both
-// are thinner than 6 rows, so two rows 6 apart that have the color belong to the bar. The search
+// How high a bar reaches; full: how many rows it has at +6 dB. The fader's line can cross it and a peak line can
+// hang over it, but both are thinner than 6 rows, so two rows 6 apart that have the color belong to the bar. The search
 // comes from above: when the MPC is drawing just then, part of the bar can be missing.
-static int bar_level(struct picture *p, int x, int bottom, uint32_t color) {
+static int bar_level(struct picture *p, int x, int bottom, int full, uint32_t color) {
     int top = bottom;
-    for (int row = bottom - METER_FULL - 2; row <= bottom - 9; row += 11) {
+    for (int row = bottom - full - 2; row <= bottom - 9; row += 11) {
         if (look(p, x, row) == color && look(p, x, row + 6) == color) {
             top = row;
             break;
         }
     }
-    for (int row = top - 1; row >= bottom - METER_FULL && top - row <= 6; --row) {
+    for (int row = top - 1; row >= bottom - full && top - row <= 6; --row) {
         if (look(p, x, row) == color) {
             top = row;
         }
     }
     // The 3 rows that are always drawn are the "inf" line.
     int level = bottom - top;
-    return level <= 3 ? 0 : level > METER_FULL ? METER_FULL : level;
+    level = level <= 3 ? 0 : level > full ? full : level;
+    return (level * METER_FULL + full / 2) / full;
 }
 
 // ---------------------------------------------------------------- track numbers
@@ -233,7 +235,7 @@ int meters_first_track(struct picture *p) {
 #define ICON_X 10                            /* where an icon can be */
 #define ICON_W 22
 static char kind_of(struct picture *p, int s) {
-    enum { TOP, UPPER, MIDDLE, GAP, BASE, ROWS };
+    enum { TOP, UPPER, MIDDLE, MAIN_GAP, BASE, ROWS };
     static const int rows[ROWS] = { 19, 22, 24, 28, 30 };
     int shade[ROWS][ICON_W], most = 0, count[ROWS] = { 0 }, longest[ROWS] = { 0 };
     uint32_t behind = look(p, s * STRIP_STEP + 100, 12);
@@ -255,7 +257,7 @@ static char kind_of(struct picture *p, int s) {
         }
     }
     int line_on_top = longest[TOP] >= 12 && count[UPPER] <= 5;
-    int line_below = longest[BASE] >= 11 && count[GAP] == 0;
+    int line_below = longest[BASE] >= 11 && count[MAIN_GAP] == 0;
     if (line_on_top && !line_below && longest[MIDDLE] >= 12 && longest[BASE] <= 5 && count[UPPER] >= 3) {
         return 'B';
     } else if (line_on_top && !line_below && longest[MIDDLE] >= 4 && longest[MIDDLE] <= 9 && longest[BASE] >= 7 && count[UPPER] <= 3) {
@@ -312,7 +314,7 @@ void meters_read_mixer(struct picture *p, struct strip strips[METER_STRIPS]) {
     }
     for (int s = 0; s < METER_STRIPS; ++s) {
         for (int side = 0; side < 2; ++side) {
-            strips[s].level[side] = strips[s].used ? bar_level(p, columns[side] + s * STRIP_STEP, BOTTOM_ROW, strips[s].color) : 0;
+            strips[s].level[side] = strips[s].used ? bar_level(p, columns[side] + s * STRIP_STEP, BOTTOM_ROW, METER_FULL, strips[s].color) : 0;
         }
     }
 }
@@ -347,28 +349,81 @@ int meters_effects_strips(struct picture *p, char strips[METER_STRIPS][METER_STR
 }
 
 // ---------------------------------------------------------------- the Main page
-#define MAIN_CAP_ROW 120                     /* the colored line on top of each of the two meters */
-#define MAIN_BOTTOM_ROW 730                  /* the row under the bars */
+// Its two channel strips are narrow, or wide after a tap on their icons. In both, thin and lighter bars beside the
+// meter show the input. The wide strips keep the meter in its place on all four of their tabs.
+#define CAP_ROW 120                          /* the colored line on top of each strip */
+#define MAIN_STRIP 0x242428
+#define MAIN_GAP 0x171717
 
-static const int main_caps[2] = { 150, 220 };
-static const int main_columns[2][2] = { { 140, 160 }, { 210, 228 } };
+struct main_page {
+    int caps[2][2];                          /* two places on each strip's colored line */
+    int columns[2][2];                       /* inside its two bars */
+    int bottom, full;                        /* the row under the bars, and how many they have */
+    int panel[3][2], gap[3][2];              /* places on the strips, and beside and below them */
+    int icon[2];                             /* the corner of the right strip's icon */
+};
+static const struct main_page narrow = { { { 126, 178 }, { 194, 246 } }, { { 140, 160 }, { 210, 228 } }, 730, METER_FULL,
+    { { 122, 400 }, { 248, 200 }, { 248, 400 } }, { { 185, 400 }, { 256, 400 }, { 220, 733 } }, { 198, 142 } };
+static const struct main_page wide = { { { 126, 380 }, { 398, 650 } }, { { 145, 157 }, { 417, 429 } }, 674, 362,
+    { { 380, 212 }, { 650, 212 }, { 386, 726 } }, { { 390, 400 }, { 664, 400 }, { 500, 733 } }, { 412, 148 } };
 
-int meters_main_shown(struct picture *p) {
-    // The main output's gray, the panels and the gaps beside and below them.
-    if (!near(look(p, main_caps[1], MAIN_CAP_ROW), 162, 169, 173) || !near(look(p, 215, MAIN_BOTTOM_ROW - 2), 162, 169, 173) ||
-        !near(look(p, 122, 400), 36, 36, 40) || !near(look(p, 248, 200), 36, 36, 40) ||
-        !near(look(p, 185, 400), 23, 23, 23) || !near(look(p, 220, MAIN_BOTTOM_ROW + 3), 23, 23, 23)) {
-        return 0;
+static int near_color(uint32_t a, uint32_t b) { return near(a, red(b), green(b), blue(b)); }
+
+static int main_fits(struct picture *p, const struct main_page *page) {
+    for (int i = 0; i < 3; ++i) {
+        if (!near_color(look(p, page->panel[i][0], page->panel[i][1]), MAIN_STRIP) ||
+            !near_color(look(p, page->gap[i][0], page->gap[i][1]), MAIN_GAP)) {
+            return 0;
+        }
     }
-    return has_track(look(p, main_caps[0], MAIN_CAP_ROW));
+    for (int m = 0; m < 2; ++m) {
+        uint32_t color = look(p, page->caps[m][0], CAP_ROW);
+        if (!has_track(color) || !near_color(look(p, page->caps[m][1], CAP_ROW), color)) {
+            return 0;
+        }
+    }
+    // The bars always have 3 rows of the strip's color. While the MPC draws them, those rows can be blank.
+    uint32_t end = look(p, page->columns[1][0], page->bottom - 2);
+    return near_color(end, look(p, page->caps[1][0], CAP_ROW)) || near_color(end, MAIN_GAP);
+}
+
+static const struct main_page *main_page_of(struct picture *p) {
+    return main_fits(p, &narrow) ? &narrow : main_fits(p, &wide) ? &wide : NULL;
+}
+
+int meters_main_shown(struct picture *p) { return main_page_of(p) != NULL; }
+
+// 1 if the right strip has the icon of a return: a line on top that turns down at its right end.
+static int is_return(struct picture *p, const struct main_page *page) {
+    int x = page->icon[0], y = page->icon[1];
+    for (int i = 1; i < 13; ++i) {
+        if (distance(look(p, x + i, y), MAIN_STRIP) < 60) {
+            return 0;
+        }
+    }
+    return distance(look(p, x + 12, y + 3), MAIN_STRIP) >= 60 && distance(look(p, x + 2, y + 3), MAIN_STRIP) < 60 &&
+           distance(look(p, x + 7, y + 3), MAIN_STRIP) < 60;
 }
 
 void meters_read_main(struct picture *p, struct strip strips[2]) {
+    memset(strips, 0, 2 * sizeof *strips);
+    const struct main_page *page = main_page_of(p);
+    if (page == NULL) {
+        return;
+    }
+    // Usually the track is on the left and the main output, in gray, on the right. After a send was touched, its return
+    // is on the right. While the left one shows a single pad or keygroup, the track is on the right.
+    int output = near(look(p, page->caps[1][0], CAP_ROW), 162, 169, 173);
+    int track = output || is_return(p, page) ? 0 : 1;
     for (int m = 0; m < 2; ++m) {
-        strips[m].used = 1;
-        strips[m].color = look(p, main_caps[m], MAIN_CAP_ROW);
+        struct strip *strip = &strips[m == track ? 0 : 1];
+        if (m != track && !(m == 1 && output)) {
+            continue;
+        }
+        strip->used = 1;
+        strip->color = look(p, page->caps[m][0], CAP_ROW);
         for (int side = 0; side < 2; ++side) {
-            strips[m].level[side] = bar_level(p, main_columns[m][side], MAIN_BOTTOM_ROW, strips[m].color);
+            strip->level[side] = bar_level(p, page->columns[m][side], page->bottom, page->full, strip->color);
         }
     }
 }

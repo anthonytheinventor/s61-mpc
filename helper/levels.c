@@ -250,8 +250,8 @@ static void read_levels(struct picture *p, const struct mixer_view *view, int ma
     struct strip strips[METER_STRIPS];
     if (main_page) {
         meters_read_main(p, strips);
-        set_level(levels[8], &strips[1]);
-        if (view->current >= 0 && same_color(strips[0].color, view->track[view->current].color)) set_level(levels[view->current], &strips[0]);
+        if (strips[1].used) set_level(levels[8], &strips[1]);
+        if (view->current >= 0 && strips[0].used && same_color(strips[0].color, view->track[view->current].color)) set_level(levels[view->current], &strips[0]);
         return;
     }
     meters_read_mixer(p, strips);
