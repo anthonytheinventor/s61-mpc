@@ -4,7 +4,11 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 31, 2026
 
-### Demos and templates
+### [Version 0.9.1](https://github.com/anthonytheinventor/s61-mpc/releases/tag/v0.9.1)
+
+This release brings the demo and template lists and the key lights that play along.
+
+### [Demos and templates](https://github.com/anthonytheinventor/s61-mpc/commit/361d1fe)
 
 **Added**
 - The project list has a line for the demos and one for the templates that come with expansions. The right screen names the expansion.
@@ -17,7 +21,7 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 30, 2026
 
-### Key lights play along
+### [Key lights play along](https://github.com/anthonytheinventor/s61-mpc/commit/7aa2732)
 
 **Added**
 - The keys show the notes that the current track plays, from the arrangement and from clips. This works in every Pad Perform layout.
