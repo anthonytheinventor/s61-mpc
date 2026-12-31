@@ -583,6 +583,7 @@ int main(void) {
     put_file("root/sdcard/Expansions/Keys Demos and Templates/Demos/Pop Demo.xpj", "x", 0);
     put_file("root/storage/Expansions/Demos/Templates/House Template.xpj", "x", 0);
     put_file("root/sdcard/Songs/Demos/My Demo.xpj", "x", 0);
+    put_file("root/storage/Expansions/Demos/Expansion.xml", "<expansion><title>MPC &amp; Demos</title></expansion>", 0);
     listed = send('J', 0) == PROJECTS_THERE;
     all = projects_text();
     const char *demos = strstr(all, "demos = {"), *templates = strstr(all, "templates = {"), *mine = strstr(all, "\"Alpha\""), *lesson = strstr(all, "\"Lesson ");
@@ -591,6 +592,9 @@ int main(void) {
     for (const char *p = all; (p = strstr(p, "{ \"Lesson ")) != NULL; p++) lessons++;
     bad += expect("projects of expansions come after your own", listed && mine && lesson && demos && mine < lesson && lesson < demos && lessons == 14);
     bad += expect("demos have a list of their own, by name", demos && templates && house && pop && trap && demos < house && house < pop && pop < trap && trap < templates);
+    bad += expect("they tell which expansion they are from", house && trap && pop && strstr(house, "from = \"MPC & Demos\"") < pop && strstr(house, "from = \"MPC & Demos\"") &&
+                  strstr(pop, "from = \"Keys Demos and Templates\"") && strstr(pop, "from = \"Keys Demos and Templates\"") < trap && strstr(trap, "from = \"MPC & Demos\""));
+    bad += expect("your own are from none", strstr(mine, "from = ") > lesson && !strstr(strstr(all, "\"My Demo\""), "from = \"Songs"));
     bad += expect("templates have one too", templates && strstr(templates, "\"House Template\", \"/storage/Expansions/Demos/Templates/House Template.xpj\""));
     bad += expect("a folder Demos of your own is no expansion", strstr(all, "\"My Demo\"") && strstr(all, "\"My Demo\"") < demos);
     free(all);

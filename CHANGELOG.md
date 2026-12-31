@@ -7,7 +7,7 @@ The newest changes come first. Each heading links to its commit.
 ### Demos and templates
 
 **Added**
-- The project list has a line for the demos and one for the templates that come with expansions.
+- The project list has a line for the demos and one for the templates that come with expansions. The right screen names the expansion.
 
 **Changed**
 - Your own projects come before the projects in expansions.

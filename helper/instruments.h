@@ -10,7 +10,8 @@
 //   Y n      write an empty track file of a type, TYPE.xpm in the folder: 0 = Drum, 1 = Keygroup, 2 = Plugin,
 //            3 = MIDI, 4 = CV, 5 = Audio. Loading it changes the type of the current track
 //   J        write projects.lua: a table with the newest projects as { name, path, when, drive, path that is
-//            free for a new version }. Those in expansions come after all others. demos, templates: the same, by
+//            free for a new version }. Those in expansions come after all others
+//            and have from = the expansion's name. demos, templates: the same, by
 //            name, for the folders of that name in expansions. now: the one that is open, if known. unsaved: true if it has no file yet
 //   S n      write folder.lua: what is in folder number n, 0 = the drives, as { number = n, ... }. A folder in it is
 //            { name, its number } and a project { name, path, when }. S 0 starts the numbers again

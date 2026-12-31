@@ -142,6 +142,7 @@ static struct {
 } newest;
 
 static int ends_with(const char *name, const char *ending);
+static char *name_of(const char *path, int place);
 
 static struct stat open_before;              // OPEN_FILE when the helper started
 void projects_start(void) {
@@ -288,6 +289,22 @@ static int walk_to(const char *path) {
     return ++walked.count;
 }
 
+// The name of the expansion that a project is in. Many in a row are in the same one.
+static void put_expansion(FILE *f, const char *path) {
+    static char folder[PATH_MAX], *name;
+    const char *pack = after(path, "/Expansions/"), *end = pack ? strchr(pack + 1, '/') : NULL;
+    if (!end) return;
+    size_t n = (size_t)(end - path);
+    if (!name || strncmp(folder, path, n) != 0 || folder[n]) {
+        memcpy(folder, path, n);
+        folder[n] = 0;
+        free(name);
+        if (!(name = name_of(folder, EXPANSIONS))) abort();
+    }
+    fputs(", from = ", f);
+    put_lua(f, name, NAME);
+}
+
 static void put_project(FILE *f, const char *path, const struct stat *s, const char *drive) {
     const char *name = strrchr(path, '/') + 1;
     char when[32], version[PATH_MAX];
@@ -303,6 +320,7 @@ static void put_project(FILE *f, const char *path, const struct stat *s, const c
     put_lua(f, drive, NAME);
     fputs(", ", f);
     put_lua(f, version[0] ? version + strlen(EFFECTS_ROOT) : "", PATH_MAX);
+    put_expansion(f, path);
     fprintf(f, ", %d },\n", walk_to(path));
 }
 

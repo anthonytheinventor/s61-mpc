@@ -335,7 +335,7 @@ If you open the song while a sequence plays, F1–F8 already add to its end. Pus
 | Line | Action |
 | --- | --- |
 | Save new version | Save a copy with the next number. It never replaces a file |
-| Open a project | List the demos, the templates, and the newest projects on all drives. Projects in expansions come after your own. **Look on the drives** goes through all folders |
+| Open a project | List the demos, the templates, and the newest projects on all drives. Projects in expansions come after your own, with the name of the expansion on the right screen. **Look on the drives** goes through all folders |
 | New project | Start a project with one drum track and no sounds. It asks first, because this discards unsaved work |
 | Export mix | Open the MPC's export window |
 | Notes and automation | Open the notes |

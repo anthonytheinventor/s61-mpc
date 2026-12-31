@@ -774,6 +774,8 @@ For a calmer look, set **Lights > Keys show** to **Blue** in Setup. All keys are
 
 When the MPC asks for a project, the keyboard lists **Empty project**, **Demos**, **Templates**, and your newest projects. Turn the encoder and push it to open one.
 
+For a demo or template, the right screen names its expansion. Demos from an expansion for a larger MPC can need more memory than yours has.
+
 **Look on the drives** at the end goes through all folders. A tap on the MPC works at any time, too.
 
 @screen projects | The list of projects after power-on.

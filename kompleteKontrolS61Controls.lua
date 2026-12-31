@@ -7536,9 +7536,11 @@ projectList = function(what, projects)
     for i, project in ipairs(what == "save" and (now ~= nil and { now } or projects.unsaved and {}) or projects) do
         local name, path, when, drive, version, number = table.unpack(project);
         local to = what == "save" and version or path;
+        -- An expansion for a larger model can have demos that need more memory than there is, so its name comes first.
+        local from = what == "load" and project.from;
         lines[#lines + 1] = { what == "save" and now ~= nil and nameOf(version) or name, what == "save" and "SAVE" or "OPEN",
-            now ~= nil and path == now[2] and "Open now, saved " .. when .. "." or when .. " on " .. drive,
-            what == "save" and "Saves a copy as " .. nameOf(version) .. "." or tools.atStart and "" or "The MPC asks if your work is not saved.",
+            now ~= nil and path == now[2] and "Open now, saved " .. when .. "." or from and "From " .. from or when .. " on " .. drive,
+            what == "save" and "Saves a copy as " .. nameOf(version) .. "." or tools.atStart and (from and when .. " on " .. drive or "") or "The MPC asks if your work is not saved.",
             run = to ~= "" and (what == "load" and start.opener(path, number) or function()
                 close();
                 job = { step = what, path = to, from = path };
