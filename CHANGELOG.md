@@ -4,6 +4,12 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 31, 2026
 
+### Smooth screen on the MPC
+
+**Fixed**
+- The MPC draws its screen smoothly again while the S61 is connected. Version 0.9.1 slowed it down on drum tracks and some other tracks, and it stayed slow after you unplugged the keyboard.
+- The S61 asks the MPC for less on every page, so the MPC has more time for its own screen.
+
 ### [Scale lights, memory check, and a new job for MIDI](https://github.com/anthonytheinventor/s61-mpc/commit/c7293e0)
 
 **Added**

@@ -256,6 +256,39 @@ local texts = {};                          -- slot -> the text the screens shoul
 local sentTexts = {};                      -- slot -> the text last sent
 local readPopup;                           -- function, see below
 local slow = {};                           -- values that take a function call to read
+
+-- What the MPC's audio engine is asked for. Each answer waits for the next block of audio, 3 ms, and the MPC draws nothing
+-- meanwhile. So what each tick needs is asked for once and kept, and a tick has room for few questions. Between ticks,
+-- where a button wants to know, it is asked for again. All other values are free, the colors of the pads as well.
+local engine = { tick = 0, inTick = false, kept = {}, readAt = {}, reads = {
+    pulse = function()
+        return mpc.sequencer.PlayheadPosition(), kompleteKontrolS61Controls.timer.Now();
+    end,
+    speed = function() return mpc.sequencer.GetBPM(); end,
+    tempo = function() return mpc.project.BPM.value; end,
+    length = function() return mpc.sequencer.GetEndOrLoop(); end,
+    loopStart = function() return mpc.sequencer.GetLoopStart(); end,
+    record = function() return mpc.sequencer.RecordState.value; end,
+    overdub = function() return mpc.sequencer.OverdubState.value; end,
+    bank = function() return mpc.controlSurface.pads.CurrentBank.value; end,
+} };
+
+-- The value, no older than so many ticks: 1 = from this tick. For "pulse" also when it was read.
+function engine.get(name, ticks)
+    local at = engine.readAt[name];
+    if not engine.inTick or at == nil or engine.tick - at >= ticks then
+        local value, ms = engine.reads[name]();
+        engine.kept[name], engine.readAt[name] = value, engine.tick;
+        engine.pulseMs = ms or engine.pulseMs;
+    end
+    return engine.kept[name], engine.pulseMs;
+end
+
+-- Whether Rec or Overdub is primed or on, or with state 2, only on.
+function engine.records(ticks, state)
+    local record, overdub = engine.get("record", ticks), engine.get("overdub", ticks);
+    return state == nil and (record ~= 0 or overdub ~= 0) or record == 2 or overdub == 2;
+end
 local slowTurn = 0;
 local blinkTick = 0;
 local barKnobs = {};                       -- knob -> its Q-Link, while its position has to be read
@@ -978,6 +1011,61 @@ local function currentKeys()
     return layouts[track] ~= nil and scaleKeys(track, layouts[track], not busy) or plainScaleKeys();
 end
 
+-- The drum pads that are held: pad 1-128 -> true. Their colors do not tell, so ask in turn for the pad that was hit last and
+-- whether one of these is still down. While you play the pads, ask for both in each tick, or quick hits on one pad get lost.
+local drumPads = { held = {}, last = nil, tick = 0, turn = 0, eager = 0 };
+local eagerTicks = 60;
+local function heldDrumPads()
+    if engine.tick - drumPads.tick > 2 then              -- another track was selected meanwhile
+        drumPads.held, drumPads.last, drumPads.eager = {}, nil, 0;
+    end
+    drumPads.tick, drumPads.turn, drumPads.eager = engine.tick, drumPads.turn + 1, math.max(0, drumPads.eager - 1);
+    local known = drumPads.last;
+    if known == nil or drumPads.eager > 0 or drumPads.turn % 2 == 0 then
+        drumPads.last = mpc.controlSurface.pads.LastHitPad();
+        if known ~= nil and drumPads.last ~= known then
+            drumPads.held[drumPads.last], drumPads.eager = true, eagerTicks;
+            return drumPads.held;
+        end
+    end
+    if known ~= nil and (drumPads.eager > 0 or drumPads.turn % 2 == 1) then
+        local pads = { known };                          -- it can have been hit again
+        for pad in pairs(drumPads.held) do
+            if pad ~= known then
+                table.insert(pads, pad);
+            end
+        end
+        table.sort(pads);
+        local pad = pads[(drumPads.eager > 0 and drumPads.turn or drumPads.turn // 2) % #pads + 1];
+        local isHeld = pad >= 1 and pad <= padCount and mpc.controlSurface.pads.IsPressedVirtual(pad);
+        drumPads.held[pad] = isHeld or nil;
+        drumPads.eager = isHeld and eagerTicks or drumPads.eager;
+    end
+    return drumPads.held;
+end
+
+-- The pads that are held on other tracks: pad 1-16 of the bank -> true. A held pad glows, but so does one whose note plays.
+-- Each tick asks for one that is not known yet, or for the next of them.
+local glowing, glowTurn = {}, 0;                         -- pad -> whether it is held, or "new"
+local function heldPads()
+    local list, new = {}, nil;
+    for pad = 1, padsPerBank do
+        if mpc.controlSurface.pads[pad - 1].Colour.value & 0xFFFFFF == padSounding then
+            glowing[pad] = glowing[pad] == nil and "new" or glowing[pad];
+            new = new or glowing[pad] == "new" and pad or nil;
+            table.insert(list, pad);
+        else
+            glowing[pad] = nil;
+        end
+    end
+    if #list > 0 then
+        glowTurn = glowTurn + 1;
+        local pad = new or list[glowTurn % #list + 1];
+        glowing[pad] = mpc.controlSurface.pads.IsPressed(pad);
+    end
+    return glowing;
+end
+
 -- The notes of the pads that are held, as far as the pads tell their notes.
 local function padHits()
     local hits, track = {}, mpc.tracks.currentTrack.Index.value;
@@ -986,13 +1074,20 @@ local function padHits()
     if padsBusy[mpc.engineMode.CurrentMode.value] or not drum and (layout == nil or firstNote == nil) then
         return hits;
     end
-    local first = mpc.controlSurface.pads.CurrentBank.value * padsPerBank;
-    for pad = 1, padsPerBank do
-        if mpc.controlSurface.pads.IsPressed(pad) then
-            local note = drum and firstDrumNote + first + pad - 1 or not drum and firstNote + padSemitones(first + pad - 1, layout.byBank);
-            if note >= 0 and note < noteCount then
-                hits[note] = true;
-            end
+    local function hit(note)
+        if note >= 0 and note < noteCount then
+            hits[note] = true;
+        end
+    end
+    if drum then
+        for pad in pairs(heldDrumPads()) do
+            hit(firstDrumNote + pad - 1);
+        end
+        return hits;
+    end
+    for pad, isHeld in pairs(heldPads()) do
+        if isHeld == true then
+            hit(firstNote + padSemitones(engine.get("bank", 2) * padsPerBank + pad - 1, layout.byBank));
         end
     end
     return hits;
@@ -1372,16 +1467,15 @@ end)();
 
 ----------------------------------------- LIGHTS -----------------------------------------------
 
--- Rec and Overdub (0 = off, 1 = primed, 2 = on) and the Arpeggiator. Each takes a function call, so
--- read them in turn.
+-- Rec and Overdub (0 = off, 1 = primed, 2 = on) and the Arpeggiator.
 local function readRecording()
     blinkTick = (blinkTick + 1) % blinkTicks;
     if blinkTick % 5 == 3 then
         slow.arp = touchStrip.arpeggiatorOn();
     elseif blinkTick % 2 == 0 then
-        slow.recording = mpc.sequencer.RecordState.value;
+        slow.recording = engine.get("record", 2);
     else
-        slow.overdubbing = mpc.sequencer.OverdubState.value;
+        slow.overdubbing = engine.get("overdub", 2);
     end
 end
 
@@ -1735,7 +1829,7 @@ end
 -- Values that take a function call. While playing, the position is read every time and the others now
 -- and then.
 local function readPosition()
-    local pulse = math.max(0, mpc.sequencer.PlayheadPosition());
+    local pulse = math.max(0, (engine.get("pulse", 1)));
     slow.bar = pulse // pulsesPerBar + 1;
     followBeat(pulse);
     slow.onBeat = pulse % pulsesPerQuarter < pulsesPerQuarter / 4 and pulse ~= slow.pulse;     -- it stands still in a count-in
@@ -1754,8 +1848,8 @@ local function readPosition()
 end
 local function readLength()
     local looping = mpc.sequencer.Loop.value;
-    slow.first = looping and mpc.sequencer.GetLoopStart() or 0;
-    slow.length = mpc.sequencer.GetEndOrLoop();
+    slow.first = looping and engine.get("loopStart", 1) or 0;
+    slow.length = engine.get("length", 1);
     followSignature(looping, slow.length);
 end
 local slowReads = {
@@ -2402,7 +2496,7 @@ function display.update()
     setText(slots.presetNumber, plugin and current.PluginPresetIndex.value + 1 or "");
     setText(slots.position, slow.position or "1 1 " .. display.ticksText(0));
     setText(slots.playing, mpc.sequencer.Playing.value and "1" or "0");
-    setText(slots.tempo, string.format("%.2f", mpc.project.BPM.value));
+    setText(slots.tempo, string.format("%.2f", (engine.get("tempo", 5))));
     setText(slots.division, slow.division or "");
     setText(slots.swing, kompleteKontrolS61.SwingText(slow.swing or 0));
     setText(slots.progress, slow.progress or 0);
@@ -3147,7 +3241,7 @@ effects.tell = tell;
 
 -- The MPC stands still while it saves or loads, and a take would miss notes.
 function effects.isRecording()
-    return mpc.sequencer.RecordState.value == 2 or mpc.sequencer.OverdubState.value == 2;
+    return engine.records(1, 2);
 end
 function effects.isBusy()
     return busy;
@@ -4548,14 +4642,17 @@ function instruments.tickNames()
     end
     known.settling = math.max(0, known.settling - 1);
     known.preset, known.listed = current.PluginPresetName.value, instruments.hasPresets();
-    local needed = kind == "Plugin" and not known.sure and canRead() or
-        not known.heard and keyLights.wantNotes(known) and canRead(true);
-    if not needed or known.misses >= 2 or instruments.restsOn ~= track then
+    local needed = known.misses < 2 and (kind == "Plugin" and not known.sure and canRead() or
+        not known.heard and keyLights.wantNotes(known) and canRead(true));
+    if not needed or instruments.restsOn ~= track then
         instruments.restsOn, instruments.rests = track, 0;
         return;
     end
     instruments.rests = instruments.rests + 1;
     if instruments.rests < instruments.settles then
+        return;
+    elseif not known.heard and keyLights.padIsHeld() then
+        instruments.rests = 0;                           -- look again after as long a rest
         return;
     end
     known.sure, known.heard = true, true;                -- unless something changes them meanwhile
@@ -4666,7 +4763,7 @@ local function arrangementOf(known, column)
         local matrix = mpc.clipMatrix;
         local size = matrix.GetSelectedClipColumn() == column and matrix.GetSelectedClipRow() == 0 and
             matrix.selectedClip.events.GetSize() or nil;
-        local length, best, several = mpc.sequencer.GetEndOrLoop(), 0, false;
+        local length, best, several = engine.get("length", 5), 0, false;
         for sequence, clip in pairs(sequencesHere) do
             if size ~= nil and clip.count == size or size == nil and clip.count > 0 then
                 local fits = (clip.to == length and 2 or 1) + (sequence == known.sequence and 0.5 or 0);
@@ -4728,7 +4825,7 @@ local function followClips(pulse, moved, late)
     local stopped = matrix.AllClipsStopped();
     carried = stopped and (carried or not wereStopped and wasPlaying == true and countsOn[mpc.engineMode.CurrentMode.value] == true);
     wereStopped = stopped;
-    local arranged = carried or effects.isRecording();
+    local arranged = carried or engine.records(2, 2);
     for column = 0, count - 1 do
         local run = runs[column];
         if matrix.TrackIsPlaying(column) or matrix.TrackIsRecording(column) then
@@ -4768,7 +4865,7 @@ local function movedSince(pulse, ms, perMs)
     if math.abs(by - expected) <= slack or by >= 0 and by <= 3 * tickMs * perMs then
         return by;                                       -- the second case: a usual tick, but the clock was set
     elseif mpc.sequencer.Loop.value then
-        local length = mpc.sequencer.GetEndOrLoop() - mpc.sequencer.GetLoopStart();
+        local length = engine.get("length", 1) - engine.get("loopStart", 1);
         if length > 0 then
             local round = by + length * math.max(1, math.floor((expected - by) / length + 0.5));
             if math.abs(round - expected) <= slack then
@@ -4781,8 +4878,9 @@ end
 
 -- The place in the sequence, or nil if it is not known.
 local function placeInSequence(pulse)
-    local length = mpc.sequencer.GetEndOrLoop();
-    if not countsOn[mpc.engineMode.CurrentMode.value] then
+    local counts = countsOn[mpc.engineMode.CurrentMode.value];
+    local length = engine.get("length", counts and 1 or 10);
+    if not counts then
         pass.from, pass.length = 0, length;
         return pulse;
     end
@@ -4840,7 +4938,7 @@ end
 -- Notice when the current track has other notes than those read.
 local function watch(track, column)
     watched, steady, editing = watched + 1, steady + 1, isEditing() and editedTicks or math.max(0, editing - 1);
-    local isTake = mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0;
+    local isTake = engine.records(2);
     taken = taken or isTake;
     if watched % checkTicks ~= 0 then
         return;
@@ -4874,19 +4972,18 @@ end
 
 -- Whether to read the notes of the current track now, as far as the MPC is concerned.
 function keyLights.wantNotes(known)
-    if options.keys == setup.keysOff or
-        mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0 then
-        return false;
-    elseif editors[mpc.engineMode.CurrentMode.value] and not known.sooner and
-        (steady < handsOffTicks or known.notes ~= nil and not mpc.sequencer.Playing.value) then
-        return false;
-    end
+    return options.keys ~= setup.keysOff and not (editors[mpc.engineMode.CurrentMode.value] and not known.sooner and
+        (steady < handsOffTicks or known.notes ~= nil and not mpc.sequencer.Playing.value)) and not engine.records(2);
+end
+
+-- Whether a pad is held. A hit can get lost while the MPC saves, so ask right before, and not in each tick: it takes long.
+function keyLights.padIsHeld()
     for pad = 1, 16 do
         if mpc.controlSurface.pads.IsPressed(pad) then
-            return false;                                -- a hit can get lost while the MPC saves
+            return true;
         end
     end
-    return true;
+    return false;
 end
 
 -- Each tick, before the key lights are sent.
@@ -4905,8 +5002,8 @@ function keyLights.follow()
         end
         return;
     end
-    local pulse, ms = mpc.sequencer.PlayheadPosition(), kompleteKontrolS61Controls.timer.Now();
-    local perMs = mpc.sequencer.GetBPM() * pulsesPerQuarter / 60000;
+    local pulse, ms = engine.get("pulse", 1);
+    local perMs = engine.get("speed", 5) * pulsesPerQuarter / 60000;
     local stands = pulse == lastPulse;                   -- in a count-in
     followClips(pulse, movedSince(pulse, ms, perMs), lateMs * perMs);
     local inSequence = placeInSequence(pulse);
@@ -4915,7 +5012,8 @@ function keyLights.follow()
         return;
     end
     sounds, soundsFor = {}, track.Name.value;
-    local run, ahead = runs[column], aheadMs * perMs;
+    local since = (kompleteKontrolS61Controls.timer.Now() - ms) & 0xFFFFFFFF;            -- the MPC played on
+    local run, ahead = runs[column], (aheadMs + (since < tickMs and since or 0)) * perMs;
     if run == nil or run.row == nil or stands or track.Mute.value then
         return;
     elseif run.row == 0 then
@@ -5390,7 +5488,7 @@ local function samePlace(other)
 end
 
 local function isRecording()
-    return mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0;
+    return engine.records(1);
 end
 
 local function byTime(a, b)
@@ -7198,7 +7296,7 @@ function arrange.update()
         local zoom, scroll = qlink("HORIZONTAL ZOOM"), qlink("VERTICAL SCROLL");
         arrange.readable = zoom ~= nil and zoom.ValueString.value == "0%" and scroll ~= nil and scroll.ValueString.value == "0%";
     end
-    local primed = mpc.sequencer.RecordState.value ~= 0;
+    local primed = engine.get("record", 2) ~= 0;
     if primed and not wasPrimed then
         show("Recording", mpc.clipMatrix.GetSelectedClipRow() > 0 and clips.shortTarget() or punch.on and "bar " .. punch.from .. " to " .. punch.to or
             mpc.sequencer.Loop.value and "loops bar " .. song.from .. " to " .. song.to or "the song grows");
@@ -7362,7 +7460,7 @@ function kompleteKontrolS61Controls.ArrangeKnob(knob)
     elseif knob == 6 then
         return "SONG LENGTH", song.bars .. (song.bars == 1 and " bar" or " bars"), nil;
     end
-    return "TEMPO", string.format("%.1f", mpc.project.BPM.value), nil;
+    return "TEMPO", string.format("%.1f", (engine.get("tempo", 2))), nil;
 end
 
 function arrange.reset()
@@ -13633,7 +13731,7 @@ local function clamp(value, low, high)
 end
 
 local function isPrimed()                                -- Rec waits for Play, or it records
-    return mpc.sequencer.RecordState.value ~= 0 or mpc.sequencer.OverdubState.value ~= 0;
+    return engine.records(1);
 end
 
 local function tell(text)                                -- only on the S61: the MPC has no pictures of names
@@ -13780,7 +13878,7 @@ end
 local turn = 0;                                          -- one of the other banks at a time
 local function readPads()
     turn = (turn + 1) % (most // perBank);
-    local wanted = { [turn] = true, [clamp(mpc.controlSurface.pads.CurrentBank.value, 0, most // perBank - 1)] = true };
+    local wanted = { [turn] = true, [clamp(engine.get("bank", 2), 0, most // perBank - 1)] = true };
     if now ~= nil then
         wanted[now // perBank] = true;
     end
@@ -14509,7 +14607,7 @@ local function updateSequences()
     local metronome = there and link("METRONOME ENABLE") or nil;
     local bars, from, to = there and linkText("SEQUENCE LENGTH") or "-", there and linkText("SEQUENCE LOOP START") or "-",
         there and linkText("SEQUENCE LOOP END") or "-";
-    local tempo = string.format("%.1f", mpc.project.BPM.value);
+    local tempo = string.format("%.1f", (engine.get("tempo", 2)));
     if there and now ~= nil and used[now] == false and last ~= nil and not playing() then
         -- What it gets when Rec or a knob takes it, in gray. \003 is the helper's mark for that.
         bars = last.bars ~= nil and "\003" .. last.bars or bars;
@@ -15538,7 +15636,7 @@ updateSong = function()
     local one = there and hasStep(step) and steps[step] or nil;
     setKnobs(songNames, { one ~= nil and step .. " of " .. count or there and count ~= nil and count > 0 and "End" or nil,
         one ~= nil and title(one.sequence) or nil, one ~= nil and (one.repeats == 0 and "Hold" or tostring(one.repeats)) or nil,
-        one ~= nil and tostring(step) or nil, nil, nil, string.format("%.1f", mpc.project.BPM.value), there and song ~= nil and tostring(song) or nil });
+        one ~= nil and tostring(step) or nil, nil, nil, string.format("%.1f", (engine.get("tempo", 2))), there and song ~= nil and tostring(song) or nil });
 end
 
 -------------------------------------- Each tick ---------------------------------------
@@ -15549,7 +15647,7 @@ local function followQueue()
     local from, to = known[now] or {}, known[queued] or {};
     if from.bars == nil or to.bars == nil or from.bars == to.bars and from.tempo == to.tempo then
         sure = false;
-    elseif slow.length == to.bars * pulsesPerBar and math.abs(mpc.project.BPM.value * 100 - to.tempo) < 1 then
+    elseif slow.length == to.bars * pulsesPerBar and math.abs(engine.get("tempo", 1) * 100 - to.tempo) < 1 then
         now, queued, settled, frame = queued, nil, 0, nil;
         sequences.changed = { bars = to.bars };
     end
@@ -15599,7 +15697,7 @@ function sequences.tick()
             end
         end
         -- The Q-Links' texts and the tempo follow a little later than the pads.
-        local bars, tempo = linkNumber("SEQUENCE LENGTH"), math.floor(mpc.project.BPM.value * 100 + 0.5);
+        local bars, tempo = linkNumber("SEQUENCE LENGTH"), math.floor(engine.get("tempo", 2) * 100 + 0.5);
         same = bars == read.bars and tempo == read.tempo and same + 1 or 0;
         read.bars, read.tempo = bars, tempo;
         if now ~= nil and sure and settled > 6 and expected == nil and same > 3 and job == nil and not (playing() and queued ~= nil) then
@@ -16596,6 +16694,7 @@ function grammar.safely(run)
 end
 
 function kompleteKontrolS61Controls.HandleTimer()
+    engine.tick, engine.inTick = engine.tick + 1, true;
     message.ticks = math.max(0, message.ticks - 1);
     display.sinceProgress = math.max(0, display.sinceProgress - 1);
     if mpc.engineMode.CurrentPopup.value == "Progress" then
@@ -16610,6 +16709,7 @@ function kompleteKontrolS61Controls.HandleTimer()
                 instruments.doubt();                     -- not one of our own
             end
         end
+        engine.inTick = false;
         return;
     end
     tools.progress = 0;                                  -- ticks that the MPC has shown "Progress"
@@ -16658,6 +16758,7 @@ function kompleteKontrolS61Controls.HandleTimer()
     readRecording();
     setup.saveAgain();
     updateLights();
+    engine.inTick = false;
 end
 
 function kompleteKontrolS61Controls.OnLoad()
