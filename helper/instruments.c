@@ -12,6 +12,7 @@
 
 #define _GNU_SOURCE
 #include "instruments.h"
+#include "effects.h"
 #include "library.h"
 #include "screens.h"
 
@@ -164,6 +165,71 @@ static int open_project(char *path, size_t size) {
     if (end) unescape(path, size, p + strlen(key), end);
     free(text);
     return end != NULL;
+}
+
+// The value of a text in a project, such as "scaleType": "Major". Returns 0 if it is not there.
+static int text_in(const char *data, const char *name, char *to, size_t size) {
+    const char *p = strstr(data, name);
+    if (!p) return 0;
+    p += strlen(name);
+    p += strspn(p, ": \t\r\n");
+    const char *end = *p == '"' ? strchr(++p, '"') : NULL;
+    if (!end || end == p || (size_t)(end - p) >= size) return 0;
+    memcpy(to, p, (size_t)(end - p));
+    to[end - p] = 0;
+    return 1;
+}
+
+// The scale that the MPC's Pad Perform has in a project. Returns 0 if it has none, and -1 if the file can't be read, such
+// as while the MPC writes it.
+#define PERFORM "\"padPerformSettings\""
+#define PERFORM_SIZE 2048                    /* that part of the project, and more */
+static int read_scale(const char *path, char root[8], char name[NAME]) {
+    char data[65536 + PERFORM_SIZE + 1];
+    size_t kept = 0;
+    int n, found = 0;
+    void *file = load_zlib() ? open_packed(path) : NULL;
+    if (!file) return -1;
+    while ((n = read_packed(file, data + kept, 65536)) > 0) {
+        size_t size = kept + (size_t)n;
+        data[size] = 0;
+        if (!found) {
+            char *at = memmem(data, size, PERFORM, strlen(PERFORM));
+            if (at && (size_t)(data + size - at) >= PERFORM_SIZE) found = text_in(at, "\"scaleType\"", name, NAME) && text_in(at, "\"baseNote\"", root, 8) ? 1 : -1;
+        }
+        kept = size < PERFORM_SIZE ? size : PERFORM_SIZE;    // it can begin in one part and end in the next
+        memmove(data, data + size - kept, kept);
+    }
+    data[kept] = 0;
+    if (!found) {                                            // at the very end
+        char *at = memmem(data, kept, PERFORM, strlen(PERFORM));
+        found = at && text_in(at, "\"scaleType\"", name, NAME) && text_in(at, "\"baseNote\"", root, 8);
+    }
+    return close_packed(file) != 0 || n < 0 ? -1 : found > 0;
+}
+
+// Tells the scale of the project that is open, if there is news of it: the MPC opened another one or saved this one.
+// again: in any case.
+static int tell_scale(int again) {
+    static char last[PATH_MAX];
+    static struct stat before;
+    static int told;
+    char now[PATH_MAX], path[PATH_MAX], root[8] = "C", name[NAME] = "Major";     // what a new project has
+    struct stat s = {0};
+    if (again) told = 0;
+    if (!open_project(now, sizeof now)) return 0;
+    if (now[0]) {
+        if ((size_t)snprintf(path, sizeof path, "%s%s", EFFECTS_ROOT, now) >= sizeof path || stat(path, &s) != 0) return 0;
+        if (told && strcmp(now, last) == 0 && same_file(&s, &before)) return 0;
+        int there = read_scale(path, root, name);
+        if (there < 0) return 0;                             // the next question comes soon
+        if (!there) root[0] = name[0] = 0;
+    } else if (told && !last[0]) return 0;
+    if (!write_scale(SCALE_FILE, root, name)) return 0;
+    strcpy(last, now);
+    before = s;
+    told = 1;
+    return EFFECTS_SCALE;
 }
 
 // The part of a path that follows a folder name, or NULL.
@@ -742,6 +808,10 @@ static void read_disks(void) {
 // Any folder of the drives, for a project that is not one of the newest.
 #define FOLDER_FILE EFFECTS_FOLDER "/folder.lua"             /* must match the script */
 #define FOLDER_ROWS 1000
+#define MEMORY_FILE EFFECTS_FOLDER "/memory.lua"             /* must match the script */
+#define CHECK_MS 8000
+#define SPARE (150LL << 20)                  /* for the project's tracks, effects and plugins */
+#define PACKED 10                            /* what a packed sound can grow to in memory, about */
 
 static void put_folder(FILE *f, const char *name, const char *path) {
     int number = walk_to(path);
@@ -801,19 +871,67 @@ static int tell_folder(int number) {
     return fclose(f) == 0 && rename(FOLDER_FILE ".new", FOLDER_FILE) == 0 ? FOLDER_THERE : FOLDER_FAILED;
 }
 
-// Whether a project is all there. The MPC can crash on one that was cut off, such as by switching off while it saved.
-// Only what is surely damaged fails: the MPC says itself what else it can't open.
-#define CHECK_MS 8000
-static int check_project(int number) {
+// The list of samples in a project, taken out of its text as that goes by. Mixer strips and programs have lists of the
+// same name. The one for the whole project stands right in "data", which is depth 2.
+#define SAMPLES_MAX 4000000
+struct samples { Text text; int depth, quoted, escaped, matched, is_key, wanted, open, done; };
+static void find_samples(struct samples *to, const char *data, int n) {
+    static const char key[] = "samples";
+    for (int i = 0; i < n && !to->done; i++) {
+        char c = data[i];
+        if (to->quoted) {
+            int same = !to->escaped && to->matched >= 0 && to->matched < (int)sizeof key - 1 && c == key[to->matched];
+            if (c == '"' && !to->escaped) to->quoted = 0, to->is_key = to->depth == 2 && to->matched == (int)sizeof key - 1;
+            else to->matched = same ? to->matched + 1 : -1;
+            to->escaped = c == '\\' && !to->escaped;
+        } else if (c == '"') {
+            to->quoted = 1, to->matched = to->is_key = to->wanted = 0;
+        } else if (c == ':') {
+            to->wanted = to->is_key;
+        } else if (c == '[' || c == '{') {
+            if (to->wanted && c == '[') to->open = 1;
+            to->depth++, to->wanted = to->is_key = 0;
+        } else if (c == ']' || c == '}') {
+            to->done = --to->depth == 2 && to->open;
+        } else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
+            to->wanted = to->is_key = 0;
+        }
+        if (to->open) put_n(&to->text, &c, 1);
+        if (to->text.size > SAMPLES_MAX) to->done = 1;
+    }
+}
+
+// How much memory the samples of a project take. The MPC keeps each value in 4 bytes, whatever the file has. What it
+// streams from the drive takes none.
+static long long memory_for(const char *project, const struct samples *from, long long until) {
+    const char *p = from->text.data;
+    char name[PATH_MAX], path[PATH_MAX];
+    long long bytes = 0;
+    if (!from->done || from->text.failed || !p || *p != '[') return 0;
+    for (p = space(p + 1); p && *p == '{' && now_ms() < until; p = space(p + 1)) {
+        struct sound sound;
+        string_at(member(p, "path"), name, sizeof name);
+        if (name[0] && number_at(member(p, "loadImpl"), 0) != 1 &&
+            (size_t)snprintf(path, sizeof path, "%.*s_[ProjectData]/%s", (int)strlen(project) - 4, project, name) < sizeof path && read_sound(path, &sound))
+            bytes += sound.frames > 0 ? sound.frames * sound.channels * 4 : ends_with(name, ".mp3") || ends_with(name, ".ogg") ? sound.size * PACKED : 0;
+        if (!(p = behind(p)) || *(p = space(p)) != ',') break;
+    }
+    return bytes;
+}
+
+// Reads all of a project. Returns 1 if it is all there, 0 if it is damaged, and -1 if that is not known.
+static int read_project(const char *path, long long *memory) {
     char data[65536], last = 0;
-    if (number < 1 || number > walked.count || access(walked.path[number], R_OK) != 0 || !load_zlib()) return FOLDER_THERE;
-    void *file = open_packed(walked.path[number]);
-    if (!file) return FOLDER_THERE;
+    *memory = 0;
+    void *file = access(path, R_OK) == 0 && load_zlib() ? open_packed(path) : NULL;
+    if (!file) return -1;
+    struct samples samples = {0};
     long long until = now_ms() + CHECK_MS, size = 0;
     int n, ours = 0;
     while ((n = read_packed(file, data, sizeof data)) > 0 && now_ms() < until) {
         if (size == 0) ours = n > 4 && memcmp(data, "ACVS", 4) == 0;
         size += n;
+        if (ours) find_samples(&samples, data, n);
         for (int i = n - 1; i >= 0; i--)
             if ((unsigned char)data[i] > ' ') {
                 last = data[i];
@@ -821,8 +939,42 @@ static int check_project(int number) {
             }
     }
     int whole = close_packed(file) == 0 && n == 0;
-    if (n > 0) return FOLDER_THERE;                          // a very large one on a slow drive
-    return whole && size > 0 && last != 0 && (!ours || last == '}') ? FOLDER_THERE : FOLDER_FAILED;
+    if (n > 0) whole = -1;                                   // a very large one on a slow drive
+    else whole = whole && size > 0 && last != 0 && (!ours || last == '}');
+    if (whole) *memory = memory_for(path, &samples, until);
+    free(samples.text.data);
+    return whole;
+}
+
+// What the MPC has free, in bytes, or -1.
+static long long free_memory(void) {
+    char line[128];
+    long long kb = -1;
+    FILE *f = fopen(EFFECTS_ROOT "/proc/meminfo", "re");
+    while (f && kb < 0 && fgets(line, sizeof line, f)) if (sscanf(line, "MemAvailable: %lld", &kb) != 1) kb = -1;
+    if (f) fclose(f);
+    return kb < 0 ? -1 : kb * 1024;
+}
+
+// Whether to open a project. The MPC can crash on one that was cut off, such as by switching off while it saved.
+// Only what is surely damaged fails: the MPC says itself what else it can't open. One whose samples take more memory than
+// there is can fail to load, so the user is asked first. The project that is open now makes room.
+static int check_project(int number) {
+    char now[PATH_MAX], path[PATH_MAX];
+    long long need, open = 0;
+    if (number < 1 || number > walked.count) return FOLDER_THERE;
+    int whole = read_project(walked.path[number], &need);
+    if (!whole) return FOLDER_FAILED;
+    long long room = free_memory();
+    if (room < 0 || need + SPARE <= room) return FOLDER_THERE;
+    if (open_project(now, sizeof now) && now[0] && (size_t)snprintf(path, sizeof path, "%s%s", EFFECTS_ROOT, now) < sizeof path && strcmp(path, walked.path[number]) != 0)
+        read_project(path, &open);
+    room += open - SPARE;
+    if (need <= room) return FOLDER_THERE;
+    FILE *f = fopen(MEMORY_FILE, "w");
+    if (!f) return FOLDER_THERE;
+    fprintf(f, "return { %lld, %lld }\n", need >> 20, room > 0 ? room >> 20 : 0);
+    return fclose(f) == 0 ? PROJECT_LARGE : FOLDER_THERE;
 }
 
 // ---------------------------------------------------------------- the lines of the list
@@ -1160,6 +1312,7 @@ static int write_type(int type) {
 }
 
 int instruments_command(char command, int value) {
+    if (command == 'k') return tell_scale(value);
     if (command == 'Y') return write_type(value);
     if (command == 'J') return tell_projects();
     if (command == 'S') return tell_folder(value);

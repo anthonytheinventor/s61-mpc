@@ -342,6 +342,8 @@ If you open the song while a sequence plays, F1–F8 already add to its end. Pus
 
 When you open a project, the MPC asks first if you have unsaved work. The S61 refuses a damaged file, because the MPC can crash on it. For a project from MPC 2, the MPC may ask what to import. The S61 shows that question: turn the encoder to change it, and press F4 (**DO IT**).
 
+The S61 adds up the memory that the samples of a project need before it opens one. If they may not fit, it shows both numbers, and you choose **Go back** or **Open it anyway**.
+
 ## The MPC's own pages
 
 The MPC's Browser, Sampler, Sample Edit, List Edit, and Looper appear on the S61's screens while they are open on the MPC. You see the parts you work with, large enough to read. The encoder is the MPC's data wheel, push, and cursor here.
@@ -420,11 +422,11 @@ Hold only **Shift** for half a second, and the screens list what each button doe
 | Plug-in | See [Plugin and sound settings](#plugin-and-sound-settings) | Q-Links window |
 | Mixer | Track Mixer | On the Mixer page: Out 1/2 and back. On others: Pad Mixer |
 | Instance | Sequences | Song |
-| MIDI | MIDI Learn | List Edit |
+| MIDI | Sampler | Sample Edit |
 | Setup | Options on the S61 | MPC Menu |
 | Fixed Vel | Full Level, and all keys play at 127 | Half Level, and all keys play at 64 |
 
-Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous screen. Setup has more screens for these buttons, such as Sounds and the Sampler for Instance.
+Press Scene, Pattern, Mixer, Instance, or MIDI again to return to the previous screen. Setup has more screens for these buttons, such as MIDI Learn and List Edit.
 
 The button lights follow the MPC. Rec blinks while the MPC overdubs, and Tempo blinks on the beat.
 
@@ -470,7 +472,9 @@ Its lights show what it does. With no finger on it, they show the position while
 The keys show the notes that the current track plays, from the arrangement or from a clip:
 
 - **On a drum track** each key has the color of its pad. The colors are dim, and a key lights up brightly when its pad plays, when you hit the pad, or when you press the key.
-- **On other tracks** the notes light up green. Set Pad Perform to the **Chromatic** layout to see its scale as well, with the root in red.
+- **On other tracks** the notes light up green. The scale of your project is yellow, with the root in red.
+
+To change the scale, press **Scale**. Pad Perform opens on both screens: tilt the encoder to pick the root or the scale, and turn it to change it. The keys follow at once.
 
 **Key Mode** switches the key lights on and off.
 
@@ -503,12 +507,12 @@ Press **Setup**. The top right shows the version. F1–F7 pick a tab, and the en
 | | Scene | Arrange, or another screen from the list |
 | | Pattern | Grid View, or another screen |
 | | Instance | Sequences, or another screen |
-| | MIDI | MIDI Learn, or another screen |
+| | MIDI | Sampler, or another screen |
 | Buttons with Shift | Shift + F1–F8 | Record arm, Monitor, Mute, Solo |
 | | Shift + Scene | The partner of Scene (Clip Launch), or another screen |
 | | Shift + Pattern | The partner of Pattern (Step Sequencer), or another screen |
 | | Shift + Instance | Song, or another screen |
-| | Shift + MIDI | List Edit, or another screen |
+| | Shift + MIDI | Sample Edit, or another screen |
 | Knobs | Speed | Slow, Normal, Fast. Starts on Normal |
 | | First page | Track, Effects, Q-Links 1-8, Q-Links 9-16 |
 | Touch strip | Drum tracks | Roll, Fader, Off |
@@ -521,8 +525,12 @@ Press **Setup**. The top right shows the version. F1–F7 pick a tab, and the en
 | | The MPC, for clips | Track Mixer, Clip Launch |
 | | Projects at start | On, Off |
 
-**Screens for Scene, Pattern, Instance, and MIDI:** Arrange, Grid View, Sequences, MIDI Learn, Clip Launch, Step Sequencer, List Edit, Track View, Track Mute, Pad Mixer, Sample Edit, and Sounds.
+**Screens for Scene, Pattern, and Instance:** Arrange, Grid View, Sequences, MIDI Learn, Clip Launch, Step Sequencer, List Edit, Track View, Track Mute, Pad Mixer, Sample Edit, and Sounds.
 
 **Screens for the same buttons with Shift:** Arrange, Grid View, Song, List Edit, Sampler, Looper, Track View, Track Mute, Pad Mute, Sample Edit, Next Sequence, and XYFX.
+
+**Screens for MIDI:** Sampler, Sample Edit, Arrange, Grid View, Sequences, MIDI Learn, Clip Launch, Step Sequencer, List Edit, Track Mute, Pad Mixer, and Sounds.
+
+**Screens for Shift + MIDI:** Sample Edit, Sampler, Arrange, Grid View, Song, List Edit, Looper, Track View, Track Mute, Pad Mute, Next Sequence, and XYFX.
 
 The idle screen shows a large tempo and position. The S61 keeps your options in `options.txt`, next to the scripts.

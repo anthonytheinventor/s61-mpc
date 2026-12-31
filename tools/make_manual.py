@@ -430,7 +430,7 @@ def pagemap_html(book):
     cards = [("Track", "Track page", "The current track on the knobs", "Track View", "tracks", 0), ("Browser", "Sound list", "Again: the MPC's Browser", "Save the project", "sounds", 1),
              ("Plug-in", "Settings", "Plugin, sound, or effect", "Q-Links window", "plugin", 2), ("Mixer", "Mixer page", "With the MPC's Track Mixer", "Out 1/2, or Pad Mixer", "mixer", 3),
              ("Scene", "Arrange", "The timeline", "Clips", "arrange", 4), ("Pattern", "Notes", "With the MPC's Grid View", "Step Sequencer", "notes", 5),
-             ("Instance", "Sequences", "With Next Sequence", "Song", "sequences", 6), ("MIDI", "MIDI Learn", "On the MPC", "List Edit", "mpcpages", 7),
+             ("Instance", "Sequences", "With Next Sequence", "Song", "sequences", 6), ("MIDI", "Sampler", "The MPC's own page", "Sample Edit", "mpcpages", 7),
              ("Setup", "Options", "Seven tabs", "MPC Menu", "setup", 2)]
     o = ['<div class="map"><div class="card wide"><div><kbd>Page</kbd></div><div class="pages">'
          '<span>TRACK<i>Preset, volume, pan, monitor, sends</i></span><span>EFFECTS<i>Four slots</i></span><span>Q-LINKS 1-8<i>The first eight</i></span><span>Q-LINKS 9-16<i>The other eight</i></span></div></div>']

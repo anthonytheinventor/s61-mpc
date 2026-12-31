@@ -23,6 +23,7 @@ void display_levels(const struct mixer_view *view, const int levels[9][2]);
 // For the same thread: the number of the MPC's window that the page popup wants a copy of, or 0. Each new
 // one gets a new number.
 unsigned display_window(void);
+int display_window_is(const char *name);     /* whether that is the window with this name */
 // Whether that window is a plugin's page: 0 = no, 1 = yes, 2 = and one of the S61's knobs is in use; or, below 0, one
 // of the MPC's own pages, - MPC_BROWSER and so on, see window.h. The
 // pointer is on it at x and y, or x < 0.

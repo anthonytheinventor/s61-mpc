@@ -719,6 +719,25 @@ local padsBusy = {
     ["MIDI Learn"] = true, ["Next Sequence"] = true, ["Song"] = true,
 };
 
+-- The scales of the MPC's Pad Perform: which of the 12 semitones from the root are in each, as its pads show them.
+local scales = {
+    ["Chromatic"] = "xxxxxxxxxxxx", ["Major"] = "x.x.xx.x.x.x", ["Natural Minor"] = "x.xx.x.xx.x.",
+    ["Harmonic Minor"] = "x.xx.x.xx..x", ["Pentatonic Major"] = "x.x.x..x.x..", ["Pentatonic Minor"] = "x..x.x.x..x.",
+    ["Dorian"] = "x.xx.x.x.xx.", ["Phrygian"] = "xx.x.x.xx.x.", ["Lydian"] = "x.x.x.xx.x.x", ["Mixolydian"] = "x.x.xx.x.xx.",
+    ["Aeolian"] = "x.xx.x.xx.x.", ["Locrian"] = "xx.x.xx.x.x.", ["Blues"] = "x..x.xxx..x.", ["Flamenco"] = "xx..xx.xx..x",
+    ["Gypsy"] = "x.xx..xxx.x.", ["Hungarian Gypsy"] = "x.xx..xxx..x", ["Persian"] = "xx..xxx.x..x",
+    ["Major Bebop"] = "x.x.xx.xxx.x", ["Whole Tone"] = "x.x.x.x.x.x.",
+};
+local letters = { C = 0, D = 2, E = 4, F = 5, G = 7, A = 9, B = 11 };
+local scaleTypes = { ["Plugin"] = true, ["Keygroup"] = true, ["MIDI"] = true, ["CV"] = true };
+local askTicks = 100;                      -- the helper looks for news of the project's scale this often
+keyLights.firstAnswer = 10;                -- of the helper: the project's scale is in the first file, and the one
+                                           -- that Pad Perform shows in the second
+local scaleFiles = { "/tmp/s61fx/scale.lua", "/tmp/s61fx/scalenow.lua" };
+
+local scale = nil;                         -- the MPC's: { root = 0-11, name = "C Major", has = one of scales }, or nil
+local untilAsked = 0;                      -- ticks
+local askAnyway = true;                    -- we know nothing yet
 local pads = {};                           -- pad 0-127 -> its color now
 local layouts = {};                        -- track index -> how its pads map to notes, see findLayout
 local drumLights = {};                     -- track index -> the color of each note, or false
@@ -888,7 +907,49 @@ local function scaleKeys(track, layout, showSounding)
     return lights;
 end
 
--- The key lights for the current track as its pads tell them, one for each note, or nil if they do not tell the notes.
+-- The scale without the help of the pads, which tell it only in the Chromatic layout.
+local function plainScaleKeys()
+    if scale == nil or options.keys ~= setup.keysScale or not scaleTypes[mpc.tracks.currentTrack.Type.value] then
+        return nil;
+    end
+    local lights = {};
+    for note = 0, noteCount - 1 do
+        local semitone = (note - scale.root) % 12;
+        lights[note + 1] = semitone == 0 and keyLight(red) or scale.has:sub(semitone + 1, semitone + 1) == "x" and keyLight(yellow) or keyOff;
+    end
+    return lights;
+end
+
+-- The helper reads the scale from the file of the open project, and off the MPC's screen while Pad Perform is open.
+function keyLights.askForScale()
+    untilAsked = untilAsked - 1;
+    if untilAsked <= 0 then
+        untilAsked = askTicks;
+        kompleteKontrolS61Controls.midiOut.SendMIDISysex(helperId .. "\7k" .. (askAnyway and "A" or "@"), helperPortIndex);
+        askAnyway = false;
+    end
+end
+
+-- The MPC has loaded or saved a project, or the helper is new. Without a scale here, it tells the one it told before.
+function keyLights.askSoon()
+    untilAsked, askAnyway = 0, askAnyway or scale == nil;
+end
+
+function keyLights.scaleAnswered(answer)
+    local ok, told = pcall(dofile, scaleFiles[answer - keyLights.firstAnswer + 1]);
+    if not ok or type(told) ~= "table" then
+        return;
+    end
+    local letter, sign = string.match(told[1] or "", "^([A-G])([b#]?)$");
+    local has = scales[told[2] or ""];
+    scale = letter ~= nil and has ~= nil and { root = (letters[letter] + (sign == "b" and -1 or sign == "#" and 1 or 0)) % 12,
+        name = told[1] .. " " .. told[2], has = has } or nil;
+    layouts, firstNotes, pressedKey, likelyFirstNote = {}, {}, nil, nil;
+    lastFirstNote = firstPadNote + (scale ~= nil and scale.root or 0);
+    sentKeys = nil;
+end
+
+-- The key lights for the current track, one for each note, or nil if nothing tells them.
 local function currentKeys()
     local track = mpc.tracks.currentTrack.Index.value;
     local drum = mpc.tracks.currentTrack.Type.value == "Drum";
@@ -914,7 +975,7 @@ local function currentKeys()
     else
         pressedKey = nil;
     end
-    return layouts[track] ~= nil and scaleKeys(track, layouts[track], not busy) or nil;
+    return layouts[track] ~= nil and scaleKeys(track, layouts[track], not busy) or plainScaleKeys();
 end
 
 -- The notes of the pads that are held, as far as the pads tell their notes.
@@ -1018,8 +1079,8 @@ function keyLights.toggle()
     end
     if options.keys == setup.keysOff then
         show("Key lights off");
-    elseif options.keys == setup.keysScale and currentKeys() == nil then
-        show("Key lights on", "Scale: Pad Perform Chromatic");
+    elseif options.keys == setup.keysScale and scaleTypes[mpc.tracks.currentTrack.Type.value] then
+        show("Key lights on", scale ~= nil and scale.name or "Scale: Pad Perform Chromatic");
     else
         show("Key lights on");
     end
@@ -1040,6 +1101,8 @@ function keyLights.reset()
     yours = {};
     keyLights.forgetPlaying();
     keyLights.sendAgain();
+    scale = nil;
+    keyLights.askSoon();
 end
 
 -- A note of the track starts on its own, so its pad lights up now: that tells the octave of the pads as a key does.
@@ -1750,6 +1813,7 @@ end
 
 function display.readSlowValues()
     askResolution();
+    keyLights.askForScale();
     local playing = mpc.sequencer.Playing.value;
     local calls = 0;
     slowTurn = slowTurn + 1;
@@ -2407,8 +2471,8 @@ end
 local speeds = { 0.5, 1, 2 };
 local idleMinutes = { 1, 3, 10, math.huge };
 
--- The screens for Scene, Pattern, Instance and MIDI: { the MPC's name for scripts, its name on screen }.
--- Saved by number, so the order stays. The first four are what the buttons do at first.
+-- The screens for Scene, Pattern and Instance: { the MPC's name for scripts, its name on screen }.
+-- Saved by number, so the order stays. The first three are what the buttons do at first.
 local screens = {
     { "Arrange" }, { "Grid View" }, { "Next Sequence", "Sequences" }, { "MIDI Learn" }, { "Clip Matrix", "Clip Launch" },
     { "Step Sequencer" }, { "List Edit" }, { "Track View" }, { "Track Mute" }, { "Pad Mixer" }, { "Sample Edit" },
@@ -2419,6 +2483,18 @@ local moreScreens = {
     { "Arrange" }, { "Grid View" }, { "Song" }, { "List Edit" }, { "Sampler" }, { "Looper" }, { "Track View" },
     { "Track Mute" }, { "Pad Mute" }, { "Sample Edit" }, { "Next Sequence" }, { "XYFX" },
 };
+-- MIDI has lists of its own, with what it does at first in front. They are saved from midiFrom on: smaller numbers
+-- are from a version that had the lists above for it, too, and opened MIDI Learn, and List Edit with Shift.
+local midiScreens = {
+    { "Sampler" }, { "Sample Edit" }, { "Arrange" }, { "Grid View" }, { "Next Sequence", "Sequences" }, { "MIDI Learn" },
+    { "Clip Matrix", "Clip Launch" }, { "Step Sequencer" }, { "List Edit" }, { "Track Mute" }, { "Pad Mixer" }, { "Sounds" },
+};
+local moreMidiScreens = {
+    { "Sample Edit" }, { "Sampler" }, { "Arrange" }, { "Grid View" }, { "Song" }, { "List Edit" }, { "Looper" },
+    { "Track View" }, { "Track Mute" }, { "Pad Mute" }, { "Next Sequence" }, { "XYFX" },
+};
+setup.midiFrom, setup.oldMidi = 12, 4;
+setup.before = { midi = screens, shiftMidi = moreScreens };
 local function namesOf(list)
     local names = {};
     for i, screen in ipairs(list) do
@@ -2492,7 +2568,7 @@ setup.tabs = {
         { name = "Scene", key = "scene", choices = screenNames },
         { name = "Pattern", key = "pattern", choices = screenNames, start = 2 },
         { name = "Instance", key = "instance", choices = screenNames, start = 3 },
-        { name = "MIDI", key = "midi", choices = screenNames, start = 4 },
+        { name = "MIDI", key = "midi", choices = namesOf(midiScreens), screens = midiScreens },
     },
     { title = "Buttons with Shift",
         { name = "Shift + F1-F8", key = "shiftKeys", choices = { "Record arm", "Monitor", "Mute", "Solo" },
@@ -2500,7 +2576,7 @@ setup.tabs = {
         { name = "Shift + Scene", key = "shiftScene", choices = setup.sceneNames, screens = moreScreens },
         { name = "Shift + Pattern", key = "shiftPattern", choices = setup.patternNames, screens = moreScreens, start = 2 },
         { name = "Shift + Instance", key = "shiftInstance", choices = moreScreenNames, screens = moreScreens, start = 3 },
-        { name = "Shift + MIDI", key = "shiftMidi", choices = moreScreenNames, screens = moreScreens, start = 4 },
+        { name = "Shift + MIDI", key = "shiftMidi", choices = namesOf(moreMidiScreens), screens = moreMidiScreens },
     },
     { title = "Knobs",
         { name = "Speed", key = "speed", choices = { "Slow", "Normal", "Fast" }, start = 2,
@@ -2628,7 +2704,7 @@ end
 local function save()
     local bytes = {};
     for i, key in ipairs(saved) do
-        bytes[i] = 32 + options[key] - 1 + (key == "firstPage" and setup.pagesFrom or key == "mixerPage" and clips.mixerPages * (options.clipScreen - 1) + setup.startPlaces * (options.startList - 1) or 0);
+        bytes[i] = 32 + options[key] - 1 + (key == "firstPage" and setup.pagesFrom or setup.before[key] ~= nil and setup.midiFrom or key == "mixerPage" and clips.mixerPages * (options.clipScreen - 1) + setup.startPlaces * (options.startList - 1) or 0);
     end
     kompleteKontrolS61Controls.midiOut.SendMIDISysex(helperId .. "\6" .. string.char(table.unpack(bytes)), helperPortIndex);
 end
@@ -2670,6 +2746,14 @@ function setup.load(number, value)
     end
     if key == "firstPage" then
         value = setup.oldPages[value] or value - setup.pagesFrom;
+    end
+    if setup.before[key] ~= nil then
+        local screen = value ~= setup.oldMidi - 1 and setup.before[key][value + 1] or nil;
+        value = value - setup.midiFrom;
+        for i, new in ipairs(byKey[key].screens) do
+            value = screen ~= nil and new[1] == screen[1] and i - 1 or value;
+        end
+        value = math.max(0, value);
     end
     if key == "mixerPage" and value < 2 * setup.startPlaces then
         options.startList = changed.startList and options.startList or value // setup.startPlaces + 1;
@@ -7929,16 +8013,40 @@ end
 
 -- The folders of the drives, one list for each. The helper numbers them, 0 = the drives.
 start.folderFile = "/tmp/s61fx/folder.lua";
-start.folderThere = 75;                                  -- 76: it failed
+start.folderThere = 75;                                  -- 76: it failed. 77: the project may be too large
+start.memoryFile = "/tmp/s61fx/memory.lua";
 function start.askForFolder(number, name)
     start.ask("S", number, { step = "folder", number = number, name = name, ticks = answerTicks });
     return { project = true, title = name, lines = { { "One moment...", "" } } };
+end
+
+-- Megabytes, in words.
+local function memoryText(size)
+    return size < 1000 and size .. " MB" or string.format("%.1f GB", size / 1024);
+end
+
+-- The samples of a project need more memory than there is.
+function start.askAboutMemory(path)
+    local ok, memory = pcall(dofile, start.memoryFile);
+    ok = ok and type(memory) == "table" and type(memory[1]) == "number" and type(memory[2]) == "number";
+    enter({ project = true, title = nameOf(path), lines = {
+        { "Go back", "BACK", "Its samples need " .. (ok and memoryText(memory[1]) or "a lot") .. " of memory.",
+            ok and "About " .. memoryText(memory[2]) .. " is free." or "", run = function()
+                list, job = table.remove(above), nil;
+            end },
+        { "Open it anyway", "OPEN", "The MPC may run out of memory.", "", run = function() start.load(path); end },
+    } });
 end
 
 function tools.folderAnswered(answer)
     start.asked = answer ~= nil and math.max(start.asked - 1, 0) or 0;
     if start.asked > 0 or job == nil or job.step ~= "folder" and job.step ~= "look" then
         return;                                          -- the list was closed or left meanwhile
+    elseif job.step == "look" and answer == start.folderThere + 2 then
+        local path = job.path;
+        job = nil;
+        start.askAboutMemory(path);
+        return;
     elseif job.step == "look" and answer ~= start.folderThere + 1 then
         start.load(job.path);
         return;
@@ -16394,7 +16502,9 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
         fullLevel.swallow(value > 0);
         return;
     elseif cc == effectsCC then
-        if value == display.resolution or value == display.resolution + 1 then
+        if value == keyLights.firstAnswer or value == keyLights.firstAnswer + 1 then
+            keyLights.scaleAnswered(value);
+        elseif value == display.resolution or value == display.resolution + 1 then
             display.pulsesPerTick = value == display.resolution and pulsesPerTick or 1;
         elseif value >= mirror.firstAnswer then
             mirror.answered(value - mirror.firstAnswer);
@@ -16402,7 +16512,7 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
             return;
         elseif value >= tools.firstAnswer then
             tools.answered(value);
-        elseif value == 75 or value == 76 then
+        elseif value >= 75 and value <= 77 then
             tools.folderAnswered(value);
         elseif value == sequences.answer then
             sequences.answered();
@@ -16439,6 +16549,7 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
         kompleteKontrolS61.SetSpeed(setup.speed());
         addingTrack = false;
         display.resolutionFor = nil;
+        keyLights.askSoon();
         sentTexts = {};                                  -- a helper that just started has none
         sentLights = {};
         keyLights.sendAgain();
@@ -16489,6 +16600,7 @@ function kompleteKontrolS61Controls.HandleTimer()
     display.sinceProgress = math.max(0, display.sinceProgress - 1);
     if mpc.engineMode.CurrentPopup.value == "Progress" then
         display.sinceProgress = 3;
+        keyLights.askSoon();
         grammar.safely(display.updateProgress);
         tools.sawProgress();
         if effects.mpcPopup() == "Progress" and instruments.calm == 0 then

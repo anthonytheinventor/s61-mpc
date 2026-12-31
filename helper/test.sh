@@ -21,7 +21,7 @@ wait $effects || code=1
 wait $instruments || code=1
 # The USB access, with a simulated keyboard on Linux's virtual USB port. Needs root for that port.
 if [ "$(id -u)" = 0 ] && modprobe vhci_hcd 2>/dev/null && modprobe usbhid 2>/dev/null; then
-    gcc -O1 $flags $folders -o "$out/usb" test_usb.c usb.c display.c screens.c levels.c meters.c window.c wave.c sequences.c effects.c instruments.c notes.c library.c \
+    gcc -O1 $flags $folders -o "$out/usb" test_usb.c usb.c display.c screens.c levels.c meters.c window.c wave.c sequences.c scale.c effects.c instruments.c notes.c library.c \
         -pthread -lasound -lm -ldl && python3 -I test_usb.py "$out/usb" || code=1
 else
     echo "USB test skipped: it needs root and the vhci_hcd and usbhid kernel modules"

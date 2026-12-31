@@ -28,6 +28,9 @@ void *open_packed(const char *path);          /* to read bit by bit what can be 
 int read_packed(void *file, char *to, unsigned size);            /* how many bytes: 0 at the end, -1 if it is broken */
 int close_packed(void *file);              /* not 0 if the file was cut off */
 int write_file(const char *path, const char *data, size_t size);
+int write_scale(const char *path, const char *root, const char *name);   /* for the script: { "C", "Major" }, or { "", "" } */
+#define SCALE_FILE EFFECTS_FOLDER "/scale.lua"           /* the project's, */
+#define SCALE_NOW_FILE EFFECTS_FOLDER "/scalenow.lua"    /* and what the MPC's Pad Perform shows. Must match the script */
 void look_in(const char *folder, void (*look)(const char *));    /* each folder in it */
 
 typedef struct { char *name, *path; } Entry;             /* the name as shown, the file */

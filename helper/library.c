@@ -130,6 +130,16 @@ int write_file(const char *path, const char *data, size_t size) {
     return gz_close(f) == 0 && good;
 }
 
+int write_scale(const char *path, const char *root, const char *name) {
+    char next[PATH_MAX];
+    if (strpbrk(root, "\\\"\n") || strpbrk(name, "\\\"\n")) return 0;
+    snprintf(next, sizeof next, "%s.new", path);
+    FILE *f = fopen(next, "w");
+    if (!f) return 0;
+    fprintf(f, "return { \"%s\", \"%s\" }\n", root, name);
+    return fclose(f) == 0 && rename(next, path) == 0;
+}
+
 // ---------------------------------------------------------------- text
 void copy(char *to, size_t size, const char *from, size_t n) {
     if (n >= size) n = size - 1;

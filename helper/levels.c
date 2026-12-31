@@ -18,6 +18,7 @@
 #include "display.h"
 #include "effects.h"
 #include "meters.h"
+#include "scale.h"
 #include "screens.h"
 #include "sequences.h"
 #include "wave.h"
@@ -353,6 +354,22 @@ static int look_at_window(void) {
     return seen;
 }
 
+// Pad Perform is open: the script hears of each scale that it shows. The MPC may be drawing, so two looks have to agree.
+static const char *name_before, *name_told;
+static void follow_scale(void) {
+    static char root_before[3], root_told[3];
+    char root[3];
+    const char *name = scale_read(&window, root);
+    if (!name) return;
+    int settled = name == name_before && strcmp(root, root_before) == 0;
+    name_before = name;
+    strcpy(root_before, root);
+    if (!settled || (name == name_told && strcmp(root, root_told) == 0)) return;
+    name_told = name;
+    strcpy(root_told, root);
+    effects_scale_seen(root, name);
+}
+
 // Send what has changed to the S61. Returns 0 if there is no window.
 static int copy_window(unsigned number, double *wait) {
     static unsigned last;
@@ -363,6 +380,7 @@ static int copy_window(unsigned number, double *wait) {
         window_forget(&window);
         last_seen = last_new = now_ms();
         last = number;
+        name_before = name_told = NULL;
         tabs = -1;
     }
     window.page = page;
@@ -386,6 +404,7 @@ static int copy_window(unsigned number, double *wait) {
         last_new = last_seen;
     }
     window_taken(&window);
+    if (!window.page && !window.plugin && display_window_is("Pad Perform")) follow_scale();
     int now = window.page ? window_over(&window) : window.plugin ? window_tabs(&window) : tabs;
     if (now != tabs) {
         tabs = now;

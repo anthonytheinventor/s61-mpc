@@ -110,6 +110,53 @@ static int folder_number(const char *text, const char *name) {
 }
 
 // And of a project, in either file: the last thing in its line.
+static int file_is(const char *path, const char *want) {
+    char *text = read_file(path);
+    int same = text && strcmp(text, want) == 0;
+    if (!same) printf("%s: %s", path, text ? text : "not there\n");
+    free(text);
+    return same;
+}
+
+// The MPC opens a project.
+static int open_one(const char *path, int when) {
+    char text[300];
+    struct timespec t[2] = {{.tv_sec = when}, {.tv_sec = when}};
+    snprintf(text, sizeof text, "<VALUE name=\"lastProjectPath\" val=\"%s\"/>", path);
+    put_file("root/data/Settings/MPC/CurrentProject", text, 0);
+    return utimensat(AT_FDCWD, "root/data/Settings/MPC/CurrentProject", t, 0) == 0;
+}
+
+// A project with so many bytes in front of its scale. cut: that many are missing at its end.
+static int scale_project(const char *name, int before, const char *scale, const char *root, int cut) {
+    static char text[80000];
+    char path[200];
+    struct stat s;
+    int n = snprintf(text, sizeof text, "ACVS\n3.11\nSerialisableProjectData\njson\nLinux\n{\n");
+    for (int i = 0; n < before; i++) text[n++] = (char)('a' + i * i % 23);
+    n += snprintf(text + n, sizeof text - (size_t)n, "\"padPerformSettings\": {\n\"version\": 6,\n\"type\": \"Scales\",\n\"scaleType\": \"%s\",\n\"baseNote\": \"%s\"\n}\n}\n", scale, root);
+    snprintf(path, sizeof path, "root/sdcard/Scales/%s.xpj", name);
+    return write_file(path, text, (size_t)n) && stat(path, &s) == 0 && (!cut || truncate(path, s.st_size - cut) == 0);
+}
+
+// A sound of that many megabytes with nothing but a start.
+static int big_sound(const char *project, const char *name, int channels, int bytes, long long size) {
+    char path[300], folder[200];
+    unsigned char b[44] = "RIFF....WAVEfmt \x10\0\0\0\1\0", *at = b + 22;
+    unsigned value[] = {(unsigned)channels, 44100, (unsigned)(44100 * channels * bytes), (unsigned)(channels * bytes), (unsigned)(8 * bytes)}, length[] = {2, 4, 4, 2, 2};
+    snprintf(folder, sizeof folder, "root/sdcard/Scales/%s_[ProjectData]", project);
+    snprintf(path, sizeof path, "%s/%s", folder, name);
+    mkdir(folder, 0755);
+    for (int i = 0; i < 5; i++) for (unsigned k = 0; k < length[i]; k++) *at++ = (unsigned char)(value[i] >> 8 * k);
+    memcpy(b + 36, "data", 4);
+    size <<= 20;
+    for (int k = 0; k < 4; k++) b[40 + k] = (unsigned char)(size >> 8 * k);
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+    if (channels) fwrite(b, 1, sizeof b, f);
+    return fclose(f) == 0 && truncate(path, size + (channels ? 44 : 0)) == 0;
+}
+
 static int project_in(const char *text, const char *name) {
     char row[PATH_MAX];
     snprintf(row, sizeof row, "{ \"%s\", \"/", name);
@@ -729,6 +776,41 @@ int main(void) {
     if (unlink("root/sdcard/Kinds/Gone.xpj") != 0) return 1;
     bad += expect("and so is one that is gone", gone > 0 && send('s', gone) == FOLDER_THERE && send('s', 0) == FOLDER_THERE && send('s', 4000) == FOLDER_THERE);
     free(all);
+
+    // The scale of the project that is open.
+    int time_now = 1900000100;
+    bad += expect("a new project has the MPC's own scale, told once", send('k', 0) == EFFECTS_SCALE && file_is(SCALE_FILE, "return { \"C\", \"Major\" }\n") && !send('k', 0));
+    bad += expect("or again when asked", send('k', 1) == EFFECTS_SCALE && !send('k', 0));
+    mkdir("root/sdcard/Scales", 0755);
+    bad += expect("not while the MPC writes the project", open_one("/sdcard/Scales/One.xpj", ++time_now) && !send('k', 0) && scale_project("One", 100, "Lydian", "F#", 60) && !send('k', 0));
+    bad += expect("but once it is there", scale_project("One", 100, "Lydian", "F#", 0) && send('k', 0) == EFFECTS_SCALE && file_is(SCALE_FILE, "return { \"F#\", \"Lydian\" }\n") && !send('k', 0));
+    bad += expect("and after each change", scale_project("One", 120, "Blues", "Bb", 0) && send('k', 0) == EFFECTS_SCALE && file_is(SCALE_FILE, "return { \"Bb\", \"Blues\" }\n"));
+    int anywhere = 1;
+    for (int before = 65536 - 700; before < 65536 + 100; before += 23)
+        anywhere = anywhere && scale_project("One", before, "Dorian", "A", 0) && send('k', 0) == EFFECTS_SCALE && file_is(SCALE_FILE, "return { \"A\", \"Dorian\" }\n") &&
+                   scale_project("One", before, "Gypsy", "E", 0) && send('k', 0) == EFFECTS_SCALE && file_is(SCALE_FILE, "return { \"E\", \"Gypsy\" }\n");
+    bad += expect("wherever it is in the file", anywhere);
+    put_file("root/sdcard/Scales/None.xpj", "<?xml version=\"1.0\"?><MPCVObject></MPCVObject>\n", 0);
+    bad += expect("one without a scale", open_one("/sdcard/Scales/None.xpj", ++time_now) && send('k', 0) == EFFECTS_SCALE && file_is(SCALE_FILE, "return { \"\", \"\" }\n") && !send('k', 0));
+
+    // The memory that its samples need.
+    mkdir("root/proc", 0755);
+    int made = big_sound("Large", "A.wav", 2, 2, 400) && big_sound("Large", "B.wav", 2, 2, 400) && big_sound("Large", "C.mp3", 0, 0, 1) && big_sound("Other", "A.wav", 1, 3, 75);
+    put_file("root/sdcard/Scales/Large.xpj", "ACVS\n3.11\nSerialisableProjectData\njson\nLinux\n{\n\"data\": {\n\"mixer\": { \"name\": \"samples\", \"input\": { \"samples\": [] }, \"samples\": [ { \"path\": \"A.wav\" }, { \"path\": \"A.wav\" } ] },\n\"name\": \"samples\", \"tags\": [ \"samples\", \"{\" ],\n\"samples\": [\n"
+             "{ \"version\": 1, \"name\": \"a ] \\\" }\", \"path\": \"A.wav\", \"loadImpl\": 0, \"metadata\": { \"tune\": [ 1 ] } },\n{ \"path\": \"B.wav\", \"loadImpl\": 1 },\n"
+             "{ \"path\": \"Gone.wav\" },\n{ \"path\": \"C.mp3\", \"loadImpl\": -1 }\n],\n\"tracks\": [ { \"samples\": [ { \"path\": \"A.wav\" } ] } ]\n}\n}\n", 1);
+    put_file("root/sdcard/Scales/Other.xpj", "ACVS\n3.11\nSerialisableProjectData\njson\nLinux\n{\n\"data\": {\n\"samples\": [ { \"path\": \"A.wav\" } ]\n}\n}\n", 1);
+    listed = send('J', 0) == PROJECTS_THERE;
+    all = projects_text();
+    int large = project_in(all, "Large"), other = project_in(all, "Other");
+    free(all);
+    bad += expect("without a word about the memory there is no warning", made && listed && large > 0 && other > 0 && send('s', large) == FOLDER_THERE);
+    put_file("root/proc/meminfo", "MemTotal: 2000000 kB\nMemFree: 1 kB\nMemAvailable:  1000000 kB\n", 0);
+    bad += expect("nor if there is enough", send('s', large) == FOLDER_THERE);
+    put_file("root/proc/meminfo", "MemTotal: 2000000 kB\nMemFree: 1 kB\nMemAvailable:  900000 kB\n", 0);
+    bad += expect("a project that needs more", send('s', large) == PROJECT_LARGE && file_is(MEMORY_FILE, "return { 810, 728 }\n") && send('s', other) == FOLDER_THERE);
+    bad += expect("the open one makes room", open_one("/sdcard/Scales/Other.xpj", ++time_now) && send('s', large) == FOLDER_THERE);
+    bad += expect("but not for itself", open_one("/sdcard/Scales/Large.xpj", ++time_now) && send('s', large) == PROJECT_LARGE && file_is(MEMORY_FILE, "return { 810, 728 }\n"));
 
     // Many of them.
     for (int i = 0; i < 1500; i++) {

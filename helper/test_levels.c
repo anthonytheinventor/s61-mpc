@@ -7,6 +7,7 @@
 #include "meters.c"
 #include "window.c"
 #include "wave.c"
+#include "scale.c"
 
 #include <signal.h>
 #include <stdarg.h>
@@ -37,6 +38,10 @@ static uint32_t s61[COPY_ROWS][CANVAS_W];
 static volatile int plugin_page, pointer_x = -1, pointer_y;
 static int said = -1;
 void effects_say(int answer) { said = answer; }
+static char scale_seen[40];
+static int scales_seen, pad_perform;
+void effects_scale_seen(const char *root, const char *name) { snprintf(scale_seen, sizeof scale_seen, "%s %s", root, name), scales_seen++; }
+int display_window_is(const char *name) { return pad_perform && strcmp(name, "Pad Perform") == 0; }
 int display_plugin(int pointer[2]) {
     pointer[0] = pointer_x, pointer[1] = pointer_y;
     return plugin_page;
@@ -346,6 +351,42 @@ static void draw_window(int left, int top, int right, int bottom) {
     for (int i = 0; i < 9; i++) fill(left + 30 + 14 * i, top + 26, 9, 18, 0xFFFFFF);
     fill(right - 50, top + 25, 20, 20, 0xFFFFFF);
 }
+// The root and the scale of Pad Perform.
+static void draw_scale(char letter, char sign, const char *name, int marked) {
+    uint32_t back = marked ? 0x2D2D2D : 0x181818;
+    fill(61, 346, 114, 54, back);
+    fill(177, 346, 230, 54, 0x181818);
+    for (int y = 0; letter && y < LETTER_ROWS; y++)
+        for (int x = 0; x < LETTER_COLUMNS; x++) if (letter_shapes[letter - 'A'][y] >> x & 1) page[LETTER_Y + y][LETTER_X + x] = 0xFFFFFF;
+    if (sign == 'b') fill(86, 363, 3, 21, 0xFFFFFF), fill(89, 370, 9, 3, 0xFFFFFF), fill(89, 381, 9, 3, 0xFFFFFF);
+    if (sign == '#') fill(86, 369, 15, 3, 0xFFFFFF), fill(86, 376, 15, 3, 0xFFFFFF), fill(90, 363, 2, 21, 0xFFFFFF), fill(96, 363, 2, 21, 0xFFFFFF);
+    for (size_t i = 0; i < sizeof scale_shapes / sizeof scale_shapes[0]; i++)
+        for (int x = 0; strcmp(name, scale_shapes[i].name) == 0 && scale_shapes[i].columns[x]; x++) fill(NAME_X + x, 362, 1, scale_shapes[i].columns[x] - 'A', 0xFFFFFF);
+    fill(150, 368, 10, 5, marked ? 0xFFFFFF : 0x404040);         // the arrow that opens a list
+}
+static void check_scales(void) {
+    static struct window w;
+    int wrong = 0;
+    for (size_t i = 0; i < sizeof scale_shapes / sizeof scale_shapes[0]; i++)
+        for (char letter = 'A'; letter <= 'G'; letter++)
+            for (int sign = 0; sign < 3; sign++) {
+                char root[3] = "", want[3] = {letter, "\0#b"[sign], 0};
+                draw_scale(letter, "\0#b"[sign], scale_shapes[i].name, (int)i & 1);
+                memcpy(w.copy, page, sizeof page);
+                const char *name = scale_read(&w, root);
+                wrong += !name || strcmp(name, scale_shapes[i].name) != 0 || strcmp(root, want) != 0;
+            }
+    expect("each scale and root is told from the others", !wrong);
+    memset(w.copy, 255, sizeof w.copy);
+    char root[3];
+    int white = scale_read(&w, root) == NULL;
+    memset(w.copy, 0, sizeof w.copy);
+    int black = scale_read(&w, root) == NULL;
+    draw_scale(0, 0, "Major", 0);
+    memcpy(w.copy, page, sizeof page);
+    expect("no scale without a name and a root", white && black && !scale_read(&w, root));
+}
+
 // Something like a line of text, and a box like the one around the field with the cursor.
 static void draw_words(int x, int y, int letters, uint32_t color) {
     for (int i = 0; i < letters; i++) fill(x + 13 * i, y, i % 5 == 4 ? 0 : 3 + i % 6, 22, color);
@@ -1300,6 +1341,23 @@ static void test_thread(void) {
     window_number = 2;
     usleep(400000);
     expect("the next one is copied again", !copy_missing);
+    // Pad Perform tells its scale.
+    draw_window(32, 5, 1247, 732);
+    draw_scale('F', '#', "Lydian", 1);
+    show_page(0, 0);
+    pad_perform = 1;
+    window_number = 20;
+    usleep(400000);
+    expect("the script hears of the scale in Pad Perform", scales_seen == 1 && strcmp(scale_seen, "F# Lydian") == 0);
+    draw_scale('B', 'b', "Natural Minor", 0);
+    show_page(0, 0);
+    usleep(400000);
+    int second = scales_seen == 2 && strcmp(scale_seen, "Bb Natural Minor") == 0;
+    draw_scale(0, 0, "", 0);
+    show_page(0, 0);
+    usleep(300000);
+    expect("of each new one once, and of none where there is none", second && scales_seen == 2);
+    pad_perform = 0;
     // A page, then another of the same number: the script's texts come one after the other.
     draw_own_page();
     show_page(0, 0);
@@ -1379,6 +1437,8 @@ int main(void) {
     buffers[1].map = &page[0][0];
     buffer_count = 2;
 
+    check_scales();
+    memset(page, 0, sizeof page);
     // Every place the MPC can scroll to, against every group of eight on the S61.
     int numbers = 1, right = 1, alone = 1;
     for (int first = 1; first <= 121; first++) {

@@ -42,6 +42,7 @@ enum {
     INSTRUMENTS_TAB = 72,                    /* + the tab that the list shows, 0-2 */
     FOLDER_THERE = 75,                       /* S's file is there */
     FOLDER_FAILED = 76,
+    PROJECT_LARGE = 77,                      /* s: there may be too little memory. memory.lua returns the MB it needs, and those free */
     PROJECTS_THERE = 88,                     /* J's file is there */
     PROJECTS_FAILED = 89
 };

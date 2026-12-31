@@ -2,6 +2,17 @@
 
 The newest changes come first. Each heading links to its commit.
 
+## Unreleased
+
+### Scale lights, memory check, and a new job for MIDI
+
+**Added**
+- The keys show the scale of your project in every Pad Perform layout, on plugin, keygroup, MIDI, and CV tracks. They follow while you change the root or the scale in Pad Perform.
+- The S61 checks how much memory the samples of a project need before it opens one. If they may not fit, it asks first.
+
+**Changed**
+- **MIDI** opens the Sampler, and **Shift + MIDI** opens Sample Edit. MIDI Learn and List Edit are still in **Setup > Buttons**.
+
 ## December 31, 2026
 
 ### [Version 0.9.1](https://github.com/anthonytheinventor/s61-mpc/releases/tag/v0.9.1)

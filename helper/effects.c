@@ -943,7 +943,7 @@ static int carry_out(char command, int a, int b) {
         return a;
     }
     if (command == 'Y' || (instruments_open() && command == 'P')) unlink(KEEP);          // the script has it written again
-    if (command == 'Y' || command == 'J') return instruments_command(command, a);
+    if (command == 'Y' || command == 'J' || command == 'k') return instruments_command(command, a);
     if (command == 'S' || command == 's') return instruments_command(command, 64 * a + b);
     if (command == 'a' || (instruments_open() && strchr("TFRLPCA", command))) return instruments_command(command, a);
     if (command == 'O') {
@@ -1002,7 +1002,7 @@ static void *run(void *unused) {
         int last = queued == 0;
         pthread_mutex_unlock(&lock);
         unsigned char answer = (unsigned char)carry_out(command, a, b);
-        if (last) {                          // while more commands wait, the next one shows it
+        if (last && command != 'k') {        // while more commands wait, the next one shows it
             show_slots();
             if (instruments_open()) instruments_show();
             else if (list.open) show_list();
@@ -1047,6 +1047,10 @@ void effects_command(const unsigned char *bytes, unsigned n) {
 void effects_say(int answer) {
     unsigned char byte = (unsigned char)answer;
     if (answers[1] >= 0 && write(answers[1], &byte, 1) != 1) logf_("effects: answer lost");
+}
+
+void effects_scale_seen(const char *root, const char *name) {
+    if (write_scale(SCALE_NOW_FILE, root, name)) effects_say(EFFECTS_SCALE_NOW);
 }
 
 int effects_fd(void) { return answers[0]; }

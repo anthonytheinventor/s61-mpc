@@ -36,6 +36,7 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   W a b    read the notes of a clip, see notes.h
 //   J        list the projects, see instruments.h
 //   H        does the MPC count a quarter note as 96 or as 960 ticks (Display Resolution)? Asks its settings file
+//   k a      the scale of the project, if there is news of it. a = 1: in any case. See tell_scale in instruments.c
 //   S a b    what is in folder 64 * a + b, see instruments.h
 void effects_command(const unsigned char *bytes, unsigned n);
 
@@ -50,6 +51,8 @@ enum {
     EFFECTS_UNREAD = 7,                      /* there is no now.xfx to show */
     EFFECTS_PAGES = 8,                       /* V's answer is in pages.lua */
     EFFECTS_STRIPS = 9,                      /* U's in strips.lua */
+    EFFECTS_SCALE = 10,                      /* k's in scale.lua */
+    EFFECTS_SCALE_NOW = 11,                  /* the MPC's Pad Perform shows the one in scalenow.lua */
     EFFECTS_SOUND = 14,                      /* D's in sound.lua */
     EFFECTS_SEQUENCES = 15,                  /* what is on the MPC's Next Sequence or Song screen is in sequences.lua */
     EFFECTS_SHOWN = 16,                      /* + 1, 2, 4 and 8 for the slots that have an effect */
@@ -65,7 +68,8 @@ enum {
     PLUGIN_TABS = 96                         /* + window_tabs, see window.h: when a plugin's page is copied */
 };
 int effects_fd(void);                        /* readable while there is an answer, or -1 */
-void effects_say(int answer);                /* from another thread */
+void effects_say(int answer);                /* from another thread, */
+void effects_scale_seen(const char *root, const char *name);         /* and so is this: on the MPC's screen */
 int effects_answer(void);                    /* the next one, or 0 */
 
 #endif

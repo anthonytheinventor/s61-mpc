@@ -303,6 +303,13 @@ unsigned display_window(void) {
     return wanted;
 }
 
+int display_window_is(const char *name) {
+    pthread_mutex_lock(&lock);
+    int same = strcmp(texts[S_PAGE], "popup") == 0 && strcmp(texts[S_WINDOW], name) == 0;
+    pthread_mutex_unlock(&lock);
+    return same;
+}
+
 int display_plugin(int pointer[2]) {
     pthread_mutex_lock(&lock);
     int plugin = strcmp(texts[S_PAGE], "plugin") != 0 ? 0 : texts[S_PAGES][0] ? -atoi(texts[S_PAGES]) : texts[S_FOCUS][0] ? 2 : 1;

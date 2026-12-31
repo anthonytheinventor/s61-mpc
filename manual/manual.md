@@ -756,7 +756,9 @@ The lights of the strip show what it does. With no finger on it, they show the p
 The keys show the notes that the current track plays, from the arrangement or from a clip.
 
 - **On a drum track** each key has the color of its pad. The colors are dim, and a key lights up brightly when its pad plays, when you hit the pad, or when you press the key.
-- **On other tracks** the notes light up green. Set the MPC's Pad Perform to the **Chromatic** layout to see its scale as well.
+- **On other tracks** the notes light up green. The scale of your project is yellow, with the root in red.
+
+To change the scale, press [[Scale]]. Pad Perform opens on both screens: tilt the encoder to pick the root or the scale, and turn it to change it. The keys follow at once.
 
 [[Key Mode]] switches the key lights on and off.
 
@@ -799,6 +801,7 @@ Press [[Shift]] + [[Clear]] outside the clip, Arrange, sequence, and song pages.
 
 - When you open a project, the MPC asks first if you have unsaved work.
 - The keyboard refuses a damaged file.
+- If the samples of a project may not fit in the MPC's memory, the keyboard shows how much they need and how much is free. Choose **Go back** or **Open it anyway**.
 - For a project from MPC 2, the MPC may ask what to import. The keyboard shows that question: turn the encoder to change it, and press [[F4]], **DO IT**.
 
 ## The MPC's own pages {#mpcpages}
@@ -867,12 +870,12 @@ The top line shortens two names: **SHIFT** and **STRIP**. The keyboard keeps you
 | | Scene | Arrange, or another screen |
 | | Pattern | Grid View, or another screen |
 | | Instance | Sequences, or another screen |
-| | MIDI | MIDI Learn, or another screen |
+| | MIDI | Sampler, or another screen |
 | [[F3]] **Buttons with Shift** | Shift + F1-F8 | Record arm, Monitor, Mute, Solo |
 | | Shift + Scene | **Arrange/Clips** (Clip Launch), or another screen |
 | | Shift + Pattern | **Grid/Steps** (Step Sequencer), or another screen |
 | | Shift + Instance | Song, or another screen |
-| | Shift + MIDI | List Edit, or another screen |
+| | Shift + MIDI | Sample Edit, or another screen |
 | [[F4]] **Knobs** | Speed | Slow, Normal, Fast. Starts on Normal |
 | | First page | Track, Effects, Q-Links 1-8, Q-Links 9-16 |
 | [[F5]] **Touch strip** | Drum tracks | Roll, Fader, Off |
@@ -894,7 +897,7 @@ The Track tab shows the settings of the current track as the MPC has them.
 {cols: 30 70}
 | For | Screens to choose from |
 | --- | --- |
-| The button alone | Arrange, Grid View, Sequences, MIDI Learn, Clip Launch, Step Sequencer, List Edit, Track View, Track Mute, Pad Mixer, Sample Edit, Sounds |
+| The button alone | Sampler ([[MIDI]] only), Arrange, Grid View, Sequences, MIDI Learn, Clip Launch, Step Sequencer, List Edit, Track View, Track Mute, Pad Mixer, Sample Edit, Sounds |
 | The button with Shift | Arrange, Grid View, Song, List Edit, Sampler, Looper, Track View, Track Mute, Pad Mute, Sample Edit, Next Sequence, XYFX |
 
 @screen setup-buttons | The Buttons tab.
@@ -935,7 +938,7 @@ The button lights follow the MPC. Rec blinks while the MPC overdubs, and Tempo b
 | [[Plug-in]] | Settings of the plugin, sound, or effect | Q-Links window |
 | [[Mixer]] | Track Mixer, with the Mixer page | On the Mixer page: Out 1/2 and back. Elsewhere: Pad Mixer |
 | [[Instance]] | Sequences | Song |
-| [[MIDI]] | MIDI Learn | List Edit |
+| [[MIDI]] | Sampler | Sample Edit |
 | [[Setup]] | Options of the keyboard | MPC Menu |
 | [[Fixed Vel]] | Full Level, and all keys play at 127 | Half Level, and all keys play at 64 |
 
@@ -970,7 +973,7 @@ The button lights follow the MPC. Rec blinks while the MPC overdubs, and Tempo b
 | The scripts stopped after an MPC crash | The MPC turns enhancements off when it restarts from a crash. Turn both switches on again |
 | The encoder does nothing on a page | Look at its lights. Red lights mean it works the MPC. Rest a finger on it to read its jobs |
 | Rec ignores the clip slot | Turn on **Use Clip Workflow** in the MPC's Preferences |
-| The key lights show no scale | Set Pad Perform to the **Chromatic** layout, and check **Lights > Keys show** in Setup |
+| The key lights show no scale | Set **Lights > Keys show** to **Scale** in Setup |
 | The touch strip does nothing on a plugin track | Touch a knob first. The strip is a fader for the knob you touched last |
 | Bars and beats look wrong in an odd time signature | Press [[Shift]] + [[Plug-in]] and [[F4]] for Project mode once. The keyboard reads the time signature there |
 | A knob on Arrange or Sequences skips its first turn | That turn switches the Q-Links to Screen mode. Turn again |
