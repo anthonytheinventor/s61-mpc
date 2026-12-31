@@ -7514,7 +7514,16 @@ local function askForProjects(what)
     return { project = true, title = what == "save" and "New version of" or "Open", lines = { { "Looking for projects...", "" } } };
 end
 
-local function projectList(what, projects)
+local projectList;
+
+-- The demos or templates of the expansions, in a list of their own.
+local function starters(title, projects, now)
+    return { title .. "...", "OPEN", #projects == 1 and "1 project." or #projects .. " projects.", into = function()
+        return projectList("load", { now = now, only = title, table.unpack(projects) });
+    end };
+end
+
+projectList = function(what, projects)
     local lines, pick, now = {}, 1, projects.now;
     if what == "save" and projects.unsaved then
         lines[1] = { "Not saved yet", "", "Shift + Browser opens the MPC's window", "to give it a name and a place." };
@@ -7540,14 +7549,25 @@ local function projectList(what, projects)
     if #lines == 0 then
         lines[1] = { "No projects", "", projects.failed and "The drives could not be read." or "None on the MPC's drives.", "" };
     end
+    if projects.only ~= nil then
+        return { project = true, title = projects.only, lines = lines, pick = pick };
+    end
     if what == "load" then
+        for _, kind in ipairs({ "Templates", "Demos" }) do
+            local those = projects[kind:lower()] or {};
+            if #those > 0 then
+                table.insert(lines, 1, starters(kind, those, now));
+                pick = pick + 1;
+            end
+        end
         lines[#lines + 1] = { "Look on the drives...", "OPEN", "All folders, for an older project.", into = function() return start.askForFolder(0, "Drives"); end };
     end
     if tools.atStart and start.isUntouched() then
         table.insert(lines, 1, start.emptyLine);
+        pick = 1;
     end
     return { project = true, title = what == "save" and "New version of" or "Open", lines = lines, pick = pick };
-end
+end;
 
 -- One of the MPC's own windows.
 local function window(name)

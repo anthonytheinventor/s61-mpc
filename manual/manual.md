@@ -772,7 +772,7 @@ For a calmer look, set **Lights > Keys show** to **Blue** in Setup. All keys are
 
 ## Open a project at power-on {#open}
 
-When the MPC asks for a project, the keyboard lists **Empty project** and your newest projects. Turn the encoder and push it to open one.
+When the MPC asks for a project, the keyboard lists **Empty project**, **Demos**, **Templates**, and your newest projects. Turn the encoder and push it to open one.
 
 **Look on the drives** at the end goes through all folders. A tap on the MPC works at any time, too.
 
@@ -786,7 +786,7 @@ Press [[Shift]] + [[Clear]] outside the clip, Arrange, sequence, and song pages.
 | Line | Action |
 | --- | --- |
 | Save new version | Save a copy with the next number. It never replaces a file |
-| Open a project | List the newest projects on all drives |
+| Open a project | List the demos, the templates, and the newest projects on all drives |
 | New project | Start with one drum track and no sounds. It asks first, because this discards unsaved work |
 | Export mix | Open the MPC's export window |
 | Notes and automation | Open the notes |

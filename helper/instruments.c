@@ -123,16 +123,21 @@ static void find_drives(void) {
 
 // ---------------------------------------------------------------- projects
 // The newest projects on the drives, each with a free name for a new version of it, and the one that is open.
+// An expansion can bring a hundred of them, so its projects come after the user's own. Its demos and templates,
+// which it keeps in folders with these names, are lists of their own.
 // A script can save and load a project, but not look into a folder, and the MPC does not tell it what is open.
 // The MPC keeps that in a file of its own, which it writes when it loads or makes a project. After it was
 // switched on, the file still tells of the time before: it counts once it has changed.
 #define OPEN_FILE EFFECTS_ROOT "/data/Settings/MPC/CurrentProject"
 #define PROJECTS_FILE EFFECTS_FOLDER "/projects.lua"         /* must match the script */
 #define PROJECTS 20
+#define STARTERS 200
 #define PROJECT_MS 4000                      /* then tell what was found so far */
 static struct {
-    struct { char *path; time_t at; int drive; } project[PROJECTS + 1];       /* newest first */
+    struct { char *path; time_t at; int drive, bought; } project[PROJECTS + 1];              /* newest first */
     int count;
+    struct { char *path; int drive; } starter[2][STARTERS];                   /* demos and templates */
+    int starters[2];
     long long until;
 } newest;
 
@@ -158,6 +163,12 @@ static int open_project(char *path, size_t size) {
     return end != NULL;
 }
 
+// The part of a path that follows a folder name, or NULL.
+static const char *after(const char *path, const char *name) {
+    const char *p = path ? strcasestr(path, name) : NULL;
+    return p ? p + strlen(name) - 1 : NULL;
+}
+
 static void look_for_projects(const char *folder, int drive, int depth) {
     DIR *d = opendir(folder);
     struct dirent *e;
@@ -171,13 +182,23 @@ static void look_for_projects(const char *folder, int drive, int depth) {
             continue;
         }
         if (stat(path, &s) != 0 || !S_ISREG(s.st_mode)) continue;
-        int at = newest.count;
-        while (at > 0 && newest.project[at - 1].at < s.st_mtime) at--;
+        const char *pack = after(path, "/Expansions/"), *inside = pack ? strchr(pack + 1, '/') : NULL;     // behind its own name
+        int kind = after(inside, "/Demos/") ? 0 : after(inside, "/Templates/") ? 1 : -1;
+        if (kind >= 0) {
+            if (newest.starters[kind] == STARTERS) continue;
+            newest.starter[kind][newest.starters[kind]].drive = drive;
+            if (!(newest.starter[kind][newest.starters[kind]++].path = strdup(path))) abort();
+            continue;
+        }
+        int at = newest.count, bought = pack != NULL;
+        while (at > 0 && (newest.project[at - 1].bought > bought ||
+                          (newest.project[at - 1].bought == bought && newest.project[at - 1].at < s.st_mtime))) at--;
         if (at == PROJECTS) continue;
         memmove(&newest.project[at + 1], &newest.project[at], (size_t)(newest.count - at) * sizeof newest.project[0]);
         newest.project[at].path = strdup(path);
         newest.project[at].at = s.st_mtime;
         newest.project[at].drive = drive;
+        newest.project[at].bought = bought;
         if (!newest.project[at].path) abort();
         if (++newest.count > PROJECTS) free(newest.project[--newest.count].path);
     }
@@ -250,11 +271,18 @@ static void put_project(FILE *f, const char *path, const struct stat *s, const c
     fprintf(f, ", %d },\n", walk_to(path));
 }
 
+static int by_file(const void *a, const void *b) {
+    const char *left = *(char *const *)a, *right = *(char *const *)b;       // the path comes first in its struct
+    int order = strcasecmp(strrchr(left, '/'), strrchr(right, '/'));
+    return order ? order : strcmp(left, right);
+}
+
 static int tell_projects(void) {
     char now[PATH_MAX], path[PATH_MAX];
     struct stat s;
     for (int i = 0; i < newest.count; i++) free(newest.project[i].path);
     newest.count = 0;
+    for (int kind = 0; kind < 2; kind++) while (newest.starters[kind] > 0) free(newest.starter[kind][--newest.starters[kind]].path);
     newest.until = now_ms() + PROJECT_MS;
     while (walked.count > 0) free(walked.path[walked.count--]);
     find_drives();
@@ -271,6 +299,14 @@ static int tell_projects(void) {
     }
     for (int i = 0; i < newest.count; i++)
         if (stat(newest.project[i].path, &s) == 0) put_project(f, newest.project[i].path, &s, drives.entry[newest.project[i].drive].name);
+    for (int kind = 0; kind < 2; kind++) {
+        qsort(newest.starter[kind], (size_t)newest.starters[kind], sizeof newest.starter[kind][0], by_file);
+        fputs(kind ? "templates = {\n" : "demos = {\n", f);
+        for (int i = 0; i < newest.starters[kind]; i++)
+            if (stat(newest.starter[kind][i].path, &s) == 0)
+                put_project(f, newest.starter[kind][i].path, &s, drives.entry[newest.starter[kind][i].drive].name);
+        fputs("},\n", f);
+    }
     fputs("}\n", f);
     return fclose(f) == 0 && rename(PROJECTS_FILE ".new", PROJECTS_FILE) == 0 ? PROJECTS_THERE : PROJECTS_FAILED;
 }

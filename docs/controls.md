@@ -328,14 +328,14 @@ If you open the song while a sequence plays, F1–F8 already add to its end. Pus
 
 ## Projects
 
-**At power-on.** When the MPC asks for a project, the S61 lists **Empty project** (one drum track, no sounds) and your newest projects. Turn the encoder and push it to open one. **Look on the drives** at the end goes through all folders. A tap on the MPC works at any time, too. To turn the list off, press **Setup** and pick **Screens**.
+**At power-on.** When the MPC asks for a project, the S61 lists **Empty project** (one drum track, no sounds), **Demos** and **Templates** from your expansions, and your newest projects. Turn the encoder and push it to open one. **Look on the drives** at the end goes through all folders. A tap on the MPC works at any time, too. To turn the list off, press **Setup** and pick **Screens**.
 
 **Project tools.** Press **Shift** + **Clear** outside the clip, arrange, sequence, and song pages, or pick **Project** in the clip or arrange tools:
 
 | Line | Action |
 | --- | --- |
 | Save new version | Save a copy with the next number. It never replaces a file |
-| Open a project | List the newest projects on all drives. **Look on the drives** goes through all folders |
+| Open a project | List the demos, the templates, and the newest projects on all drives. Projects in expansions come after your own. **Look on the drives** goes through all folders |
 | New project | Start a project with one drum track and no sounds. It asks first, because this discards unsaved work |
 | Export mix | Open the MPC's export window |
 | Notes and automation | Open the notes |

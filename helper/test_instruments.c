@@ -562,6 +562,30 @@ int main(void) {
     bad += expect("a number is only a version after a name", strstr(all, "\"/sdcard/Songs/808 2.xpj\"") && strstr(all, "\"/sdcard/Songs/Alphabet 10.xpj\"") && strstr(all, "new\" 2.xpj\""));
     bad += expect("an old note of the open project does not count", !strstr(all, "now =") && !strstr(all, "unsaved"));
     free(all);
+
+    // Expansions: many new projects of a course do not push out the user's own, and demos and templates have their own lists.
+    for (int i = 0; i < 25; i++) {
+        char name[200];
+        snprintf(name, sizeof name, "root/sdcard/Expansions/A Course/B%02d/Lesson %02d.xpj", i, i);
+        put_file(name, "x", 0);
+    }
+    put_file("root/storage/Expansions/Demos/Demos/Trap Demo.xpj", "x", 0);
+    put_file("root/storage/Expansions/Demos/Demos/House Demo.xpj", "x", 0);
+    put_file("root/sdcard/Expansions/Keys Demos and Templates/Demos/Pop Demo.xpj", "x", 0);
+    put_file("root/storage/Expansions/Demos/Templates/House Template.xpj", "x", 0);
+    put_file("root/sdcard/Songs/Demos/My Demo.xpj", "x", 0);
+    listed = send('J', 0) == PROJECTS_THERE;
+    all = projects_text();
+    const char *demos = strstr(all, "demos = {"), *templates = strstr(all, "templates = {"), *mine = strstr(all, "\"Alpha\""), *lesson = strstr(all, "\"Lesson ");
+    const char *house = strstr(all, "\"House Demo\""), *pop = strstr(all, "\"Pop Demo\""), *trap = strstr(all, "\"Trap Demo\"");
+    int lessons = 0;
+    for (const char *p = all; (p = strstr(p, "{ \"Lesson ")) != NULL; p++) lessons++;
+    bad += expect("projects of expansions come after your own", listed && mine && lesson && demos && mine < lesson && lesson < demos && lessons == 14);
+    bad += expect("demos have a list of their own, by name", demos && templates && house && pop && trap && demos < house && house < pop && pop < trap && trap < templates);
+    bad += expect("templates have one too", templates && strstr(templates, "\"House Template\", \"/storage/Expansions/Demos/Templates/House Template.xpj\""));
+    bad += expect("a folder Demos of your own is no expansion", strstr(all, "\"My Demo\"") && strstr(all, "\"My Demo\"") < demos);
+    free(all);
+    if (system("rm -r root/sdcard/Expansions/A\\ Course root/sdcard/Expansions/Keys\\ Demos\\ and\\ Templates root/storage/Expansions/Demos root/sdcard/Songs/Demos") != 0) return 1;
     put_file("root/data/Settings/MPC/CurrentProject", "<VALUE name=\"lastProjectPath\" val=\"/storage/MPC Documents/Projects/Old &amp; &quot;new&quot;.xpj\"/>", 0);
     struct timespec later[2] = {{1900000000, 0}, {1900000000, 0}};
     if (utimensat(AT_FDCWD, "root/data/Settings/MPC/CurrentProject", later, 0) != 0) return 1;

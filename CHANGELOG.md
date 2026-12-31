@@ -2,6 +2,16 @@
 
 The newest changes come first. Each heading links to its commit.
 
+## December 31, 2026
+
+### Demos and templates
+
+**Added**
+- The project list has a line for the demos and one for the templates that come with expansions.
+
+**Changed**
+- Your own projects come before the projects in expansions.
+
 ## December 30, 2026
 
 ### Key lights play along
