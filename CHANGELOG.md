@@ -4,14 +4,14 @@ The newest changes come first. Each heading links to its commit.
 
 ## January 1, 2027
 
-### Track settings, track copies, and more sequence tools
+### [Track settings, track copies, and more sequence tools](https://github.com/anthonytheinventor/s61-mpc/commit/8fe0bea)
 
 **Added**
 - The list of tracks sets the transpose, velocity, length, and color of the current track, and opens the MPC's Track Settings window.
 - The list of tracks duplicates the current track, with or without its notes.
 - The sequence tools transpose the whole sequence, switch it between its own tempo and the global one, and open the MPC's windows for copying bars, transposing notes, and the time signature.
 
-### Insert effects for keygroups
+### [Insert effects for keygroups](https://github.com/anthonytheinventor/s61-mpc/commit/eb10c2b)
 
 **Added**
 - Each keygroup has an INSERTS page with its four insert effects, their presets, on and off, and their settings. It is on F1 (GLOBAL/FX), or on F6 (EFFECTS) for Legacy keygroups.
