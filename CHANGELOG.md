@@ -4,7 +4,7 @@ The newest changes come first. Each heading links to its commit.
 
 ## December 31, 2026
 
-### Meters with wide channel strips
+### [Meters with wide channel strips](https://github.com/anthonytheinventor/s61-mpc/commit/a0b34dc)
 
 **Fixed**
 - The meters on the S61 keep moving while the wide channel strips are open on the MPC's Main page, on all four tabs.
