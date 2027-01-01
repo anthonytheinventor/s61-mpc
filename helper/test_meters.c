@@ -93,6 +93,7 @@ static void check_main(void) {
         fill(wide ? 128 : 134, wide ? 435 : 236, bottom - 10, bottom, 0x171717);
         struct picture p = { &page[0][0], 0, 0 };
         meters_read_main(&p, strips);
+        if (meters_main_width(&p) != 1 + wide) { printf("the strips of a Main page, wide %d, have width %d\n", wide, meters_main_width(&p)); ++failures; }
         if (!strips[0].used || !strips[1].used || abs(strips[0].level[0] - METER_FULL / 2) > 3) { printf("a half drawn Main page, wide %d, is not read\n", wide); ++failures; }
     }
     // Under a window the page is dimmed.
@@ -101,7 +102,7 @@ static void check_main(void) {
         for (int y = 0; y < 800; ++y) for (int x = 0; x < 1280; ++x) page[y][x] = page[y][x] >> 1 & 0x7F7F7F;
         struct picture p = { &page[0][0], 0, 0 };
         meters_read_main(&p, strips);
-        if (meters_main_shown(&p) || strips[0].used || strips[1].used) { printf("a dimmed Main page taken for the page\n"); ++failures; }
+        if (meters_main_shown(&p) || meters_main_width(&p) || strips[0].used || strips[1].used) { printf("a dimmed Main page taken for the page\n"); ++failures; }
     }
     printf("Main page: worst error %d rows, %d failures\n", worst, failures);
 }

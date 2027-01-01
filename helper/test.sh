@@ -14,7 +14,7 @@ levels=$!
 effects=$!
 (gcc -O1 $flags $folders -o "$out/instruments" test_instruments.c -ldl && "$out/instruments") &
 instruments=$!
-gcc -O2 $flags -o "$out/sequences" test_sequences.c && "$out/sequences" || code=1
+gcc -O2 $flags -o "$out/sequences" test_sequences.c meters.c -lm && "$out/sequences" || code=1
 gcc -O2 $flags -o "$out/meters" test_meters.c meters.c -lm && "$out/meters" || code=1
 wait $levels || code=1
 wait $effects || code=1

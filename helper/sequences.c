@@ -54,8 +54,10 @@ int sequences_shown(struct picture *p) {
         return SEQ_KEYBOARD;
     // A window dims all of this.
     if (!is_color(p, 14, 130, HEAD) || !is_color(p, 230, 130, HEAD) || !is_color(p, 415, 130, HEAD) || !is_color(p, 200, 98, BACK) ||
-        !is_color(p, 6, 400, BACK) || !is_color(p, 428, 300, BACK) || !is_color(p, 428, 650, BACK) || !is_color(p, 428, 725, BACK))
-        return SEQ_NOTHING;
+        !is_color(p, 6, 400, BACK) || !is_color(p, 428, 300, BACK) || !is_color(p, 428, 650, BACK) || !is_color(p, 428, 725, BACK)) {
+        int width = meters_main_width(p);
+        return width == 0 ? SEQ_NOTHING : width == 1 ? SEQ_MAIN : SEQ_MAIN_WIDE;
+    }
     for (int i = 0; i < SEQUENCE_ROWS; ++i)
         if (!is_color(p, 14, row_y[i] + 10, LINE) && !is_color(p, 15, row_y[i] + 10, MARKED)) return SEQ_NOTHING;
     // The heads of the columns: LENGTH in Next Sequence, BPM in Song.
@@ -458,10 +460,10 @@ static int name_like(int which) {
 
 // return { screen = "song", current = 1, finish = 3, song = 1,
 //   rows = { number, sequence, repeats, bars, tempo, ... }, pads = { number, name, bars, tempo, ... } }
-// screen: next, song, keys or none. A name is the number of the first sequence with that name, 0 = none, -1 = not
+// screen: next, song, keys, main, wide or none. A name is the number of the first sequence with that name, 0 = none, -1 = not
 // read yet. Tempos are in hundredths, and -1 is a value that could not be read.
 int sequences_write(const char *path, const struct sequence_view *view) {
-    static const char *const screens[] = {"none", "next", "song", "keys"};
+    static const char *const screens[] = {"none", "next", "song", "keys", "main", "wide"};
     char new_path[300];
     snprintf(new_path, sizeof new_path, "%s.new", path);
     FILE *f = fopen(new_path, "w");

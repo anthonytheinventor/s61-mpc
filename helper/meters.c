@@ -393,6 +393,11 @@ static const struct main_page *main_page_of(struct picture *p) {
 
 int meters_main_shown(struct picture *p) { return main_page_of(p) != NULL; }
 
+int meters_main_width(struct picture *p) {
+    const struct main_page *page = main_page_of(p);
+    return page == NULL ? 0 : page == &wide ? 2 : 1;
+}
+
 // 1 if the right strip has the icon of a return: a line on top that turns down at its right end.
 static int is_return(struct picture *p, const struct main_page *page) {
     int x = page->icon[0], y = page->icon[1];

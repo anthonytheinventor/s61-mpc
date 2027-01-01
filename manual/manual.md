@@ -246,6 +246,32 @@ Turn the encoder on the **Type** field. The right screen shows what stays and wh
 
 > NOTE | If the track has clips, save your project before you change its type or load another sound. The MPC can crash on that Undo, so the keyboard warns you and waits for a second press.
 
+## Track settings {#tracksettings}
+
+Select the track, then push on its **Settings** line below the list of tracks.
+
+{cols: 30 70}
+| Line | Action |
+| --- | --- |
+| Transpose | Play the track up to two octaves higher or lower. The notes stay as they are. For plugin, keygroup, MIDI, and CV tracks |
+| Velocity | Play all its notes softer or louder, from 10% to 200% |
+| Length | Give the track a length of its own, from 1 to 32 bars. It repeats inside the sequence |
+| Color | Pick one of nine colors |
+| MIDI ports, position | Open the MPC's Track Settings window |
+
+@screen track-settings | The settings of the Keys track.
+
+[[Undo]] takes back a new length. Change the other settings back in the same list.
+
+## Duplicate a track {#duplicate}
+
+**Duplicate** in the track list copies the current track.
+
+- **With its notes** brings its notes, automation, and clips along.
+- **Without notes** starts a fresh part with the same sound.
+
+The copy keeps the mixer settings and effects and goes after the last track. [[Undo]] takes it away.
+
 ## Remove a track {#remove}
 
 **Remove** is the last line of the track list. It asks first and starts on **Keep it**: turn to **Remove** and push. [[Undo]] brings the track back.
@@ -384,7 +410,9 @@ Keygroup tracks have pages of the same kinds, and tilt up or down picks the keyg
 
 Set the root note on the MPC. If the Keygroup field on the MPC is on **All**, tilt down to pick one keygroup before you change its sample.
 
-Each keygroup has four insert effects of its own on the **INSERTS** page. They work like those of a pad. Press **GLOBAL/FX** ([[F1]]) again to open the page. On a Legacy keygroup track it is on **EFFECTS** ([[F6]]). The MPC goes to its Pad Mixer while an effect loads and comes back by itself.
+Each keygroup has four insert effects of its own on the **INSERTS** page. They work like those of a pad. Press **GLOBAL/FX** ([[F1]]) again to open the page. On a Legacy keygroup track it is on **EFFECTS** ([[F6]]).
+
+The MPC goes to its Pad Mixer while an effect loads and comes back by itself.
 
 # structure | How the MPC holds a song | Clips, sequences, the arrangement, and the song, and the button for each.
 
@@ -511,6 +539,11 @@ Push the encoder on the current sequence, or press [[Shift]] + [[Clear]].
 | Add to the song | Put it at the end of the song |
 | Double the length, Half the length | Play the notes twice, or drop the second half |
 | Insert or delete bars | Insert empty bars before the playhead, or delete the bars of the loop. Delete asks first |
+| Copy bars | Open the MPC's Copy Bars window to copy bars to another place or another sequence |
+| Transpose | Play the whole sequence up to two octaves higher or lower. The notes stay as they are |
+| Transpose notes | Open the MPC's Transpose window to change the notes of one track |
+| Tempo | Let the sequence play at its own tempo or at the global one |
+| Time signature | Open the MPC's Time Signature window |
 | Clear | Clear the notes, or everything. It asks first and starts on **Keep it** |
 
 @screen seq-names | Names for a sequence. A name already in use gets a number.

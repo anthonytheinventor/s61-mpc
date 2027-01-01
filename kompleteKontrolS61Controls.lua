@@ -518,7 +518,7 @@ local function buttonView()
         return "plugin";
     elseif panel.isOpen() then
         return panel.sound.inserts.open and "fxlist" or "settings";
-    elseif currentPopup() ~= "No Popup" and not sequences.isBusy() then
+    elseif currentPopup() ~= "No Popup" and not sequences.isBusy() and not instruments.onErrand() then
         return "popup";
     elseif setup.open then
         return "setup";
@@ -4327,7 +4327,7 @@ end
 -- Whether to ignore a button: the MPC is loading, and perhaps waits for an answer. It crashes if Undo comes in
 -- between. F1-F8 press the buttons of its window.
 function instruments.blocks(note)
-    if not working and not tools.isBusy() and not sequences.isBusy() or note == shiftNote or trackNotes[note] ~= nil and not held[shiftNote] and buttonView() == "popup" then
+    if not working and not instruments.onErrand() and not tools.isBusy() and not sequences.isBusy() or note == shiftNote or trackNotes[note] ~= nil and not held[shiftNote] and buttonView() == "popup" then
         return false;
     elseif tools.isAsked() and tools.opening() ~= nil and (note == pushNote or cursorNotes[note] ~= nil) then
         return false;                                    -- the encoder works that window
@@ -4343,6 +4343,10 @@ function instruments.tick()
         return;
     end
     checkUndo();
+    if instruments.onErrand() then
+        instruments.runErrand();
+        return;
+    end
     instruments.settling = math.max(0, (instruments.settling or 0) - 1);
     if instruments.opensIn ~= nil then
         instruments.opensIn = instruments.opensIn > 1 and instruments.opensIn - 1 or nil;
@@ -4537,8 +4541,11 @@ function instruments.browse()
 end
 
 -- The lines of that list: the tracks, one that names the current track, and whether one to remove it comes after that.
+-- How many there are, and the lines after them, which work on the current one.
+local trackJobs = { "Name", "Settings of", "Duplicate", "Remove" };
 local function trackLines()
-    return mpc.tracks.normalTracks.Count.value, instruments.canRemove();
+    local count = mpc.tracks.normalTracks.Count.value;
+    return count, count + (instruments.canRemove() and #trackJobs or #trackJobs - 1);
 end
 
 -- Names for a track: those that suit its type come first.
@@ -4691,7 +4698,7 @@ local function canRead(forNotes)
     local page, view = knobPages[(kompleteKontrolS61.GetPage())], buttonView();
     local fits = view == nil and (forNotes or page == "track" or page == "qlinks") or forNotes and view == "clips";
     return fits and not idle and effects.connected and effects.isIdle() and
-        not instruments.loading() and not panel.isOpen() and not tools.isBusy() and not sequences.isBusy() and not effects.isRecording() and
+        not instruments.loading() and not panel.isOpen() and not tools.isBusy() and not sequences.isBusy() and not instruments.onErrand() and not effects.isRecording() and
         mpc.engineMode.CurrentPopup.value == "No Popup" and (kompleteKontrolS61Controls.timer.Now() - lastTouch) & 0xFFFFFFFF >= 1000;
 end
 
@@ -5178,6 +5185,218 @@ function instruments.openNames(at, line)
         back = line ~= nil and function() instruments.openTracks(line); end or nil });
 end
 
+-- What no script can do otherwise: taps on the MPC's Main page. parts: functions that are called once a tick, with
+-- how often that was, until they return true. The S61 takes no buttons meanwhile, and the MPC goes back at the end.
+local errand;
+local errandTicks = 60;
+local lengthFields = { { 678, 670 }, { 1087, 670 } };    -- SEQ beside LENGTH: with narrow and with wide channel strips
+local editField = { 1221, 469 };                         -- the pencil of the track, in the same place with both
+function instruments.onErrand()
+    return errand ~= nil;
+end
+
+local function tap(place)
+    display.finger.down(place[1], place[2]);
+    display.finger.up(place[1], place[2]);
+end
+
+local function startErrand(track, parts, good)
+    local was = mpc.engineMode.CurrentMode.value;
+    table.insert(parts, 1, function(ticks)
+        if ticks == 1 and was ~= "Main Mode" then
+            mpc.engineMode.RequestModeChange("Main Mode");
+        end
+        return ticks > 10 and mpc.engineMode.CurrentMode.value == "Main Mode" and effects.mpcPopup() == "No Popup";
+    end);
+    errand = { track = track, parts = parts, at = 1, ticks = 0, good = good, back = was };
+end
+
+function instruments.runErrand()
+    local now = errand;
+    now.ticks = now.ticks + 1;
+    local ok, done = pcall(now.parts[now.at], now.ticks);
+    if errand ~= now then
+        return;                                          -- the MPC ran our timer meanwhile, and that ended it
+    elseif ok and done then
+        now.at, now.ticks = now.at + 1, 0;
+        if now.parts[now.at] ~= nil then
+            return;
+        end
+    elseif ok and now.ticks < errandTicks then
+        return;
+    end
+    errand = nil;
+    if mpc.engineMode.CurrentPopup.value == "Track Edit" then
+        mpc.ui.popups.CloseCurrentPopup();
+    end
+    if now.back ~= "Main Mode" and mpc.engineMode.CurrentMode.value == "Main Mode" then
+        mpc.engineMode.RequestModeChange(now.back);
+    end
+    show(now.track, ok and done and now.good() or "not done");
+end
+
+-- The list of settings, and the one to duplicate a track. Both work on the current one. line: where to go back to
+-- in the list of tracks.
+local function listFor(title, line)
+    local at = mpc.tracks.currentTrack.Index.value;
+    local track = naming.trackAt(at);
+    if track == nil or effects.loading or working or errand ~= nil then
+        return nil;
+    end
+    local was = track.Name.value;
+    local function stays()
+        local now = mpc.tracks.currentTrack;
+        return now.Index.value == at and now.Name.value == was;
+    end
+    return { title = title, name = was, lines = {}, color = hexColor(track.Colour.value), stays = stays,
+        back = function() instruments.openTracks(line); end }, at, track.Type.value;
+end
+
+function instruments.openDuplicate(line)
+    local list, at, kind = listFor("Duplicate track", line);
+    if list == nil then
+        return;
+    end
+    local was, count = list.name, mpc.tracks.normalTracks.Count;
+    local function canStart()
+        tools.close();
+        if effects.isRecording() then
+            show(was, "not while recording");
+            return false;
+        end
+        return list.stays();
+    end
+    local function copied()
+        return "copied to track " .. count.value;
+    end
+    local audio = kind == "Audio";
+    list.lines[1] = { audio and "With its recordings" or "With its notes", "COPY", (audio and "Audio" or "Notes") .. ", automation, and clips come along.",
+        "Undo takes the copy away.", run = function()
+            if canStart() then
+                local all = count.value;
+                working = true;
+                effects.run(mpc.clipMatrix.CopyTrack, at, all);      -- to the place after the last one
+                working = false;
+                show(was, count.value > all and copied() or "cannot be duplicated");
+            end
+        end };
+    list.lines[2] = { audio and "Without recordings" or "Without notes", "COPY", "The same sound, mixer settings, and effects.",
+        "Undo takes the copy away.", run = function()
+            if canStart() then
+                local all = count.value;
+                startErrand(was, { function(ticks)
+                    if ticks == 1 and list.stays() then
+                        tap(editField);
+                    end
+                    return ticks > 4 and mpc.engineMode.CurrentPopup.value == "Track Edit";
+                end, function()
+                    return not list.stays() or mpc.ui.popups.PushButton("Duplicate track");
+                end, function() return count.value > all; end }, copied);
+            end
+        end };
+    tools.openList(list);
+end
+
+local lengthsInBars = { 1, 2, 3, 4, 6, 8, 12, 16, 32 };
+local semitonesMost = 24;
+local function semitones(steps)
+    return steps == 0 and "0" or string.format("%+d", steps) .. (steps % 12 == 0 and (math.abs(steps) == 12 and ", 1 octave" or ", 2 octaves") or "");
+end
+
+-- The settings that the current track has, for the line that opens them.
+function instruments.settingsText()
+    local kind = mpc.tracks.currentTrack.Type.value;
+    return kind == "Audio" and "Length, color," or kind == "Drum" and "Velocity, length, color," or "Transpose, velocity, length, color,";
+end
+
+-- pick: the line marked at first.
+function instruments.openSettings(line, pick)
+    local list, _, kind = listFor("Settings", line);
+    if list == nil then
+        return;
+    end
+    local was, calls, lines = list.name, mpc.tracks, list.lines;
+    local undoes, skips = "Undo brings the old one back.", "Undo skips this. Set it back here.";
+    -- A list of values: { text, value }, and the one that it has.
+    local function choices(title, all, has, set, first, second, unset)
+        local number = #lines + 1;
+        return function()
+            local values = { title = title, name = was, lines = {}, color = list.color, stays = list.stays };
+            for i, one in ipairs(all) do
+                if one[2] == has then
+                    values.pick, values.now = i, i;
+                end
+                values.lines[i] = { one[1], "SET", one[2] == nil and "The track repeats with the sequence." or first, second, run = function()
+                    tools.close();
+                    if not list.stays() then
+                        return;
+                    elseif one[2] == has then
+                        instruments.openSettings(line, number);
+                    elseif one[2] == nil then
+                        unset();
+                    else
+                        set(was, one[2]);
+                        show(was, string.lower(title) .. " " .. one[1]);
+                        instruments.openSettings(line, number);
+                    end
+                end };
+            end
+            values.pick = values.pick or unset == nil and #all // 2 + 1 or 1;
+            return values;
+        end;
+    end
+    if kind ~= "Audio" and kind ~= "Drum" then
+        local all, has = {}, calls.GetTrackTransposition(was);
+        for steps = -semitonesMost, semitonesMost do
+            all[#all + 1] = { semitones(steps), steps };
+        end
+        lines[1] = { "Transpose: " .. semitones(has), "OPEN", "Up or down in semitones. The notes stay", "as they are.",
+            into = choices("Transpose", all, has, calls.SetTrackTransposition, "Semitones, for all notes of the track.", skips) };
+    end
+    if kind ~= "Audio" then
+        local all, has = {}, math.floor(calls.GetTrackVelocityScale(was) * 100 + 0.5);
+        for percent = 10, 200, 10 do
+            all[#all + 1] = { percent .. "%", percent };
+        end
+        lines[#lines + 1] = { "Velocity: " .. has .. "%", "OPEN", "Plays all notes softer or louder.", "",
+            into = choices("Velocity", all, has, function(track, percent) calls.SetTrackVelocityScale(track, percent / 100); end,
+                "100% plays the notes as they are.", skips) };
+    end
+    do
+        local pulses = calls.GetTrackLengthType(was) == "Independent" and calls.GetTrackIndependentLength(was) or nil;
+        local all = { { "As the sequence" } };
+        for i, bars in ipairs(lengthsInBars) do
+            all[i + 1] = { bars .. (bars == 1 and " bar" or " bars"), bars * pulsesPerBar };
+        end
+        local bars = pulses ~= nil and pulses / pulsesPerBar or nil;
+        local text = pulses == nil and "as the sequence" or bars % 1 == 0 and string.format("%d", bars) .. (bars == 1 and " bar" or " bars") or
+            string.format("%.4g", pulses / pulsesPerBeat) .. " beats";
+        lines[#lines + 1] = { "Length: " .. text, "OPEN", "With a length of its own, the track", "repeats inside the sequence.",
+            into = choices("Length", all, pulses, calls.SetTrackIndependentLength, "The track starts over after that.", undoes, function()
+                startErrand(was, { function(ticks)
+                    if (ticks == 1 or ticks == 12) and list.stays() then
+                        tap(lengthFields[ticks == 1 and 1 or 2]);        -- where the other layout has nothing that changes
+                    end
+                    return calls.GetTrackLengthType(was) == "Sequence";
+                end }, function() return "length as the sequence"; end);
+            end) };
+    end
+    do
+        local all, has = {}, mpc.tracks.currentTrack.Colour.value & 0xFFFFFF;
+        for i, color in ipairs(tools.colors) do
+            all[i] = color;
+        end
+        lines[#lines + 1] = { "Color...", "OPEN", "On the MPC, on the screens here,", "and on the buttons.",
+            into = choices("Color", all, has, function(track, color) calls.SetTrackColour(track, 0xFF000000 | color); end, "The color of the track.", skips) };
+    end
+    lines[#lines + 1] = { "MIDI ports, position...", "OPEN", "Opens the MPC's window Track Settings.", "", run = function()
+        tools.close();
+        mpc.engineMode.RequestModeChange("Track Settings");
+    end };
+    list.pick = pick or 1;
+    tools.openList(list);
+end
+
 local function readPlays(from, last, picked)
     local matrix = mpc.clipMatrix;
     if seeks ~= nil and seeks.at == picked and plays[picked] ~= 0 then
@@ -5239,16 +5458,21 @@ function instruments.push()
             close();
         end
     elseif instruments.open == "tracks" then
-        local count, removes = trackLines();
+        local count, line = trackLines(), pick;
+        local work = trackJobs[line - count];
         if not isThere() then
             close();
-        elseif pick == count + 1 then
+        elseif work == "Name" then
             close();
-            instruments.openNames(index, count + 1);
-        elseif pick > count then
-            if removes then
-                instruments.open, pick = "remove", 1;    -- the question starts on "Keep it"
-            end
+            instruments.openNames(index, line);
+        elseif work == "Settings of" then
+            close();
+            instruments.openSettings(line);
+        elseif work == "Duplicate" then
+            close();
+            instruments.openDuplicate(line);
+        elseif work == "Remove" then
+            instruments.open, pick = "remove", 1;        -- the question starts on "Keep it"
         else
             local places = pick - 1 - index;
             close();
@@ -5286,8 +5510,7 @@ function instruments.turn(count)
         if instruments.open == "types" then
             last = #types;
         elseif instruments.open == "tracks" then
-            local tracks, removes = trackLines();
-            last = tracks + (removes and 2 or 1);
+            last = select(2, trackLines());
         end
         pick = math.max(1, math.min(pick + count, last));
     end
@@ -5334,8 +5557,7 @@ function instruments.update()
     local top, now = 0, "";                              -- the line above the first one shown; the line marked NOW
     local captions = { "STAYS", "GOES" };
     if instruments.open == "tracks" then
-        local count, removes = trackLines();
-        local all = count + (removes and 2 or 1);
+        local count, all = trackLines();
         pick = math.max(1, math.min(pick, all));         -- a track can go meanwhile
         -- The list moves with the frame, which stays off the first and last row while there is more.
         instruments.top = math.max(pick - instruments.rows + (pick < all and 1 or 0), math.min(instruments.top or 0, pick - (pick > 1 and 2 or 1)));
@@ -5343,19 +5565,18 @@ function instruments.update()
         top = instruments.top;
         for row = 1, instruments.rows do
             local line = top + row;
-            lines[row] = line <= count and trackRow(line - 1) or line == count + 1 and "Name " .. name .. "..." or
-                line == all and removes and "Remove " .. name .. "..." or nil;
+            lines[row] = line <= count and trackRow(line - 1) or line <= all and trackJobs[line - count] .. " " .. name .. "..." or nil;
         end
         if count > 0 then
             readPlays(math.min(top, count - 1), math.min(top + instruments.rows, count) - 1, math.min(pick, count) - 1);
         end
         now = index - top >= 0 and index - top < instruments.rows and index - top or "";
-        if pick == count + 1 then
-            title, push = "Track " .. index + 1 .. ", " .. name, "OPEN";
-            first, second = "From a list, or letter by letter.", "";
-        elseif pick > count then
-            title, push = "Track " .. index + 1 .. ", " .. name, "REMOVE...";
-            first, second = "Asks before it removes the track.", "";
+        local work = trackJobs[pick - count];
+        if work ~= nil then
+            title, push = "Track " .. index + 1 .. ", " .. name, work == "Remove" and "REMOVE..." or "OPEN";
+            first, second = table.unpack(work == "Name" and { "From a list, or letter by letter.", "" } or
+                work == "Settings of" and { instruments.settingsText(), "and its MIDI ports." } or
+                work == "Duplicate" and { "With its notes, or only its sound.", "" } or { "Asks before it removes the track.", "" });
         else
             title = "Track " .. pick .. ", " .. mpc.tracks.normalTracks[pick - 1].Name.value;
             push = pick - 1 == index and "CLOSE" or "SELECT";
@@ -7579,7 +7800,9 @@ local names = { "Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Break", "Bu
 local lengths = { 1, 2, 4, 8, 16, 32 };                  -- bars
 local rowColors = { { "Red", 0xFF0000 }, { "Orange", 0xFF8000 }, { "Yellow", 0xFFFF00 }, { "Green", 0x00FF00 },
     { "Cyan", 0x00FFFF }, { "Blue", 0x0060FF }, { "Purple", 0x9600FF }, { "Pink", 0xFF00B0 }, { "White", 0xFFFFFF } };
--- The list that is there: title, lines, pick (the line marked) and first (the first one shown). A line has a
+tools.colors = rowColors;
+-- The list that is there: title, lines, pick (the line marked), first (the first one shown), and now (the line with
+-- what is set, if any). A line has a
 -- text, what a push does (for the screens), up to two texts that tell more, and run, or into for a list.
 local list;
 local above;                                             -- the lists that it was opened from
@@ -7616,7 +7839,8 @@ end
 tools.reset();
 
 local function enter(new)
-    new.pick, new.first = new.pick or 1, 1;
+    new.pick = new.pick or 1;
+    new.first = math.max(1, math.min(new.pick - linesShown // 2, #new.lines - linesShown + 1));
     list = new;
 end
 
@@ -8383,7 +8607,8 @@ function tools.update()
         setText(slots.name, list.name or "Project");     -- in place of the track's
     end
     setText(slots.title, list.title .. (#list.lines > linesShown and ", " .. list.pick .. " of " .. #list.lines or ""));
-    setText(slots.choiceNow, "");
+    local now = list.now ~= nil and list.now - list.first or -1;
+    setText(slots.choiceNow, now >= 0 and now < linesShown and now or "");
     setText(slots.choicePick, list.pick - list.first);
     setText(slots.popup, line[1]);
     for i = 0, 1 do
@@ -14405,6 +14630,9 @@ local function goOn()
             tell(job.title .. ": not done");
             job = nil;
             closeWindow();
+            if sequences.open ~= nil and not isThere() and not waits then
+                askFor(sequences.screens[sequences.open]);
+            end
             if not ok then
                 print("kompleteKontrolS61Controls ERROR: " .. tostring(done));
             end
@@ -15245,6 +15473,113 @@ local function barList()
     return { title = "Bars", name = title(sequence), lines = lines };
 end
 
+local transposeField = { 1110, 253 };                    -- on the MPC's Main page with narrow channel strips
+local stripIcon = { 150, 150 };                          -- makes them narrow, or wide again
+local transposeMost = 24;
+-- The field TRANSPOSE of the whole sequence. No script call and no Q-Link has it, so it is turned down to its end
+-- and up from there. With wide channel strips another field is in its place.
+local function transpose(sequence, steps)
+    local widened = false;
+    start("Transpose", name(sequence) .. ": transpose " .. (steps == 0 and "off" or string.format("%+d", steps)), {
+        function(ticks)
+            if ticks == 1 then
+                seen = { screen = "none", rows = {}, pads = {} };
+                mpc.engineMode.RequestModeChange("Main Mode");
+            elseif seen.screen == "wide" and not widened and effects.mpcPopup() == "No Popup" then
+                widened = true;
+                tap(table.unpack(stripIcon));
+            end
+            return seen.screen == "main" and mode() == "Main Mode" and effects.mpcPopup() == "No Popup";
+        end,
+        pause(4),
+        function(ticks)
+            if ticks == 1 and isStill(sequence) then
+                tap(table.unpack(transposeField));
+            elseif ticks == 4 then
+                mpc.controlSurface.dataDial.Twist(-100);
+            elseif ticks == 6 and steps > -transposeMost then
+                mpc.controlSurface.dataDial.Twist(steps + transposeMost);
+            end
+            return ticks >= 8;
+        end,
+        function(ticks)
+            if ticks == 1 and widened then
+                tap(table.unpack(stripIcon));
+            end
+            return ticks >= (widened and 8 or 1);
+        end,
+    });
+end
+
+local function transposeList()
+    local sequence, lines = now, {};
+    for steps = -transposeMost, transposeMost do
+        lines[#lines + 1] = { steps == 0 and "Off" or string.format("%+d", steps) .. (steps % 12 == 0 and (math.abs(steps) == 12 and ", 1 octave" or ", 2 octaves") or ""),
+            "SET", "Semitones, for the whole sequence.", "The notes stay as they are.", run = function()
+                tools.close();
+                if toolsOn(sequence) then
+                    transpose(sequence, steps);
+                end
+            end };
+    end
+    return { title = "Transpose", name = title(sequence), lines = lines, pick = transposeMost + 1 };
+end
+
+-- Whether the sequence plays at its own tempo or at the global one. No script call tells which: with the global one,
+-- a change of its own tempo does nothing to what plays. Shift + Tap Tempo on the MPC switches.
+local function useTempo(sequence, global)
+    local own, plays, was;
+    start("Tempo", function()
+        return name(sequence) .. (global and ": global tempo, " or ": its own tempo, ") .. string.format("%.1f", mpc.project.BPM.value) .. " BPM";
+    end, { function(ticks)
+        if ticks == 1 and isStill(sequence) then
+            own, plays = mpc.currentSequence.GetBPM(), mpc.project.BPM.value;
+            was = math.abs(own - plays) > 0.05;
+            if not was then
+                mpc.currentSequence.SetBPM(own + (own > 900 and -0.2 or 0.2));
+            end
+        elseif ticks == 4 and not was then
+            was = math.abs(mpc.project.BPM.value - plays) < 0.05;
+            mpc.currentSequence.SetBPM(own);
+        end
+        return ticks >= 6;
+    end, function(ticks)
+        if ticks == 1 and was ~= global and isStill(sequence) then
+            mpc.controlSurface.shift.Hold();
+            mpc.controlSurface.tapTempo.Press();
+            mpc.controlSurface.shift.Release();
+        end
+        return ticks >= 6;
+    end });
+end
+
+local function tempoList()
+    local sequence = now;
+    local function uses(global)
+        return function()
+            tools.close();
+            if toolsOn(sequence) then
+                useTempo(sequence, global);
+            end
+        end;
+    end
+    return { title = "Tempo", name = title(sequence), lines = {
+        { "Its own tempo", "USE IT", "Only this sequence plays at it.", "", run = uses(false) },
+        { "The global tempo", "USE IT", "The same for all sequences that use it.", "", run = uses(true) },
+    } };
+end
+
+-- One of the MPC's windows. The screens show a copy of it, and the encoder and F1-F8 work it.
+local function opensWindow(window)
+    local sequence = now;
+    return function()
+        tools.close();
+        if toolsOn(sequence) then
+            mpc.engineMode.RequestModeChange(window);
+        end
+    end;
+end
+
 local function clearList()
     local sequence = now;
     local function clears(button, asked, text, all)
@@ -15308,11 +15643,16 @@ function sequences.tools(forArrange)
                 run = changes("Half length", bars // 2, inBars(bars // 2)) } or nil;
             lines[#lines + 1] = { "Insert or delete bars...", "OPEN", "Before the playhead, or what the loop has.", "", into = barList };
         end
+        lines[#lines + 1] = { "Copy bars...", "OPEN", "To another place, or another sequence.", "Opens the MPC's window Copy Bars.", run = opensWindow("Sequence Edit Copy Bars") };
+        lines[#lines + 1] = { "Transpose...", "OPEN", "The whole sequence, in semitones.", "The notes stay as they are.", into = transposeList };
+        lines[#lines + 1] = { "Transpose notes...", "OPEN", "Changes the notes of one track.", "Opens the MPC's window Transpose.", run = opensWindow("Sequence Edit Transpose") };
+        lines[#lines + 1] = { "Tempo...", "OPEN", "Its own one, or the global one.", "", into = tempoList };
+        lines[#lines + 1] = { "Time signature...", "OPEN", "Beats in a bar, and their length.", "Opens the MPC's window Time Signature.", run = opensWindow("Sequence Edit Time Signature") };
         lines[#lines + 1] = { "Clear...", "OPEN", "Only its notes, or everything. It asks first.", "", into = clearList };
     end
     if forArrange then
         local wanted = {};
-        for _, start in ipairs({ "Insert or delete", "Double", "Half", "Copy to", "Clear" }) do
+        for _, start in ipairs({ "Insert or delete", "Copy bars", "Double", "Half", "Transpose", "Tempo", "Time signature", "Copy to", "Clear" }) do
             for _, line in ipairs(lines) do
                 wanted[#wanted + 1] = string.sub(line[1], 1, #start) == start and line or nil;
             end

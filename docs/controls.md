@@ -64,7 +64,7 @@ In the list of types, the right screen shows what stays and what goes. Push to c
 
 Press **Undo** right after the change to bring everything back. If the track has clips, save your project before the change: the MPC can crash on that Undo, so the S61 warns you and waits for a second press.
 
-### Select, name, or remove a track
+### Select, name, set up, copy, or remove a track
 
 The list of tracks shows the type of each track, its mute, solo, and record arm, and **CLIP** if it left the arrangement. The right screen tells more about the framed one: its sound, volume, pan, and what it plays. Push to select it.
 
@@ -81,6 +81,20 @@ The list of tracks shows the type of each track, its mute, solo, and record arm,
 **Undo** brings the old name back. Stop recording first.
 
 To name a return, submix, or output, push on its name on the Track page. You name clips, sequences, and songs with the same letters. Clip names take letters, numbers, spaces, - and #.
+
+**Settings of a track.** Select the track, then push on its **Settings** line below the list of tracks:
+
+| Line | Action |
+| --- | --- |
+| Transpose | Play the track up to two octaves higher or lower. The notes stay as they are. For plugin, keygroup, MIDI, and CV tracks |
+| Velocity | Play all its notes softer or louder, from 10% to 200% |
+| Length | Give the track a length of its own, from 1 to 32 bars. It repeats inside the sequence |
+| Color | Pick one of nine colors |
+| MIDI ports, position | Open the MPC's Track Settings window |
+
+**Undo** takes back a new length. Change the other settings back in the same list.
+
+**Duplicate a track.** **Duplicate** copies the current track with its notes, automation, and clips, or without them. The copy has the same sound, mixer settings, and effects, and it goes after the last track. **Undo** takes it away.
 
 **Remove a track.** **Remove** is the last line of the list. It asks first and starts on **Keep it**: turn to **Remove** and push. **Undo** brings the track back. The last track stays, and so does a track with clips. Remove that one on the MPC.
 
@@ -280,6 +294,11 @@ Knob 5 picks **At the end** of the sequence, **Next bar**, or **Sudden**. Knobs 
 | Add to the song | Put it at the end of the song |
 | Double the length, Half the length | Play the notes twice, or drop the second half |
 | Insert or delete bars | Insert empty bars before the playhead, or delete the bars of the loop. Delete asks first |
+| Copy bars | Open the MPC's Copy Bars window to copy bars to another place or another sequence |
+| Transpose | Play the whole sequence up to two octaves higher or lower. The notes stay as they are |
+| Transpose notes | Open the MPC's Transpose window to change the notes of one track |
+| Tempo | Let the sequence play at its own tempo or at the global one |
+| Time signature | Open the MPC's Time Signature window |
 | Clear | Clear the notes, or everything. It asks first, and starts on **Keep it** |
 
 **Undo** takes back each of them. When the next sequence is queued, use the tools after it starts.

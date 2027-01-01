@@ -133,7 +133,7 @@ static int scale_project(const char *name, int before, const char *scale, const 
     char path[200];
     struct stat s;
     int n = snprintf(text, sizeof text, "ACVS\n3.11\nSerialisableProjectData\njson\nLinux\n{\n");
-    for (int i = 0; n < before; i++) text[n++] = (char)('a' + i * i % 23);
+    for (int i = 0; n < before; i++) text[n++] = (char)('a' + i % 23 * (i % 23) % 23);
     n += snprintf(text + n, sizeof text - (size_t)n, "\"padPerformSettings\": {\n\"version\": 6,\n\"type\": \"Scales\",\n\"scaleType\": \"%s\",\n\"baseNote\": \"%s\"\n}\n}\n", scale, root);
     snprintf(path, sizeof path, "root/sdcard/Scales/%s.xpj", name);
     return write_file(path, text, (size_t)n) && stat(path, &s) == 0 && (!cut || truncate(path, s.st_size - cut) == 0);
@@ -751,7 +751,7 @@ int main(void) {
 
     // Whether a project is all there.
     char json[30000] = "ACVS\n3.11\nSerialisableProjectData\njson\nLinux\n{\n";
-    for (size_t i = strlen(json); i < sizeof json - 3; i++) json[i] = (char)('a' + i * i % 23);
+    for (size_t i = strlen(json); i < sizeof json - 3; i++) json[i] = (char)('a' + i % 23 * (i % 23) % 23);
     memcpy(json + sizeof json - 4, "\n}\n", 4);
     mkdir("root/sdcard/Kinds", 0755);
     write_file("root/sdcard/Kinds/Whole.xpj", json, sizeof json - 1);

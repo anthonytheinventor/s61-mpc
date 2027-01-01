@@ -4,6 +4,13 @@ The newest changes come first. Each heading links to its commit.
 
 ## January 1, 2027
 
+### Track settings, track copies, and more sequence tools
+
+**Added**
+- The list of tracks sets the transpose, velocity, length, and color of the current track, and opens the MPC's Track Settings window.
+- The list of tracks duplicates the current track, with or without its notes.
+- The sequence tools transpose the whole sequence, switch it between its own tempo and the global one, and open the MPC's windows for copying bars, transposing notes, and the time signature.
+
 ### Insert effects for keygroups
 
 **Added**
