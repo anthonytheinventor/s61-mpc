@@ -2,6 +2,15 @@
 
 The newest changes come first. Each heading links to its commit.
 
+## January 1, 2027
+
+### Less work for the MPC
+
+**Changed**
+- The S61 asks the MPC a third to two thirds fewer questions, which leaves the MPC more time to draw its own screen.
+- The script nearly stops while the S61 is unplugged, and catches up as soon as you plug it in again.
+- The helper draws the S61's screens with about 40% less work.
+
 ## December 31, 2026
 
 ### [Meters with wide channel strips](https://github.com/anthonytheinventor/s61-mpc/commit/a0b34dc)

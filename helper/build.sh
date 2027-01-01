@@ -20,7 +20,8 @@ build() {
     shift 3
     local cflags="-O2 -Wall -Wextra $* -isystem $INC -D_GNU_SOURCE= -include $HERE/older_glibc.h"
     libdir=$(cd "$libdir" && pwd)
-    $cc-gcc $cflags -o "$OUT/s61helper$suffix" "$HERE/s61helper.c" "$HERE/usb.c" "$HERE/display.c" "$HERE/screens.c" "$HERE/levels.c" "$HERE/meters.c" "$HERE/window.c" "$HERE/wave.c" "$HERE/sequences.c" "$HERE/scale.c" "$HERE/effects.c" "$HERE/instruments.c" "$HERE/notes.c" "$HERE/library.c" -pthread \
+    $cc-gcc $cflags -O3 -c -o "$INC/screens.o" "$HERE/screens.c"        # it draws up to 25 pictures a second
+    $cc-gcc $cflags -o "$OUT/s61helper$suffix" "$HERE/s61helper.c" "$HERE/usb.c" "$HERE/display.c" "$INC/screens.o" "$HERE/levels.c" "$HERE/meters.c" "$HERE/window.c" "$HERE/wave.c" "$HERE/sequences.c" "$HERE/scale.c" "$HERE/effects.c" "$HERE/instruments.c" "$HERE/notes.c" "$HERE/library.c" -pthread \
         "$libdir/libasound.so.2" -Wl,-rpath-link,"$libdir" -Wl,--allow-shlib-undefined -lm -ldl
     $cc-gcc $cflags -shared -fPIC -o "$OUT/libs61launch$suffix.so" "$HERE/s61launch.c"
     $cc-strip "$OUT/s61helper$suffix" "$OUT/libs61launch$suffix.so"
