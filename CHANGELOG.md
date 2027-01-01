@@ -4,10 +4,14 @@ The newest changes come first. Each heading links to its commit.
 
 ## January 1, 2027
 
-### Less work for the MPC
+### [Version 0.9.3](https://github.com/anthonytheinventor/s61-mpc/releases/tag/v0.9.3)
+
+This release gives the MPC more time for its own screen and fixes the meters with wide channel strips.
+
+### [Less work for the MPC](https://github.com/anthonytheinventor/s61-mpc/commit/30ac4b3)
 
 **Changed**
-- The S61 asks the MPC a third to two thirds fewer questions, which leaves the MPC more time to draw its own screen.
+- The S61 asks the MPC about a third fewer questions on drum tracks and less than half as many on plugin tracks. That leaves the MPC more time to draw its own screen.
 - The script nearly stops while the S61 is unplugged, and catches up as soon as you plug it in again.
 - The helper draws the S61's screens with about 40% less work.
 
