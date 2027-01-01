@@ -4,6 +4,11 @@ The newest changes come first. Each heading links to its commit.
 
 ## January 1, 2027
 
+### Insert effects for keygroups
+
+**Added**
+- Each keygroup has an INSERTS page with its four insert effects, their presets, on and off, and their settings. It is on F1 (GLOBAL/FX), or on F6 (EFFECTS) for Legacy keygroups.
+
 ### [Version 0.9.3](https://github.com/anthonytheinventor/s61-mpc/releases/tag/v0.9.3)
 
 This release gives the MPC more time for its own screen and fixes the meters with wide channel strips.

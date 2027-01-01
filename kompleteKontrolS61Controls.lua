@@ -8435,7 +8435,7 @@ sound.tabs = {
         { "MATRIX", table.unpack(matrix(7)) },
     },
     Keygroup = {
-        { "GLOBAL", { "GLOBAL", 0, 0, "Keygroup Low Note" } },
+        { "GLOBAL/FX", { "GLOBAL", 0, 0, "Keygroup Low Note" }, { "INSERTS", 0, 0, "Keygroup Low Note" } },
         { "SAMPLES", { "SAMPLE", 1, 0, "Startx1000" }, { "TUNE / MIX", 1, 1, "Layer 1 Semi Tune" }, { "VELOCITY", 1, 2, "Layer 1 Vel Start" },
             { "TUNE 5-8", 1, 1, "Layer 5 Semi Tune" }, { "VELOCITY 5-8", 1, 2, "Layer 5 Vel Start" } },
         { "FILTERS", { "FILTERS", 2, 0, "Filter Routing" } },
@@ -8456,7 +8456,7 @@ sound.tabs = {
         { "ENVELOPES", { "AMP ENV", 2, 0, "Amp Env Attack" }, { "FILTER ENV", 2, 1, "Filter Env Attack" }, { "PITCH ENV", 2, 2, "Pitch Env Attack" } },
         { "LFO", { "LFO", 3, 0, "LFO Wave" } },
         { "MODS", { "MODS", 4, 0, "Portamento Time" } },
-        { "EFFECTS", { "SENDS", 5, 0, "Send 1" } },
+        { "EFFECTS", { "SENDS", 5, 0, "Send 1" }, { "INSERTS", 5, 0, "Send 1" } },
     },
 };
 
@@ -8513,7 +8513,7 @@ end
 -- the amp envelope and the tuning beside the pitch envelope are each one's own. In Legacy each has all of it.
 local samplesTab = 1;
 sound.nameless = 0;                                      -- how often its Q-Links had none of its names, as around a save
-local own = { GLOBAL = true, ["AMP ENV"] = true, ["PITCH ENV"] = true, ["RANDOM 1-4"] = true, ["RANDOM 5-8"] = true };
+local own = { GLOBAL = true, INSERTS = true, ["AMP ENV"] = true, ["PITCH ENV"] = true, ["RANDOM 1-4"] = true, ["RANDOM 5-8"] = true };
 function sound.text(page)
     if sound.pad == nil then
         return "";
@@ -10717,6 +10717,7 @@ function sound.padTilt(count)
             focused, focusLeft = nil, 0;                 -- the MPC's wheel goes to another field
             changed();                                   -- from All to the first one the number stays
             sound.lookIn = awayTicks;
+            sound.inserts.doubt();
         end
         return false;
     elseif list.tab == "drive" then
@@ -11292,10 +11293,12 @@ end)();
 
 ------------------------------ Effects of a pad --------------------------
 
--- The four insert effects of a pad, as the Effects page has the track's. A script can load effects onto a track only, so
--- the MPC's own way is used for a pad: its page of the pad's effects has a Load window with the user's FX Racks. The
--- helper puts one with the change there, whose name comes first, looks at the MPC's screen that it is the one chosen, and
--- deletes it again (see "the effects of one pad" in helper/effects.c). The MPC takes it back with one Undo.
+-- The four insert effects of a pad or keygroup, as the Effects page has the track's. A script can load effects onto a
+-- track only, so the MPC's own way is used for a pad: its page of the pad's effects has a Load window with the user's FX
+-- Racks. The helper puts one with the change there, whose name comes first, looks at the MPC's screen that it is the one
+-- chosen, and deletes it again (see "the effects of one pad" in helper/effects.c). The MPC takes it back with one Undo.
+-- Track Edit has no page of them for an Advanced keygroup. The Pad Mixer opens a window with them, so the MPC goes there
+-- for each change and comes back.
 -- In a function of its own, because Lua allows 200 local names in each.
 (function()
 
@@ -11309,10 +11312,15 @@ local load, save, closed, changed, failed, opened, soundRead = 1, 2, 3, 4, 5, 6,
 local shown, done, other, looked = 82, 83, 84, 85;
 -- On the MPC's screen: the button that opens the user's racks, the pencil and the switch of the first slot.
 local racksX, racksY, pencilX, switchX, firstY, slotHeight = 761, 167, 761, 1005, 286, 122;
+-- The same in the window of the Pad Mixer, and there the head of a column and the button that opens the window.
+local listWindow, listRacksX, listPencilX, listSwitchX = "Insert Effects List", 907, 905, 1201;
+local columnX, columnWidth, columnCount, headY, boxY = 80, 160, 8, 50, 285;
+local boxTicks = 25;                                     -- the button is pressed again if nothing has opened by then
 local twistMax = 60;                                     -- the data wheel takes no more at once
 local knobTicks = 8;                                     -- a preset is loaded once its knob has rested this long
 local answerTicks, windowTicks, longTicks = 60, 60, 400; -- a step that takes longer has failed
 local drawTicks, looksMax, triesMax = 3, 20, 3;
+local wheelLooks = 6;                                    -- without the rack's name in the window, before the wheel turns again
 local clicksPerItem = 6;
 
 inserts.open = false;                                    -- the list is there
@@ -11328,6 +11336,11 @@ local left = {};                                         -- knob -> clicks not u
 local listPad;                                           -- whose list it is
 local commands;                                          -- what the MPC could undo and redo when the file was read
 local windowUsed = 0;                                    -- the slots whose settings can be opened, while some are open
+local windowColumn;                                      -- the keygroup's column of the Pad Mixer then, or nil: Track Edit
+local sinceBox;                                          -- ticks since its button was pressed for another effect, or nil
+local hasFaders = false;                                 -- the mixer is on its first tab again
+local everyTicks = 20;                                   -- between looks whether the Keygroup field is on All
+local isEvery, lookIn = nil, 2 * drawTicks;              -- whether it is, nil: not known, and ticks until the next look
 
 local function history()
     return mpc.commandManager.NumCommands() * 2 + (mpc.commandManager.CanRedo() and 1 or 0);
@@ -11344,6 +11357,20 @@ end
 
 function inserts.isWorking()
     return job ~= nil;
+end
+
+-- With All in the MPC's Keygroup field an effect would go to the first keygroup only. The number is that of the first one
+-- then, so for that one the helper looks at the screen.
+function inserts.doubt()
+    isEvery, lookIn = nil, 2 * drawTicks;
+end
+local function isForOne()
+    if sound.kind == "Drum" or sound.pad ~= 0 then
+        return true;
+    elseif isEvery then
+        show("All keygroups", "tilt down to pick one");
+    end
+    return isEvery == false;
 end
 
 -- The slots used and those on, 1 + 2 + 4 + 8, and whether they are on as a whole.
@@ -11374,14 +11401,43 @@ local function goTo(step, ticks)
     job.step, job.ticks, job.rest, job.looks = step, ticks or answerTicks, 0, 0;
 end
 
-local function start(kind, step)
-    job = { kind = kind, pad = sound.pad, track = mpc.tracks.currentTrack.Index.value, tries = 0 };
-    goTo(step);
+-- Go on with a step for which the MPC shows the effects: it has to open the Pad Mixer for an Advanced keygroup.
+local function goThere(step, ticks)
+    if sound.kind == "Keygroup" then
+        job.next, job.nextTicks = step, ticks;
+        step = "mixer";
+    end
+    goTo(step, ticks);
 end
 
--- Leave the MPC's window as it was found, and delete the rack.
-local function finish(text)
+-- From the Pad Mixer back to Track Edit, and on with a step there. nil: that was all.
+local function goHome(step)
+    goTo("home", windowTicks);
+    job.next = step;
+end
+
+local function start(kind, step)
+    job = { kind = kind, pad = sound.pad, track = mpc.tracks.currentTrack.Index.value, tries = 0 };
+    if kind == "switch" or kind == "window" then
+        goThere(step);
+    else
+        goTo(step);
+    end
+end
+
+-- The window over which the others open.
+local function base()
+    return job.away and listWindow or "No Popup";
+end
+
+-- Leave the MPC's window as it was found, and delete the rack. isLeft: somebody has gone elsewhere on the MPC.
+local function finish(text, isLeft)
     local before = job;
+    if before ~= nil and before.away and not isLeft and before.step ~= "home" then
+        job.text = text;
+        goHome(nil);
+        return;
+    end
     job, wanted = nil, {};
     if before == nil then
         return;
@@ -11389,6 +11445,12 @@ local function finish(text)
     close();
     if before.window and mpc.engineMode.CurrentPopup.value == loadWindow then
         mpc.controlSurface.fKey5.Press();                -- Cancel
+    end
+    if before.away and mpc.engineMode.CurrentPopup.value == listWindow then
+        mpc.ui.popups.CloseCurrentPopup();
+    end
+    if before.away and mpc.engineMode.CurrentMode.value == "Pad Mixer" then
+        mpc.engineMode.RequestModeChange("Track Edit");
     end
     if before.rack then
         effects.tell("Z", -1);
@@ -11401,7 +11463,7 @@ end
 
 -- The page is left.
 function inserts.drop()
-    finish(job ~= nil and job.rack and "loading was interrupted" or nil);
+    finish(job ~= nil and job.rack and "loading was interrupted" or nil, true);
     close();
     knobIn, toldFor = nil, nil;
 end
@@ -11468,9 +11530,81 @@ function steps.saved(popup)
     end
 end
 
+-- To the window of the Pad Mixer. The mixer shows the keygroup that Track Edit had, in the lit column. A tap on its head
+-- proves that: another one would be chosen then, and the numbers tell how far off it is.
+function steps.mixer(popup, mode)
+    if mode == "Pad Mixer" and job.away then
+        goTo("tab");
+        job.rest = drawTicks;
+    elseif popup == "No Popup" and not job.away then
+        job.away = true;
+        mpc.engineMode.RequestModeChange("Pad Mixer");
+    end
+end
+function steps.tab()
+    mpc.controlSurface.fKey4.Press();                    -- Effects
+    goTo("column");
+    job.rest = 2 * drawTicks;
+end
+function steps.column()
+    look("column");
+end
+local function tapHead(column)
+    job.column, job.heads = column, (job.heads or 0) + 1;
+    goTo("head");
+    job.rest = 2 * drawTicks;
+    sound.tap(columnX + column * columnWidth, headY);
+end
+function steps.head()
+    local column = job.column + job.pad - mpc.tracks.currentTrack.currentInstrument.Index.value;
+    if isRight() then
+        sound.tap(columnX + column * columnWidth, boxY);
+        goTo("list", windowTicks);
+        job.waits = boxTicks;
+    elseif column < 0 or column >= columnCount or job.heads >= triesMax then
+        finish("cannot be changed");
+    else
+        tapHead(column);
+    end
+end
+function steps.list(popup)
+    job.waits = job.waits - 1;
+    if popup == listWindow then
+        goTo(job.next, job.nextTicks);
+        job.rest = drawTicks;
+    elseif popup == "No Popup" and job.waits == 0 then
+        sound.tap(columnX + job.column * columnWidth, boxY);
+    end
+end
+-- Back to Track Edit, and the mixer to the tab with the faders.
+function steps.home(popup, mode)
+    job.rest = drawTicks;
+    if popup == loadWindow then
+        mpc.controlSurface.fKey5.Press();                -- Cancel
+    elseif popup == listWindow then
+        mpc.ui.popups.CloseCurrentPopup();
+    elseif popup ~= "No Popup" then
+        return;
+    elseif mode == "Pad Mixer" and not job.faders then
+        job.faders = true;
+        mpc.controlSurface.fKey1.Press();
+    elseif mode == "Pad Mixer" then
+        mpc.engineMode.RequestModeChange("Track Edit");
+    elseif sound.isNameless() or sound.qlinkNamed("Pad Mute") ~= nil then
+        return;                                          -- the Q-Links still have the mixer
+    elseif job.next ~= nil then
+        job.away, job.window = false, false;
+        goTo(job.next);
+        job.rest = drawTicks;
+    else
+        job.away = false;
+        finish(job.text);
+    end
+end
+
 -- The rack is there. The button must be where it is expected before it is touched.
 function steps.load(popup)
-    if popup == "No Popup" then
+    if popup == base() then
         look("page");
     end
 end
@@ -11502,7 +11636,9 @@ function steps.marked()
     look("marked");
 end
 function steps.loading(popup)
-    if popup == "No Popup" then
+    if popup == listWindow and job.away then
+        goHome("again");
+    elseif popup == "No Popup" then
         job.window = false;
         goTo("again");
         job.rest = drawTicks;
@@ -11514,18 +11650,26 @@ end
 
 -- Switch the first slot that is not as wanted.
 function steps.switch(popup)
-    if popup == "No Popup" then
+    if popup == base() then
         look("switch");
     end
 end
 
 function steps.settings(popup)
-    if popup == "No Popup" then
+    if popup == base() then
         look("settings");
     end
 end
 
 local after = {};
+function after.column(seen)
+    if seen.column == nil then
+        goTo("column");
+        job.rest, job.looks = drawTicks, job.before;
+    else
+        tapHead(seen.column);
+    end
+end
 function after.page(seen)
     if not seen.page then
         goTo("load");
@@ -11534,7 +11678,7 @@ function after.page(seen)
         finish("another pad was chosen");
     else
         goTo("opening", windowTicks);
-        sound.tap(racksX, racksY);
+        sound.tap(job.away and listRacksX or racksX, racksY);
     end
 end
 function after.window(seen)
@@ -11549,6 +11693,10 @@ end
 function after.marked(seen)
     if not isRight() then
         finish("another pad was chosen");
+    elseif not seen.named and job.before >= wheelLooks and (job.wheels or 0) < triesMax then
+        job.wheels = (job.wheels or 0) + 1;
+        goTo("wheel", answerTicks + seen.total);         -- the MPC can miss a turn: from the first line again
+        job.up, job.down = seen.total // twistMax + 1, seen.before;
     elseif not seen.named then
         goTo("marked");
         job.rest, job.looks = drawTicks, job.before;
@@ -11576,7 +11724,7 @@ function after.switch(seen)
             job.rest = drawTicks;
             if job.tapped ~= which then
                 job.tapped, job.waits = which, looksMax;
-                tapSlot(switchX, which);
+                tapSlot(job.away and listSwitchX or switchX, which);
             else                                         -- not tapped again: the screen follows late, and twice is not at all
                 job.waits = job.waits - 1;
                 if job.waits <= 0 then
@@ -11587,7 +11735,11 @@ function after.switch(seen)
             return;
         end
     end
-    job = nil;
+    if job.away then
+        goHome(nil);
+    else
+        job = nil;
+    end
 end
 function after.settings(seen)
     if not seen.page then
@@ -11596,6 +11748,7 @@ function after.settings(seen)
     elseif not isRight() then
         finish("another pad was chosen");
     else
+        windowColumn, sinceBox, hasFaders = job.away and job.column or nil, nil, false;
         job = nil;
         inserts.window, windowUsed = string.match(sound.text(nil), "^(.-)  ") or "", chain()[1] & chain()[2];
         panel.openInsert(slot);
@@ -11608,7 +11761,7 @@ function inserts.work(mode, current)
         return false;
     end
     local popup = mpc.engineMode.CurrentPopup.value;
-    if mode ~= "Track Edit" or current.Index.value ~= job.track then
+    if mode ~= "Track Edit" and not (job.away and mode == "Pad Mixer") or current.Index.value ~= job.track then
         inserts.drop();
         return false;
     end
@@ -11618,7 +11771,7 @@ function inserts.work(mode, current)
     elseif job.rest > 0 then
         job.rest = job.rest - 1;
     elseif steps[job.step] ~= nil then
-        steps[job.step](popup);
+        steps[job.step](popup, mode);
     end
     return true;
 end
@@ -11659,6 +11812,9 @@ function inserts.answered(answer)
             if ok and type(seen) == "table" then
                 after[job.after](seen);
             end
+        elseif job == nil then
+            local ok, seen = pcall(dofile, lookFile);
+            isEvery = ok and type(seen) == "table" and seen.every == true;
         end
         return true;
     elseif answer >= shown and answer <= other then
@@ -11685,7 +11841,7 @@ function inserts.answered(answer)
     elseif answer == load then
         close();
         show("Effects", "loading");
-        goTo("load", longTicks);
+        goThere("load", longTicks);
         job.rack = true;
     elseif answer == changed or answer == failed then
         finish("cannot be changed");
@@ -11699,7 +11855,15 @@ end
 function inserts.tick(page)
     if not inserts.is(page) then
         toldFor = nil;
+        inserts.doubt();
         return false;
+    end
+    if sound.kind ~= "Drum" and sound.pad == 0 then
+        lookIn = lookIn - 1;
+        if lookIn <= 0 then
+            lookIn = everyTicks;
+            effects.tell("z");
+        end
     end
     if inserts.open and listPad ~= sound.pad then
         close();
@@ -11741,7 +11905,7 @@ function inserts.push()
     if job ~= nil then
         return;
     elseif not inserts.open then
-        if told and knobIn == nil and next(wanted) == nil then
+        if told and knobIn == nil and next(wanted) == nil and isForOne() then
             inserts.open, listPad = true, sound.pad;
             effects.tell("O", slot);
         end
@@ -11790,8 +11954,49 @@ function inserts.mark(which)
     return isThere;
 end
 
+-- Open the settings. Returns false while the window of the Pad Mixer, where the pencil is, has to open first.
 function inserts.tapPencil(which)
-    tapSlot(pencilX, which);
+    if windowColumn == nil then
+        tapSlot(pencilX, which);
+        return true;
+    elseif mpc.engineMode.CurrentPopup.value == listWindow then
+        sinceBox = sinceBox ~= nil and sinceBox >= 0 and -drawTicks or (sinceBox or 0) + 1;
+        if sinceBox < 0 then
+            return false;                                -- the MPC still draws it
+        end
+        sinceBox = nil;
+        tapSlot(listPencilX, which);
+        return true;
+    end
+    sinceBox = math.max(0, sinceBox or 0) + 1;
+    if sinceBox % boxTicks == 1 then
+        sound.tap(columnX + windowColumn * columnWidth, boxY);
+    end
+    return false;
+end
+
+-- Whether a window of the MPC is one that the settings open from.
+function inserts.isList(popup)
+    return inserts.window ~= nil and windowColumn ~= nil and popup == listWindow;
+end
+
+-- The MPC's screen under the settings.
+function inserts.home()
+    return windowColumn ~= nil and "Pad Mixer" or "Track Edit";
+end
+
+-- The settings are closed: the mixer goes to the tab with the faders, and the MPC to Track Edit. Returns whether it is
+-- there. Asked again some ticks later, because F1 reaches the next screen if that comes too soon.
+function inserts.isBack()
+    if windowColumn == nil or mpc.engineMode.CurrentMode.value ~= "Pad Mixer" then
+        return true;
+    elseif not hasFaders then
+        mpc.controlSurface.fKey1.Press();
+    else
+        mpc.engineMode.RequestModeChange("Track Edit");
+    end
+    hasFaders = not hasFaders;
+    return false;
 end
 
 -- Plug-in: the settings of the effect.
@@ -11804,7 +12009,7 @@ function inserts.pressPlugIn()
         show("Effect " .. slot + 1, "none yet");
     elseif not isOn(slot) or not chain()[3] then
         show("Effect " .. slot + 1, "switch it on first");   -- the MPC opens no other
-    elseif knobIn == nil and next(wanted) == nil then
+    elseif knobIn == nil and next(wanted) == nil and isForOne() then
         start("window", "settings");
     end
 end
@@ -11818,7 +12023,7 @@ function sound.insertsTurned(knob, clicks)
     local sum = (left[knob] or 0) * clicks < 0 and clicks or (left[knob] or 0) + clicks;
     local items = sum > 0 and sum // clicksPerItem or -(-sum // clicksPerItem);
     left[knob] = sum - items * clicksPerItem;
-    if items == 0 or not told or inserts.open then
+    if items == 0 or not told or inserts.open or not isForOne() then
         return;
     end
     local which, isPreset = knob // 2, knob % 2 == 0;
@@ -11839,7 +12044,7 @@ end
 
 ---- The screens.
 function inserts.jobs()
-    return "Slot", job == nil and "Open list" or "", "Slot", "Pad";
+    return "Slot", job == nil and "Open list" or "", "Slot", sound.kind == "Drum" and "Pad" or "Keygroup";
 end
 
 local hints = { choice = "LOADING, ONE MOMENT", knobs = "LOADING, ONE MOMENT", window = "OPENING, ONE MOMENT" };
@@ -11849,7 +12054,8 @@ function inserts.update()
     end
     setText(slots.effectSlot, slot);
     setText(slots.effectsOn, chain()[3] and "1" or "0");
-    setText(slots.hint, job ~= nil and hints[job.kind] or "PUSH: LIST OF EFFECTS   PLUG-IN: SETTINGS");
+    setText(slots.hint, job ~= nil and hints[job.kind] or sound.kind ~= "Drum" and sound.pad == 0 and isEvery and
+        "THE MPC EDITS ALL KEYGROUPS: TILT DOWN" or "PUSH: LIST OF EFFECTS   PLUG-IN: SETTINGS");
 end
 
 end)();
@@ -12112,7 +12318,7 @@ end
 -- The page for the screens: "matrix", "sound" for a sample and the rest of a drum track, or "settings".
 function panel.page()
     return panel.ownKnobs() == "matrix" and "matrix" or
-        panel.ownKnobs() == "sample" and "sound" or
+        (panel.ownKnobs() == "sample" or panel.ownKnobs() == "inserts") and "sound" or
         kind == "sound" and (sound.kind or mpc.tracks.currentTrack.Type.value) == "Drum" and "sound" or "settings";
 end
 
@@ -12267,14 +12473,15 @@ local function advance()
     elseif step == "wait" then
         if popup == effectWindow and kind == "effect" then
             mpc.ui.popups.CloseCurrentPopup();
-        elseif popup ~= "No Popup" and kind == "effect" then
+        elseif popup ~= "No Popup" and kind == "effect" and not sound.inserts.isList(popup) then
             fail("close the MPC's window first");
         elseif effects.isIdle() and not instruments.loading() then
             if kind ~= "effect" then
                 goTo("save");
             elseif sound.inserts.window ~= nil then
-                sound.inserts.tapPencil(slot);
-                goTo("window", screenTicks);
+                if sound.inserts.tapPencil(slot) then
+                    goTo("window", screenTicks);
+                end
             elseif mode ~= "Track Mixer" then
                 mpc.engineMode.RequestModeChange("Track Mixer");
                 goTo("mixer", screenTicks);
@@ -12293,7 +12500,7 @@ local function advance()
         tell("U", 0);
     elseif step == "window" and popup == effectWindow then
         goTo("ask");
-    elseif step == "window" and popup ~= "No Popup" then
+    elseif step == "window" and popup ~= "No Popup" and not sound.inserts.isList(popup) then
         mpc.ui.popups.CloseCurrentPopup();
         fail("cannot be opened");
     elseif step == "save" and effects.isRecording() then
@@ -12887,6 +13094,8 @@ local function close()
         keyTicks = drawTicks;
     elseif keyTicks > 0 then
         keyTicks = keyTicks - 1;                         -- F1 reaches the next screen if that comes too soon
+    elseif sound.inserts.window ~= nil and not sound.inserts.isBack() then
+        keyTicks = drawTicks;
     else
         closing = nil;
         if sound.inserts.window ~= nil and mpc.engineMode.CurrentMode.value == "Track Edit" then
@@ -12904,6 +13113,33 @@ local function close()
 end
 
 -- The sound of a track while its pages are open. Returns false if the MPC does not show it any more.
+-- The MPC goes to its Pad Mixer when it takes back or repeats an effect of an Advanced keygroup. It comes back from there.
+-- Returns whether the page has to wait for that.
+local undoneTicks, undoneRest = 20, 3;                   -- how long it can take, and until the MPC has done it
+local function comesBack(mode, current)
+    local popup = mpc.engineMode.CurrentPopup.value;
+    if sound.undone == nil then
+        return false;
+    elseif kind ~= "sound" or sound.kind ~= "Keygroup" or current.Index.value ~= track or sound.inserts.isWorking() or
+        mode ~= "Track Edit" and mode ~= "Pad Mixer" then
+        sound.undone = nil;
+        return false;
+    end
+    sound.undone = math.max(0, (sound.undone == true and undoneTicks or sound.undone) - 1);
+    if mode == "Track Edit" then
+        if sound.undone == 0 and popup == "No Popup" then
+            sound.undone = nil;
+            return false;
+        end
+        return sound.undone ~= nil and sound.undone >= undoneTicks - undoneRest;
+    elseif popup == "No Popup" and sound.undone % undoneRest == 0 then
+        mpc.engineMode.RequestModeChange("Track Edit");
+        sound.undone = undoneTicks - undoneRest;
+    end
+    there, covered, settling = false, true, math.max(settling, settleTicks);
+    return true;
+end
+
 local function tickSound(mode, current)
     if sound.inserts.work(mode, current) then
         return true;
@@ -13056,7 +13292,10 @@ function panel.tick()
         end
     end
     if kind == nil then
+        sound.undone = nil;
         showVolumeTab();
+        return;
+    elseif comesBack(mode, current) then
         return;
     elseif step ~= nil then
         advance();
@@ -13094,7 +13333,7 @@ function panel.tick()
     kompleteKontrolS61.ShowSettings(nil);
     if kind == "effect" then
         local moved = current.Index.value ~= track;
-        panel.leave(mpc.engineMode.CurrentPopup.value == "No Popup" and mode == (sound.inserts.window and "Track Edit" or "Track Mixer") or moved);
+        panel.leave(mpc.engineMode.CurrentPopup.value == "No Popup" and mode == (sound.inserts.window and sound.inserts.home() or "Track Mixer") or moved);
         show("Settings", moved and "closed: another track" or "closed on the MPC");
     elseif mode ~= "Track Edit" then
         forget();
@@ -16159,7 +16398,7 @@ grammar.jobs = {
 
 -- What the S61 has to know before the MPC undoes or redoes something.
 function grammar.undoes(redo)
-    effects.stale, panel.sound.old, sequences.undone = true, true, true;
+    effects.stale, panel.sound.old, panel.sound.undone, sequences.undone = true, true, true, true;
     instruments.doubt();
     notes.changedElsewhere();
     sequences.undoesMove(redo);

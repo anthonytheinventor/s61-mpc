@@ -150,6 +150,8 @@ Each pad has its own set of pages: samples, envelopes, velocity, sends, Drum FX,
 
 Keygroup tracks have pages of the same kinds, and tilt up or down picks the keygroup. **SAMPLES** starts with the same page as a pad's. It also shows the keys of the keygroup and its root note, which you set on the MPC. If the Keygroup field on the MPC is on All, tilt down to pick one keygroup before you change its sample.
 
+Each keygroup has four insert effects of its own on the **INSERTS** page, and they work like those of a pad. Press **GLOBAL/FX** (F1) again to open the page. On a Legacy keygroup track it is on **EFFECTS** (F6). While an effect loads, the MPC goes to its Pad Mixer and comes back by itself.
+
 ### Mod matrix
 
 The mod matrix lists its points on the left. Turn to a point, or to **+ Add a point**, and push. Then tilt left or right through its fields, and push to open a list of sources, targets, or shapers. **Clear** empties the point. The MPC clears it in several steps, so **Undo** takes one press for each field.

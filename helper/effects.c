@@ -389,13 +389,15 @@ static void read_rack(Entry *rack) {
     free(data);
 }
 
+static int of_keygroups;                                     // the pads read last are keygroups
 static void show_list(void) {
     int count = row_count(), top = top_of(list.row, count, ROWS), first = first_of(list.group), e = marked_effect();
     char bar[24] = "";
     show_number(S_FX_GROUP, list.group);
     char place[16];
     int all = snprintf(place, sizeof place, "%d", list.slot + 1);
-    if (pad >= 0) snprintf(place + all, sizeof place - (size_t)all, " %c%02d", 'A' + pad / 16, pad % 16 + 1);
+    if (pad >= 0 && of_keygroups) snprintf(place + all, sizeof place - (size_t)all, " KG %d", pad + 1);
+    else if (pad >= 0) snprintf(place + all, sizeof place - (size_t)all, " %c%02d", 'A' + pad / 16, pad % 16 + 1);
     show(S_FX_LIST_SLOT, place);
     show_number(S_FX_ROW, count > (list.group != RACK) ? list.row - top : -1);
     for (int i = 0; i < ROWS; i++) {
@@ -611,10 +613,13 @@ static int show_pad(int number) {
 
 // Tell the script what the MPC shows of a pad's effects.
 static int tell_pad(void) {
-    int seen = levels_pad_effects(), page = seen >= PAD_PAGE, window = !page && seen >= PAD_WINDOW, total = 0, before = window ? before_rack(&total) : 0;
+    int seen = levels_pad_effects(), page = seen & PAD_PAGE, window = seen & PAD_WINDOW, total = 0, before = window ? before_rack(&total) : 0;
     FILE *f = fopen(INSERTS ".new", "w");
     if (!f) return EFFECTS_FAILED;
-    fprintf(f, "return { page = %s, on = %d, all = %s, window = %s, named = %s, before = %d, total = %d }\n", page ? "true" : "false", page ? seen & 15 : 0,
+    fprintf(f, "return { ");
+    if (seen & PAD_MIXER) fprintf(f, "column = %d, ", seen - PAD_MIXER);
+    if (seen & PAD_EVERY) fprintf(f, "every = true, ");
+    fprintf(f, "page = %s, on = %d, all = %s, window = %s, named = %s, before = %d, total = %d }\n", page ? "true" : "false", page ? seen & 15 : 0,
         page && seen & PAD_ALL ? "true" : "false", window ? "true" : "false", window && seen & 1 ? "true" : "false", before, total);
     return fclose(f) == 0 && rename(INSERTS ".new", INSERTS) == 0 ? EFFECTS_PAD_TOLD : EFFECTS_FAILED;
 }
@@ -872,6 +877,7 @@ static int tell_sound(void) {
     const char *p = member(drum, "instruments");             // a keygroup track has its keygroups there, too
     const char *keygroups = member(program, "keygroup"), *links = member(keygroups, "modlinksData");
     int legacy = true_at(member(keygroups, "legacyMode"));      // each keygroup has its own envelopes only then
+    of_keygroups = keygroups && *keygroups == '{';
     keep_pad(p ? data : NULL, 0, NULL);
     FILE *f = fopen(SOUND ".new", "w");
     if (f) {
@@ -881,7 +887,7 @@ static int tell_sound(void) {
         int number = 0;
         for (p = p && *p == '[' ? space(p + 1) : NULL; p && *p == '{'; p = space(p + 1)) {
             keep_pad(data, number, p);
-            put_sound(f, number++, p, keygroups && *keygroups == '{', legacy ? NULL : member(keygroups, "synthSection"));
+            put_sound(f, number++, p, of_keygroups, legacy ? NULL : member(keygroups, "synthSection"));
             if (*(p = space(behind(p))) != ',') break;
         }
         put_inserts(f);

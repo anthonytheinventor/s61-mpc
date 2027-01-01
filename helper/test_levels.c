@@ -1023,6 +1023,26 @@ static void draw_inserts(int on, int all) {
         if (on >> i & 1) fill(968, 248 + i * 122, 75, 75, 0xC7CDE1);
     }
 }
+static void draw_edit_head(int every) {
+    fill(350, 22, 1, 70, 0x6A6A6C);
+    fill(14, 91, 321, 1, 0x2F2F34);
+    if (every) fill(390, 60, 2, 22, 0xFFFFFF), fill(397, 60, 2, 22, 0xFFFFFF);
+}
+static void draw_keygroup(int on, int all) {
+    fill(0, 0, 1280, 800, 0);
+    fill(0, 0, 1280, 110, 0x2F2F34);
+    fill(1164, 130, 75, 75, all ? 0xC7CDE1 : 0);
+    for (int i = 0; i < 4; i++) {
+        fill(99, 223 + i * 122, 1181, 1, 0x353536);
+        if (on >> i & 1) fill(1164, 248 + i * 122, 75, 75, 0xC7CDE1);
+    }
+}
+static void draw_pad_mixer(int columns, int chosen, int tab, unsigned color) {
+    fill(0, 0, 1280, 800, 0x171717);
+    for (int i = 0; i < columns; i++) fill(i * 160 + 2, 0, 158, 738, 0x1E1D1E), fill(i * 160 + 2, 0, 158, i == chosen ? 102 : 5, color);
+    fill(0, 738, 1280, 62, 0);
+    for (int i = 0; i < 5; i++) fill(19 + i * 213, 740, 175, 4, i == tab ? 0xD31145 : 0x242428);
+}
 static void draw_load(const int *letters) {
     fill(0, 0, 1280, 800, 0);
     fill(426, 138, 1, 480, 0x3B3C3C);
@@ -1050,6 +1070,30 @@ static void test_inserts(void) {
     expect("not with something over them", wave_pad_effects(&p) == 0);
     fill(0, 0, 1280, 800, 0x101010);
     expect("nor on another page", wave_pad_effects(&p) == 0);
+    fill(0, 0, 1280, 800, 0x171717);
+    draw_edit_head(0);
+    told = wave_pad_effects(&p) == PAD_EDIT;
+    draw_edit_head(1);
+    told = told && wave_pad_effects(&p) == PAD_EDIT + PAD_EVERY;
+    draw_inserts(5, 1);
+    draw_edit_head(1);
+    expect("All in the Keygroup field", told && wave_pad_effects(&p) == PAD_PAGE + 5 + PAD_ALL + PAD_EVERY);
+    told = 1;
+    for (int on = 0; on < 16; on++) {
+        draw_keygroup(on, on % 3 > 0);
+        told = told && wave_pad_effects(&p) == PAD_PAGE + on + (on % 3 > 0 ? PAD_ALL : 0);
+    }
+    fill(0, 300, 1280, 60, 0x2F2F34);
+    expect("the effects of a keygroup in the Pad Mixer", told && wave_pad_effects(&p) == 0);
+    told = 1;
+    for (int i = 0; i < 8; i++) {
+        draw_pad_mixer(8, i, 3, i % 2 ? 0x00FF00 : 0x5A3200);
+        told = told && wave_pad_effects(&p) == PAD_MIXER + i;
+        draw_pad_mixer(i + 1, i, 3, 0xFFFFFF);
+        told = told && wave_pad_effects(&p) == PAD_MIXER + i;
+    }
+    draw_pad_mixer(8, 2, 0, 0x00FF00);
+    expect("and its column there, only on the Effects tab", told && wave_pad_effects(&p) == 0);
     draw_load(ours);
     told = wave_pad_effects(&p) == PAD_WINDOW + 1;
     draw_load(longer);

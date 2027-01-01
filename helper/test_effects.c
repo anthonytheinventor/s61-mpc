@@ -403,6 +403,10 @@ int main(void) {
     bad += expect("where the MPC lists it", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { page = false, on = 0, all = false, window = true, named = true, before = 2, total = 4 }\n"));
     pad_seen = PAD_PAGE + PAD_ALL + 5;
     bad += expect("which of them the MPC's screen shows as on", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { page = true, on = 5, all = true, window = false, named = false, before = 0, total = 0 }\n"));
+    pad_seen = PAD_EDIT + PAD_EVERY;
+    bad += expect("that the MPC edits all keygroups", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { every = true, page = false, on = 0, all = false, window = false, named = false, before = 0, total = 0 }\n"));
+    pad_seen = PAD_MIXER + 6;
+    bad += expect("the column of a keygroup in the Pad Mixer", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { column = 6, page = false, on = 0, all = false, window = false, named = false, before = 0, total = 0 }\n"));
     pad_seen = 0;
     bad += expect("or that it shows something else", send('z', 0, 0) == EFFECTS_PAD_TOLD && file_is(INSERTS, "return { page = false, on = 0, all = false, window = false, named = false, before = 0, total = 0 }\n"));
     put_file(TRACK, pads_track, 1);
@@ -419,6 +423,13 @@ int main(void) {
     send('R', 0, 0);
     packs = send('P', 0, 0) == EFFECTS_LOAD && access(PAD_FILE, F_OK) == 0 && access(NEXT, F_OK) != 0;
     bad += expect("a rack for the pad, and none if it is given up", packs && send('Z', -1, 0) == 0 && access(PAD_FILE, F_OK) != 0);
+    send('C', 0, 0);
+    put_file(TRACK, "ACVS\n3.11.0.12\nSerialisableTrackData\njson\nLinux\n{\n \"data\": {\"program\": {\"drum\": {\"instruments\": [" PAD("true", "") ", "
+        PAD("true", UNKNOWN ",\n" REVERB) "]}, \"keygroup\": {\"legacyMode\": false}}}}", 1);
+    send('D', 0, 0);
+    send('Z', 1, 0);
+    send('O', 2, 0);
+    bad += expect("the list names the keygroup that it is for", is(S_FX_LIST_SLOT, "3 KG 2") & is(S_FX_NAME + 2, "AIR Reverb"));
     send('C', 0, 0);
     put_file(NOW, FILE_OF(REVERB), 1);
     bad += expect("the track's effects are back with N", send('N', 0, 0) == EFFECTS_SHOWN + 4 && is(S_FX_NAME, "") & is(S_FX_NAME + 2, "AIR Reverb"));

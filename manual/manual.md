@@ -384,6 +384,8 @@ Keygroup tracks have pages of the same kinds, and tilt up or down picks the keyg
 
 Set the root note on the MPC. If the Keygroup field on the MPC is on **All**, tilt down to pick one keygroup before you change its sample.
 
+Each keygroup has four insert effects of its own on the **INSERTS** page. They work like those of a pad. Press **GLOBAL/FX** ([[F1]]) again to open the page. On a Legacy keygroup track it is on **EFFECTS** ([[F6]]). The MPC goes to its Pad Mixer while an effect loads and comes back by itself.
+
 # structure | How the MPC holds a song | Clips, sequences, the arrangement, and the song, and the button for each.
 
 @fig structure | Four views of one project.

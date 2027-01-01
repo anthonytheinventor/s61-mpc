@@ -310,14 +310,17 @@ static int read_steady(const struct mixer_view *view, int main_page, int levels[
 static void look_for_answer(void) {
     if (buffer_count == 0 || !still_used()) borrow_buffers();
     looking = 1;
+    int behind = 0;                                      // what a window or the mixer can have replaced: the last choice
     for (int way = 0; way < (upright ? 1 : 2) * buffer_count && !answer; way++) {
         struct picture p = {buffers[way % buffer_count].map, way >= buffer_count, 0};
         int seen = question == ASK_LAYER ? wave_page(&p) : question == ASK_PAD ? wave_pad_effects(&p) : meters_effects_strips(&p, strip_names);
         if (!seen) continue;
         upright = way < buffer_count;
         if (question == ASK_LAYER) switches = wave_switches(&p);
-        answer = seen;
+        if (question == ASK_PAD && seen & PAD_EDIT) behind = seen;
+        else answer = seen;
     }
+    if (!answer) answer = behind;
     looking = 0;
 }
 

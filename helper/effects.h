@@ -31,7 +31,8 @@ int effects_start(void);                     /* once, at the start; 0 if it fail
 //   Z a b    show the effects of the pad a + 64 * b instead, as D has found them, or -1: delete the rack
 //            that G or P wrote for a pad, which the MPC could not load. O, K, P and G are for it then, until N or X
 //   z        what does the MPC show of a pad's effects? inserts.lua returns { page, on = 0-15, all, window, named, before,
-//            total }, see wave_pad_effects, and how many entries of the folder come before the S61's file and are there
+//            total }, see wave_pad_effects, and how many entries of the folder come before the S61's file and are there.
+//            With the Effects tab of the Pad Mixer also column = 0-7, and with All in the Keygroup field every = true
 //   Y n      write an empty track file of a type, see instruments.h
 //   W a b    read the notes of a clip, see notes.h
 //   J        list the projects, see instruments.h

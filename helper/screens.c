@@ -1505,7 +1505,7 @@ static void page_fxlist(void) {
     int slot = number_of(S_FX_LIST_SLOT);
     const char *of_pad = strchr(text_of(S_FX_LIST_SLOT), ' ');
     char what[2 * SLOT_SIZE + 24], place[SLOT_SIZE + 8] = "";
-    if (of_pad) snprintf(place, sizeof place, "Pad%s  ", of_pad);
+    if (of_pad) snprintf(place, sizeof place, "%s%s  ", strncmp(of_pad, " KG", 3) == 0 ? "" : "Pad", of_pad + (strncmp(of_pad, " KG", 3) == 0));
     snprintf(what, sizeof what, "%sAll four slots", place);
     if (!racks && within(slot, 1, FX_SLOTS))
         snprintf(what, sizeof what, "%sSlot %d: %s", place, slot, is_set(S_FX_NAME + slot - 1) ? text_of(S_FX_NAME + slot - 1) : "No effect");
