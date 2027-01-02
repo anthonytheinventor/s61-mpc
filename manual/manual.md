@@ -625,7 +625,7 @@ Press [[Shift]] + [[Clear]] on the Arrange page.
 - Transpose, switch the tempo, and set the time signature.
 - Copy the arrangement to a new sequence, or clear it.
 
-They work like the [sequence tools](#seqtools). The MPC shows its Next Sequence screen meanwhile and comes back at the end.
+They work like the tools of the Sequences page. The MPC shows its Next Sequence screen meanwhile and comes back at the end.
 
 @break
 

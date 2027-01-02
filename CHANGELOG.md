@@ -4,6 +4,10 @@ The newest changes come first. Each heading links to its commit.
 
 ## January 1, 2027
 
+### [Version 0.10.0](https://github.com/anthonytheinventor/s61-mpc/releases/tag/v0.10.0)
+
+This release brings track settings, track copies, insert effects for keygroups, and five more sequence tools.
+
 ### [Track settings, track copies, and more sequence tools](https://github.com/anthonytheinventor/s61-mpc/commit/8fe0bea)
 
 **Added**

@@ -2658,7 +2658,7 @@ end)();
 -- own, because Lua allows 200 local names in each.
 (function()
 
-setup.version = "0.9.3";                                 -- the same as in helper/version.h
+setup.version = "0.10.0";                                -- the same as in helper/version.h
 setup.note, setup.light = 35, 40;
 
 -- Numbers of choices that the rest of the script asks for.

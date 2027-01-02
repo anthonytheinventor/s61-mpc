@@ -37,12 +37,12 @@ The keys, wheels, and pedals already play MPC tracks over USB. This project adds
 
 <img src="docs/s61-song.png" width="830" alt="Two pages. Arrange: sixteen bars with one colored lane for each track, the loop over bars 5 to 8, and the playhead. Notes: a piano roll with chords and a melody, one note marked in white, and its pitch, place, length, and velocity on the knobs.">
 
-**Scene** opens the arrangement. The knobs set the loop, the punch points, the song length, and the tempo. **Pattern** opens a piano roll: turn the encoder from note to note and change pitch, place, length, and velocity with the knobs. **Instance** opens your sequences, and **Shift** + **Instance** the song.
+**Scene** opens the arrangement. The knobs set the loop, the punch points, the song length, and the tempo. **Pattern** opens a piano roll: turn the encoder from note to note and change pitch, place, length, and velocity with the knobs. **Instance** opens your sequences, with tools that copy, transpose, and double them. **Shift** + **Instance** opens the song.
 
 ### And more
 
 - **Knobs** drive all 16 Q-Links. They turn endlessly, and **Shift** makes small steps.
-- **Four effects** for each track, with lists of effects, presets, and racks.
+- **Four effects** for each track, drum pad, and keygroup, with lists of effects and presets.
 - **The touch strip** rolls drums, works as a fader, and moves through the sequence.
 - **The key lights** play along: every note of the current track lights its key, from the arrangement and from clips.
 - **The button lights** follow the MPC.
