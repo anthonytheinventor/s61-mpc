@@ -2045,6 +2045,31 @@ function display.finger.up(x, y)
     display.finger.isDown = false;
 end
 
+-- A tap that stays down for two ticks. The MPC can miss one that is over at once.
+function display.finger.tap(x, y)
+    display.finger.lift();
+    display.finger.held = { x = x, y = y, ticks = 2 };
+    display.finger.down(x, y);
+end
+
+function display.finger.lift()
+    local held = display.finger.held;
+    if held ~= nil then
+        display.finger.held = nil;
+        display.finger.up(held.x, held.y);
+    end
+end
+
+function display.finger.tick()
+    local held = display.finger.held;
+    if held ~= nil then
+        held.ticks = held.ticks - 1;
+        if held.ticks <= 0 then
+            display.finger.lift();
+        end
+    end
+end
+
 -- An MPC whose screen has dimmed draws nothing, and what is read or copied from it stays old. Its buttons do not wake it
 -- when a script presses them. A finger that leaves without having touched does, in one to two seconds, and does nothing
 -- else. It has to leave far from where the last one did. MouseDrag is no use: it touches what is there, and stays down.
@@ -2104,6 +2129,7 @@ local function goToStep(step)
 end
 
 function display.followSwitch()
+    display.finger.tick();
     local popup, now = mpc.engineMode.CurrentPopup.value, switch;
     if lifts ~= nil then
         lifts.ticks = lifts.ticks - 1;
@@ -2160,6 +2186,7 @@ function display.followSwitch()
 end
 
 function display.resetSwitch()
+    display.finger.lift();
     if switch ~= nil and switch.lifts then
         display.finger.up(screenModeX, screenModeY);
     elseif lifts ~= nil then
@@ -5219,11 +5246,6 @@ function instruments.reopen()
     end
 end
 
-local function tap(place)
-    display.finger.down(place[1], place[2]);
-    display.finger.up(place[1], place[2]);
-end
-
 -- The MPC stays on Main Mode if the S61 would go to the page of the screen that was there. after: what to open then.
 local function startErrand(track, parts, good, after)
     local was = mpc.engineMode.CurrentMode.value;
@@ -5315,7 +5337,7 @@ function instruments.openDuplicate(line)
                 local all = count.value;
                 startErrand(was, { function(ticks)
                     if ticks % 20 == 1 and list.stays() and mpc.engineMode.CurrentPopup.value == "No Popup" then
-                        tap(editField);
+                        display.finger.tap(table.unpack(editField));
                     end
                     return ticks > 4 and mpc.engineMode.CurrentPopup.value == "Track Edit";
                 end, function()
@@ -5419,8 +5441,8 @@ function instruments.openSettings(line, pick)
                 end
                 local number = kind == "Audio" and 1 or kind == "Drum" and 2 or 3;
                 startErrand(was, { function(ticks)
-                    if ticks % 10 == 1 and list.stays() then             -- again, because the page can take a while to be there
-                        tap(lengthFields[ticks // 10 % 2 + 1]);          -- where the other layout has nothing that changes
+                    if ticks % 10 == 1 and ticks < 40 and list.stays() then
+                        display.finger.tap(table.unpack(lengthFields[ticks // 20 + 1]));     -- the first one is empty with wide strips
                     end
                     return calls.GetTrackLengthType(was) == "Sequence";
                 end }, function() return "length as the sequence"; end, function()
@@ -15549,7 +15571,7 @@ local function transpose(sequence, steps)
     end
     local function widen()
         if widened and isMain() then
-            tap(table.unpack(stripIcon));
+            display.finger.tap(table.unpack(stripIcon));
         end
     end
     start("Transpose", name(sequence) .. ": transpose " .. (steps == 0 and "off" or string.format("%+d", steps)), {
@@ -15559,7 +15581,7 @@ local function transpose(sequence, steps)
                 mpc.engineMode.RequestModeChange("Main Mode");
             elseif seen.screen == "wide" and not widened and effects.mpcPopup() == "No Popup" then
                 widened = true;
-                tap(table.unpack(stripIcon));
+                display.finger.tap(table.unpack(stripIcon));
             end
             return isMain();
         end,
@@ -15569,7 +15591,7 @@ local function transpose(sequence, steps)
                 job.ticks = partTicks;                   -- not done: somebody works on the MPC
                 return false;
             elseif ticks == 1 then
-                tap(table.unpack(transposeField));
+                display.finger.tap(table.unpack(transposeField));
             elseif ticks == 4 then                       -- both at once, or it could stay two octaves down
                 mpc.controlSurface.dataDial.Twist(-100);
                 if steps > -transposeMost then
