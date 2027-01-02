@@ -254,7 +254,7 @@ Select the track, then push on its **Settings** line below the list of tracks.
 | Line | Action |
 | --- | --- |
 | Transpose | Play the track up to two octaves higher or lower. The notes stay as they are. For plugin, keygroup, MIDI, and CV tracks |
-| Velocity | Play all its notes softer or louder, from 10% to 200% |
+| Velocity | Play all its notes softer or louder, from 10% to 200%. For all tracks except audio |
 | Length | Give the track a length of its own, from 1 to 32 bars. It repeats inside the sequence |
 | Color | Pick one of nine colors |
 | MIDI ports, position | Open the MPC's Track Settings window |
@@ -270,7 +270,7 @@ Select the track, then push on its **Settings** line below the list of tracks.
 - **With its notes** brings its notes, automation, and clips along.
 - **Without notes** starts a fresh part with the same sound.
 
-The copy keeps the mixer settings and effects and goes after the last track. [[Undo]] takes it away.
+The copy keeps the mixer settings and effects and becomes the current track. [[Undo]] takes it away.
 
 ## Remove a track {#remove}
 
@@ -412,7 +412,7 @@ Set the root note on the MPC. If the Keygroup field on the MPC is on **All**, ti
 
 Each keygroup has four insert effects of its own on the **INSERTS** page. They work like those of a pad. Press **GLOBAL/FX** ([[F1]]) again to open the page. On a Legacy keygroup track it is on **EFFECTS** ([[F6]]).
 
-The MPC goes to its Pad Mixer while an effect loads and comes back by itself.
+On an Advanced keygroup track, the MPC goes to its Pad Mixer for a change and comes back by itself.
 
 # structure | How the MPC holds a song | Clips, sequences, the arrangement, and the song, and the button for each.
 
@@ -621,7 +621,11 @@ Press [[Shift]] + [[Clear]] on the Arrange page.
 
 @screen arrange-tools | Arrange tools for the Verse sequence.
 
-The tools insert or delete bars, double or halve the length, copy the arrangement to a new sequence, and clear it. The MPC shows its Next Sequence screen meanwhile and comes back at the end.
+- Insert, delete, or copy bars, and double or halve the length.
+- Transpose, switch the tempo, and set the time signature.
+- Copy the arrangement to a new sequence, or clear it.
+
+They work like the [sequence tools](#seqtools). The MPC shows its Next Sequence screen meanwhile and comes back at the end.
 
 @break
 

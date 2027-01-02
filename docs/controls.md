@@ -87,14 +87,14 @@ To name a return, submix, or output, push on its name on the Track page. You nam
 | Line | Action |
 | --- | --- |
 | Transpose | Play the track up to two octaves higher or lower. The notes stay as they are. For plugin, keygroup, MIDI, and CV tracks |
-| Velocity | Play all its notes softer or louder, from 10% to 200% |
+| Velocity | Play all its notes softer or louder, from 10% to 200%. For all tracks except audio |
 | Length | Give the track a length of its own, from 1 to 32 bars. It repeats inside the sequence |
 | Color | Pick one of nine colors |
 | MIDI ports, position | Open the MPC's Track Settings window |
 
 **Undo** takes back a new length. Change the other settings back in the same list.
 
-**Duplicate a track.** **Duplicate** copies the current track with its notes, automation, and clips, or without them. The copy has the same sound, mixer settings, and effects, and it goes after the last track. **Undo** takes it away.
+**Duplicate a track.** **Duplicate** copies the current track with its notes, automation, and clips, or without them. The copy has the same sound, mixer settings, and effects, and becomes the current track. **Undo** takes it away.
 
 **Remove a track.** **Remove** is the last line of the list. It asks first and starts on **Keep it**: turn to **Remove** and push. **Undo** brings the track back. The last track stays, and so does a track with clips. Remove that one on the MPC.
 
@@ -164,7 +164,7 @@ Each pad has its own set of pages: samples, envelopes, velocity, sends, Drum FX,
 
 Keygroup tracks have pages of the same kinds, and tilt up or down picks the keygroup. **SAMPLES** starts with the same page as a pad's. It also shows the keys of the keygroup and its root note, which you set on the MPC. If the Keygroup field on the MPC is on All, tilt down to pick one keygroup before you change its sample.
 
-Each keygroup has four insert effects of its own on the **INSERTS** page, and they work like those of a pad. Press **GLOBAL/FX** (F1) again to open the page. On a Legacy keygroup track it is on **EFFECTS** (F6). While an effect loads, the MPC goes to its Pad Mixer and comes back by itself.
+Each keygroup has four insert effects of its own on the **INSERTS** page, and they work like those of a pad. Press **GLOBAL/FX** (F1) again to open the page. On a Legacy keygroup track it is on **EFFECTS** (F6). On an Advanced keygroup track, the MPC goes to its Pad Mixer for a change and comes back by itself.
 
 ### Mod matrix
 
@@ -254,7 +254,7 @@ A track that still plays a clip says so under its name. Push the encoder to brin
 
 With **Loop** on, recording stays in the loop. With Loop off, the song grows as you record.
 
-**Arrange tools.** Press **Shift** + **Clear** to insert or delete bars, double or halve the length, copy the arrangement to a new sequence, or clear it. The MPC shows its Next Sequence screen meanwhile and comes back at the end.
+**Arrange tools.** Press **Shift** + **Clear** to insert, delete, or copy bars, double or halve the length, transpose, switch the tempo, set the time signature, copy the arrangement to a new sequence, or clear it. They work like the [sequence tools](#sequences). The MPC shows its Next Sequence screen meanwhile and comes back at the end.
 
 The loop and the song length use the MPC's Q-Links. See [Q-Link mode](#q-link-mode).
 

@@ -2051,7 +2051,7 @@ static void sequence_band(int song) {
         text(194, y, how[k], F_LABEL, LABEL, LEFT, 0);
         text(234, y, text_of(S_JOB + k), F_LABEL, WHITE, LEFT, 236);
     }
-    if (is_set(S_SEQ_AWAY)) encoder_frame(188, SONG_Y + 1, 286, 34);
+    if (is_set(S_SEQ_AWAY) && is_set(S_JOB + 1)) encoder_frame(188, SONG_Y + 1, 286, 34);
     split_position(part);
     snprintf(value, sizeof value, "%.11s: %.11s: %.11s", part[0], part[1], part[2]);
     if (number_of(S_PLAYING)) icon(I_PLAY, 490, SONG_Y + 10, PLAY);

@@ -3999,6 +3999,7 @@ instruments.isFrom = { track = true, qlinks = true };    -- the pages where a pu
 instruments.rows = 7;                                    -- the lines of a list on the screen (LIST_ROWS in helper/screens.c)
 
 function instruments.reset()
+    instruments.endErrand();
     instruments.open = nil;                              -- the list that is there: one of `kinds`, "types" or
                                                          -- "remove"
     instruments.tab = nil;
@@ -4347,6 +4348,7 @@ function instruments.tick()
         instruments.runErrand();
         return;
     end
+    instruments.reopen();
     instruments.settling = math.max(0, (instruments.settling or 0) - 1);
     if instruments.opensIn ~= nil then
         instruments.opensIn = instruments.opensIn > 1 and instruments.opensIn - 1 or nil;
@@ -5189,10 +5191,32 @@ end
 -- how often that was, until they return true. The S61 takes no buttons meanwhile, and the MPC goes back at the end.
 local errand;
 local errandTicks = 60;
+local reopens;                                           -- { ticks, mode, run }: the list to open again after it
+local pagesOfModes = { ["Arrange"] = true, ["Clip Matrix"] = true, ["Track Mixer"] = true, ["Next Sequence"] = true, ["Song"] = true, ["Step Sequencer"] = true };
 local lengthFields = { { 678, 670 }, { 1087, 670 } };    -- SEQ beside LENGTH: with narrow and with wide channel strips
 local editField = { 1221, 469 };                         -- the pencil of the track, in the same place with both
 function instruments.onErrand()
     return errand ~= nil;
+end
+
+function instruments.endErrand()
+    errand, reopens = nil, nil;
+end
+
+-- The MPC has to be back on its screen first: a list closes when the page changes.
+function instruments.reopen()
+    if reopens ~= nil then
+        reopens.ticks = reopens.ticks + 1;
+        if reopens.ticks >= 4 and mpc.engineMode.CurrentMode.value == reopens.mode then
+            local run = reopens.run;
+            reopens = nil;
+            if buttonView() == nil then
+                run();
+            end
+        elseif reopens.ticks > 20 then
+            reopens = nil;
+        end
+    end
 end
 
 local function tap(place)
@@ -5200,7 +5224,8 @@ local function tap(place)
     display.finger.up(place[1], place[2]);
 end
 
-local function startErrand(track, parts, good)
+-- The MPC stays on Main Mode if the S61 would go to the page of the screen that was there. after: what to open then.
+local function startErrand(track, parts, good, after)
     local was = mpc.engineMode.CurrentMode.value;
     table.insert(parts, 1, function(ticks)
         if ticks == 1 and was ~= "Main Mode" then
@@ -5208,7 +5233,8 @@ local function startErrand(track, parts, good)
         end
         return ticks > 10 and mpc.engineMode.CurrentMode.value == "Main Mode" and effects.mpcPopup() == "No Popup";
     end);
-    errand = { track = track, parts = parts, at = 1, ticks = 0, good = good, back = was };
+    errand = { track = track, parts = parts, at = 1, ticks = 0, good = good, back = pagesOfModes[was] and "Main Mode" or was, after = after };
+    show(track, "one moment...");
 end
 
 function instruments.runErrand()
@@ -5233,6 +5259,9 @@ function instruments.runErrand()
         mpc.engineMode.RequestModeChange(now.back);
     end
     show(now.track, ok and done and now.good() or "not done");
+    if ok and done and now.after ~= nil then
+        reopens = { ticks = 0, mode = now.back, run = now.after };
+    end
 end
 
 -- The list of settings, and the one to duplicate a track. Both work on the current one. line: where to go back to
@@ -5267,7 +5296,7 @@ function instruments.openDuplicate(line)
         return list.stays();
     end
     local function copied()
-        return "copied to track " .. count.value;
+        return "copied to track " .. mpc.tracks.currentTrack.Index.value + 1;       -- the MPC goes to the copy
     end
     local audio = kind == "Audio";
     list.lines[1] = { audio and "With its recordings" or "With its notes", "COPY", (audio and "Audio" or "Notes") .. ", automation, and clips come along.",
@@ -5285,13 +5314,13 @@ function instruments.openDuplicate(line)
             if canStart() then
                 local all = count.value;
                 startErrand(was, { function(ticks)
-                    if ticks == 1 and list.stays() then
+                    if ticks % 20 == 1 and list.stays() and mpc.engineMode.CurrentPopup.value == "No Popup" then
                         tap(editField);
                     end
                     return ticks > 4 and mpc.engineMode.CurrentPopup.value == "Track Edit";
                 end, function()
                     return not list.stays() or mpc.ui.popups.PushButton("Duplicate track");
-                end, function() return count.value > all; end }, copied);
+                end, function(ticks) return ticks > 2 and count.value > all; end }, copied);
             end
         end };
     tools.openList(list);
@@ -5317,9 +5346,20 @@ function instruments.openSettings(line, pick)
     end
     local was, calls, lines = list.name, mpc.tracks, list.lines;
     local undoes, skips = "Undo brings the old one back.", "Undo skips this. Set it back here.";
-    -- A list of values: { text, value }, and the one that it has.
-    local function choices(title, all, has, set, first, second, unset)
-        local number = #lines + 1;
+    -- A list of values: { text, value }, and the one that it has. text: that one, if the list does not have it.
+    local function choices(title, all, has, set, first, second, unset, text)
+        local number, place = #lines + 1, #all + 1;
+        for i, one in ipairs(all) do
+            if one[2] == has then
+                place = nil;
+                break;
+            elseif text ~= nil and place > i and one[2] ~= nil and one[2] > has then
+                place = i;
+            end
+        end
+        if text ~= nil and place ~= nil then
+            table.insert(all, place, { text, has });
+        end
         return function()
             local values = { title = title, name = was, lines = {}, color = list.color, stays = list.stays };
             for i, one in ipairs(all) do
@@ -5341,7 +5381,7 @@ function instruments.openSettings(line, pick)
                     end
                 end };
             end
-            values.pick = values.pick or unset == nil and #all // 2 + 1 or 1;
+            values.pick = values.pick or 1;
             return values;
         end;
     end
@@ -5351,7 +5391,7 @@ function instruments.openSettings(line, pick)
             all[#all + 1] = { semitones(steps), steps };
         end
         lines[1] = { "Transpose: " .. semitones(has), "OPEN", "Up or down in semitones. The notes stay", "as they are.",
-            into = choices("Transpose", all, has, calls.SetTrackTransposition, "Semitones, for all notes of the track.", skips) };
+            into = choices("Transpose", all, has, calls.SetTrackTransposition, "Semitones, for all notes of the track.", skips, nil, semitones(has)) };
     end
     if kind ~= "Audio" then
         local all, has = {}, math.floor(calls.GetTrackVelocityScale(was) * 100 + 0.5);
@@ -5360,7 +5400,7 @@ function instruments.openSettings(line, pick)
         end
         lines[#lines + 1] = { "Velocity: " .. has .. "%", "OPEN", "Plays all notes softer or louder.", "",
             into = choices("Velocity", all, has, function(track, percent) calls.SetTrackVelocityScale(track, percent / 100); end,
-                "100% plays the notes as they are.", skips) };
+                "100% plays the notes as they are.", skips, nil, has .. "%") };
     end
     do
         local pulses = calls.GetTrackLengthType(was) == "Independent" and calls.GetTrackIndependentLength(was) or nil;
@@ -5373,13 +5413,22 @@ function instruments.openSettings(line, pick)
             string.format("%.4g", pulses / pulsesPerBeat) .. " beats";
         lines[#lines + 1] = { "Length: " .. text, "OPEN", "With a length of its own, the track", "repeats inside the sequence.",
             into = choices("Length", all, pulses, calls.SetTrackIndependentLength, "The track starts over after that.", undoes, function()
+                if effects.isRecording() then
+                    show(was, "not while recording");
+                    return;
+                end
+                local number = kind == "Audio" and 1 or kind == "Drum" and 2 or 3;
                 startErrand(was, { function(ticks)
-                    if (ticks == 1 or ticks == 12) and list.stays() then
-                        tap(lengthFields[ticks == 1 and 1 or 2]);        -- where the other layout has nothing that changes
+                    if ticks % 10 == 1 and list.stays() then             -- again, because the page can take a while to be there
+                        tap(lengthFields[ticks // 10 % 2 + 1]);          -- where the other layout has nothing that changes
                     end
                     return calls.GetTrackLengthType(was) == "Sequence";
-                end }, function() return "length as the sequence"; end);
-            end) };
+                end }, function() return "length as the sequence"; end, function()
+                    if list.stays() then
+                        instruments.openSettings(line, number);
+                    end
+                end);
+            end, text) };
     end
     do
         local all, has = {}, mpc.tracks.currentTrack.Colour.value & 0xFFFFFF;
@@ -11663,7 +11712,10 @@ local function finish(text, isLeft)
         goHome(nil);
         return;
     end
-    job, wanted = nil, {};
+    job = nil;
+    if before == nil or before.kind ~= "switch" or text ~= nil or isLeft then
+        wanted = {};                                     -- after a switch, another one can wait for its turn
+    end
     if before == nil then
         return;
     end
@@ -12237,6 +12289,11 @@ function inserts.pressPlugIn()
     elseif knobIn == nil and next(wanted) == nil and isForOne() then
         start("window", "settings");
     end
+end
+
+-- The MPC is switching an effect, perhaps on another screen: one more to switch can come in.
+function inserts.isSwitching()
+    return sound.inserts == inserts and job ~= nil and job.kind == "switch";
 end
 
 ---- The knobs: a preset and on or off for each slot.
@@ -14630,6 +14687,9 @@ local function goOn()
             tell(job.title .. ": not done");
             job = nil;
             closeWindow();
+            if this.undo ~= nil then
+                this.undo();
+            end
             if sequences.open ~= nil and not isThere() and not waits then
                 askFor(sequences.screens[sequences.open]);
             end
@@ -14975,6 +15035,8 @@ end
 function sequences.jobs()
     if sequences.open == "song" then
         return stepJobs();
+    elseif job ~= nil and not isThere() then
+        return { "", "", "", "" };
     elseif not isThere() then
         return { "", "BACK TO THE SEQUENCES", "", "" };
     elseif now == nil then
@@ -15098,7 +15160,9 @@ local keyboardText = "The MPC's keyboard is open. Type, then DO IT";
 local function lines()
     local track, clip = targetText();
     local shared = "All sequences share the clips";
-    if not isThere() then
+    if job ~= nil and not isThere() then
+        return job.title .. ": one moment...", "";
+    elseif not isThere() then
         return "The MPC shows another screen", "Names and lengths are from the last look";
     elseif seen.screen == "keys" then
         return job ~= nil and "Typing the name. One moment..." or keyboardText, "";
@@ -15480,6 +15544,14 @@ local transposeMost = 24;
 -- and up from there. With wide channel strips another field is in its place.
 local function transpose(sequence, steps)
     local widened = false;
+    local function isMain()
+        return seen.screen == "main" and mode() == "Main Mode" and effects.mpcPopup() == "No Popup";
+    end
+    local function widen()
+        if widened and isMain() then
+            tap(table.unpack(stripIcon));
+        end
+    end
     start("Transpose", name(sequence) .. ": transpose " .. (steps == 0 and "off" or string.format("%+d", steps)), {
         function(ticks)
             if ticks == 1 then
@@ -15489,33 +15561,38 @@ local function transpose(sequence, steps)
                 widened = true;
                 tap(table.unpack(stripIcon));
             end
-            return seen.screen == "main" and mode() == "Main Mode" and effects.mpcPopup() == "No Popup";
+            return isMain();
         end,
         pause(4),
         function(ticks)
-            if ticks == 1 and isStill(sequence) then
+            if not isMain() or not isStill(sequence) then
+                job.ticks = partTicks;                   -- not done: somebody works on the MPC
+                return false;
+            elseif ticks == 1 then
                 tap(table.unpack(transposeField));
-            elseif ticks == 4 then
+            elseif ticks == 4 then                       -- both at once, or it could stay two octaves down
                 mpc.controlSurface.dataDial.Twist(-100);
-            elseif ticks == 6 and steps > -transposeMost then
-                mpc.controlSurface.dataDial.Twist(steps + transposeMost);
+                if steps > -transposeMost then
+                    mpc.controlSurface.dataDial.Twist(steps + transposeMost);
+                end
             end
-            return ticks >= 8;
+            return ticks >= 6;
         end,
         function(ticks)
-            if ticks == 1 and widened then
-                tap(table.unpack(stripIcon));
+            if ticks == 1 then
+                widen();
             end
             return ticks >= (widened and 8 or 1);
         end,
     });
+    job.undo = widen;
 end
 
 local function transposeList()
     local sequence, lines = now, {};
     for steps = -transposeMost, transposeMost do
         lines[#lines + 1] = { steps == 0 and "Off" or string.format("%+d", steps) .. (steps % 12 == 0 and (math.abs(steps) == 12 and ", 1 octave" or ", 2 octaves") or ""),
-            "SET", "Semitones, for the whole sequence.", "The notes stay as they are.", run = function()
+            "SET", "Semitones, for the whole sequence.", "The MPC's Main page shows the current one.", run = function()
                 tools.close();
                 if toolsOn(sequence) then
                     transpose(sequence, steps);
@@ -15538,7 +15615,7 @@ local function useTempo(sequence, global)
             if not was then
                 mpc.currentSequence.SetBPM(own + (own > 900 and -0.2 or 0.2));
             end
-        elseif ticks == 4 and not was then
+        elseif ticks == 4 and not was and isStill(sequence) then
             was = math.abs(mpc.project.BPM.value - plays) < 0.05;
             mpc.currentSequence.SetBPM(own);
         end
@@ -15555,6 +15632,8 @@ end
 
 local function tempoList()
     local sequence = now;
+    -- Known only if they differ. A list marks what is in use.
+    local now = math.abs(mpc.currentSequence.GetBPM() - mpc.project.BPM.value) > 0.05 and 2 or nil;
     local function uses(global)
         return function()
             tools.close();
@@ -15563,7 +15642,7 @@ local function tempoList()
             end
         end;
     end
-    return { title = "Tempo", name = title(sequence), lines = {
+    return { title = "Tempo", name = title(sequence), now = now, pick = now, lines = {
         { "Its own tempo", "USE IT", "Only this sequence plays at it.", "", run = uses(false) },
         { "The global tempo", "USE IT", "The same for all sequences that use it.", "", run = uses(true) },
     } };
@@ -17327,7 +17406,7 @@ function kompleteKontrolS61Controls.HandleMIDICC(channel, cc, value)
             usedHeld[muteNote], usedHeld[soloNote] = true, true;
         end
     elseif cc >= firstKnobCC and cc <= lastKnobCC and
-        (instruments.open or tools.open or panel.isOpen() and (not panel.isThere() or panel.isSettling())) then
+        (instruments.open or tools.open or panel.isOpen() and (not panel.isThere() or panel.isSettling()) and not panel.sound.inserts.isSwitching()) then
         return;                                          -- the screens do not show what it would change
     elseif cc >= firstKnobCC and cc <= lastKnobCC and mirror.takesKnob(cc - firstKnobCC) then
         mirror.turn(cc - firstKnobCC, countsFrom(value));
